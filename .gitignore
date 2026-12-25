@@ -1,0 +1,57 @@
+build/
+*.o
+*.d
+*.safetensors
+# *.bin  — keep bpe_v6.bin (tokenizer model), just omit *.o and *.d
+data/
+data_cleaned/
+checkpoints/
+sft_data/
+__pycache__/
+.DS_Store
+*.zip
+suberes-414115-*.json
+gdrive_token.json
+client_secret_*.json
+.venv/
+gguf/
+llm_data_pipeline/language_id/lid.176.bin
+llm_data_pipeline/**/__pycache__/
+logs/train_bpe_v7.log
+logs/expand_facts.log
+bpe_checkpoints/
+logs/expand_facts_v2.log
+logs/expand_facts_v3.log
+transformer_492m_pretrain_ready.zip
+
+# vast_deploy (credential + artefak besar)
+vast_deploy/.env*
+vast_deploy/corpus_pretrain_v8
+vast_deploy/corpus_bench/
+vast_deploy/speed_monitoring_gpu/
+vast_deploy/transformer_500m_cuda/
+
+# scratch output pengujian verifier lokal
+books.xml
+output.xml
+database.db
+
+# artefak monitoring GPU lokal (video/log besar, ~4 GB)
+speed_monitoring_gpu/
+/sft_train_data/
+/dpo_train_data/
+/rl_train_data/
+/posttrain_mode_b/
+/build_infer/
+/wrapper/artifacts/
+
+# deploy_bundles (Mode_A & Mode_B: simpan kode/skrip/dokumen, abaikan kredensial & dataset besar)
+/deploy_bundles/*/.env*
+/deploy_bundles/*/credentials/
+/deploy_bundles/*/corpus_pretrain_v8/
+/deploy_bundles/*/sft_train_data/
+/deploy_bundles/*/dpo_train_data/
+/deploy_bundles/*/rl_train_data/
+/deploy_bundles/*/kaggle_phase1_seq512/
+
+/.build-posttrain-*/

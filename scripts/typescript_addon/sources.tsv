@@ -1,0 +1,14 @@
+# role repository commit allowed-root (subdirectory of repository)
+corpus microsoft/vscode 751bf416735eab7b099c2c5897e95d4ae9993fea src
+corpus angular/angular a90023bd62e659ad93596c469bb796a938b2c99f packages
+corpus mui/material-ui 16cbd02486add8ab7b4b85c22460af4a8f7c45a0 packages/mui-material
+corpus microsoft/fluentui f16a9bb9a30ef8c648e4c38056d0fcf810078b92 packages/react-components
+corpus ant-design/ant-design 6cb2a4ea26f5bbfa8445cb4320ac0033d7f28598 components
+corpus TanStack/query 5fb7cb7ee51b6356736cdaa7638036a352f0cf06 packages
+corpus reduxjs/redux-toolkit 78e9a12f1176e2eace65731f76f9ef7168e881cb packages/toolkit
+corpus colinhacks/zod 9758cb66f47e82328f80ca59974dad0707f9ed48 packages/zod/src
+corpus date-fns/date-fns a9739fb3e5384a810e90d7376446f6d84ecc5029 pkgs/core/src
+corpus radix-ui/primitives eb3a2b7091293e27df8f9ba906632d8daa3d81a3 packages/react
+sft react-hook-form/react-hook-form 4aaf47d6f494d2b91fa1c228f7d5d4ded39abefc src
+sft remeda/remeda 871241ca7299c38d6ec6a4e0b4a5b6c7a432fc14 packages/remeda/src
+exercise exercism/typescript 73ab2c1b210431092f5a45683a96e2d3fb3012d1 exercises/practice

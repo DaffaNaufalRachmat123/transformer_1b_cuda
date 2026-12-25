@@ -1,0 +1,919 @@
+// =============================================================================
+// cuda_ops.cu — High-level CUDA operation implementations
+// =============================================================================
+#include "cuda_ops.h"
+#include <cublas_v2.h>
+#include <cuda_fp16.h>
+#include <atomic>
+#include <cstdio>
+#include <cmath>
+
+// ─── Helper kernels (must be free functions, not lambdas) ──────────────────
+__global__ void fill_fp16_kernel(__half* d, __half v, size_t n) {
+    size_t i = blockIdx.x * blockDim.x + threadIdx.x;
+    if (i < n) d[i] = v;
+}
+
+__global__ void fill_f32_kernel(float* d, float v, size_t n) {
+    size_t i = blockIdx.x * blockDim.x + threadIdx.x;
+    if (i < n) d[i] = v;
+}
+
+__global__ void arange_i32_kernel(int* d, int n) {
+    int i = blockIdx.x * blockDim.x + threadIdx.x;
+    if (i < n) d[i] = i;
+}
+
+namespace cuda {
+
+// Forward declaration (defined later in this file)
+void sum_all_fp16_impl(const __half* in, float* out, size_t n, cudaStream_t stream);
+
+// ─── Helpers ───────────────────────────────────────────────────────────────
+inline cudaDataType_t cu_dtype(DType dt) {
+    switch (dt) {
+        case DType::F32:  return CUDA_R_32F;
+        case DType::FP16: return CUDA_R_16F;
+        case DType::BF16: return CUDA_R_16BF;
+        default:          return CUDA_R_32F;
+    }
+}
+
+inline cublasComputeType_t cu_compute(DType dt) {
+    (void)dt;
+    return CUBLAS_COMPUTE_32F;
+}
+
+CudaTensor zeros_like(const CudaTensor& t) {
+    CudaTensor out(t.shape_vec(), t.dtype);
+    out.fill_zero(ctx.compute_stream);
+    return out;
+}
+
+CudaTensor ones_like(const CudaTensor& t) {
+    CudaTensor out(t.shape_vec(), t.dtype);
+    int block = 256;
+    int grid = (int)((out.numel() + block - 1) / block);
+    if (t.dtype == DType::FP16) {
+        fill_fp16_kernel<<<grid, block, 0, ctx.compute_stream>>>(
+            (__half*)out.data, __float2half(1.0f), out.numel());
+    } else if (t.dtype == DType::F32) {
+        fill_f32_kernel<<<grid, block, 0, ctx.compute_stream>>>(
+            (float*)out.data, 1.0f, out.numel());
+    } else {
+        cudaMemsetAsync(out.data, 0, out.nbytes, ctx.compute_stream);
+    }
+    return out;
+}
+
+CudaTensor ones(const std::vector<int64_t>& shape, DType dtype) {
+    CudaTensor t(shape, dtype);
+    int block = 256;
+    int grid = (int)((t.numel() + block - 1) / block);
+    if (dtype == DType::FP16) {
+        fill_fp16_kernel<<<grid, block, 0, ctx.compute_stream>>>(
+            (__half*)t.data, __float2half(1.0f), t.numel());
+    } else if (dtype == DType::F32) {
+        fill_f32_kernel<<<grid, block, 0, ctx.compute_stream>>>(
+            (float*)t.data, 1.0f, t.numel());
+    } else {
+        cudaMemsetAsync(t.data, 0, t.nbytes, ctx.compute_stream);
+    }
+    return t;
+}
+
+CudaTensor zeros(const std::vector<int64_t>& shape, DType dtype) {
+    CudaTensor t(shape, dtype);
+    t.fill_zero(ctx.compute_stream);
+    return t;
+}
+
+CudaTensor arange(int n, DType dtype) {
+    CudaTensor t({n}, dtype);
+    if (dtype == DType::I32) {
+        int block = 256;
+        int grid = (n + block - 1) / block;
+        arange_i32_kernel<<<grid, block, 0, ctx.compute_stream>>>((int*)t.data, n);
+    }
+    return t;
+}
+
+// ─── Type conversion ───────────────────────────────────────────────────────
+CudaTensor astype(const CudaTensor& src, DType target_dtype) {
+    if (src.dtype == target_dtype) {
+        CudaTensor out(src.shape_vec(), target_dtype);
+        cudaMemcpyAsync(out.data, src.data, src.nbytes,
+                        cudaMemcpyDeviceToDevice, ctx.compute_stream);
+        return out;
+    }
+
+    CudaTensor out(src.shape_vec(), target_dtype);
+
+    if (src.dtype == DType::FP16 && target_dtype == DType::F32) {
+        fp16_to_fp32_kernel((const __half*)src.data, (float*)out.data,
+                            src.numel(), ctx.compute_stream);
+    } else if (src.dtype == DType::F32 && target_dtype == DType::FP16) {
+        fp32_to_fp16_kernel((const float*)src.data, (__half*)out.data,
+                            src.numel(), ctx.compute_stream);
+    }
+    return out;
+}
+
+// ─── Matmul (cuBLAS TensorOp with persistent workspace & batched projections) ─
+static inline void ensure_gemm_output(
+    CudaTensor& C, int m, int n, DType default_dt, DType a_dt, DType b_dt, float& beta)
+{
+    const bool valid_f32_accum =
+        (C.dtype == DType::F32) &&
+        ((a_dt == DType::FP16 && b_dt == DType::FP16) ||
+         (a_dt == DType::BF16 && b_dt == DType::BF16));
+    const bool valid_dt = (C.dtype == default_dt) || valid_f32_accum;
+
+    if (!C.data || !valid_dt || C.ndim != 2 ||
+        C.shape[0] != m || C.shape[1] != n) {
+        C = CudaTensor({m, n}, default_dt);
+        beta = 0.0f;
+    }
+}
+
+void matmul_into(CudaTensor& C, const CudaTensor& A, const CudaTensor& B,
+                 bool trans_a, bool trans_b, float beta) {
+    int m = trans_a ? (int)A.shape[1] : (int)A.shape[0];
+    int n = trans_b ? (int)B.shape[0] : (int)B.shape[1];
+    int k = trans_a ? (int)A.shape[0] : (int)A.shape[1];
+    DType out_dt = (A.dtype == DType::F32) ? DType::F32 : A.dtype;
+
+    ensure_gemm_output(C, m, n, out_dt, A.dtype, B.dtype, beta);
+
+    float alpha = 1.0f;
+    cublasGemmEx(ctx.cublas_handle,
+                 trans_b ? CUBLAS_OP_T : CUBLAS_OP_N,
+                 trans_a ? CUBLAS_OP_T : CUBLAS_OP_N,
+                 n, m, k,
+                 &alpha,
+                 B.data, cu_dtype(B.dtype), trans_b ? (int)B.shape[1] : n,
+                 A.data, cu_dtype(A.dtype), trans_a ? (int)A.shape[1] : k,
+                 &beta,
+                 C.data, cu_dtype(C.dtype), n,
+                 cu_compute(A.dtype),
+                 CUBLAS_GEMM_DEFAULT_TENSOR_OP);
+}
+
+void matmul_pair_into(CudaTensor& C0, CudaTensor& C1,
+                      const CudaTensor& A0, const CudaTensor& A1,
+                      const CudaTensor& B0, const CudaTensor& B1,
+                      bool trans_a, bool trans_b, float beta) {
+    const bool same_ab =
+        (A0.dtype == A1.dtype) && (B0.dtype == B1.dtype) &&
+        (A0.shape[0] == A1.shape[0]) && (A0.shape[1] == A1.shape[1]) &&
+        (B0.shape[0] == B1.shape[0]) && (B0.shape[1] == B1.shape[1]);
+    if (!same_ab) {
+        matmul_into(C0, A0, B0, trans_a, trans_b, beta);
+        matmul_into(C1, A1, B1, trans_a, trans_b, beta);
+        return;
+    }
+
+    int m = trans_a ? (int)A0.shape[1] : (int)A0.shape[0];
+    int n = trans_b ? (int)B0.shape[0] : (int)B0.shape[1];
+    int k = trans_a ? (int)A0.shape[0] : (int)A0.shape[1];
+    DType out_dt = (A0.dtype == DType::F32) ? DType::F32 : A0.dtype;
+
+    float beta0 = beta, beta1 = beta;
+    ensure_gemm_output(C0, m, n, out_dt, A0.dtype, B0.dtype, beta0);
+    ensure_gemm_output(C1, m, n, out_dt, A1.dtype, B1.dtype, beta1);
+
+    const int tiles       = ((m + 127) / 128) * ((n + 127) / 128);
+    const int wave_thresh = (ctx.sm_count > 0) ? (2 * ctx.sm_count) : 160;
+
+    if (ctx.pinned_gemm_ptrs_dev != nullptr &&
+        C0.dtype == C1.dtype && beta0 == beta1 && tiles < wave_thresh) {
+        size_t base = (size_t)(ctx.gemm_ptr_cursor++ % (uint64_t)CudaContext::kGemmBatchSlots)
+                    * (size_t)CudaContext::kGemmSlotPtrs;
+        void** h_ptrs = ctx.pinned_gemm_ptrs_host + base;
+        void** d_ptrs = ctx.pinned_gemm_ptrs_dev  + base;
+        h_ptrs[0] = B0.data; h_ptrs[1] = B1.data;
+        h_ptrs[2] = A0.data; h_ptrs[3] = A1.data;
+        h_ptrs[4] = C0.data; h_ptrs[5] = C1.data;
+        std::atomic_thread_fence(std::memory_order_release);
+
+        float alpha = 1.0f;
+        cublasStatus_t st = cublasGemmBatchedEx(
+            ctx.cublas_handle,
+            trans_b ? CUBLAS_OP_T : CUBLAS_OP_N,
+            trans_a ? CUBLAS_OP_T : CUBLAS_OP_N,
+            n, m, k,
+            &alpha,
+            (const void* const*)(d_ptrs + 0), cu_dtype(B0.dtype), trans_b ? (int)B0.shape[1] : n,
+            (const void* const*)(d_ptrs + 2), cu_dtype(A0.dtype), trans_a ? (int)A0.shape[1] : k,
+            &beta0,
+            (void* const*)(d_ptrs + 4),       cu_dtype(C0.dtype), n,
+            2,
+            cu_compute(A0.dtype),
+            CUBLAS_GEMM_DEFAULT_TENSOR_OP);
+        if (st == CUBLAS_STATUS_SUCCESS) return;
+    }
+
+    matmul_into(C0, A0, B0, trans_a, trans_b, beta0);
+    matmul_into(C1, A1, B1, trans_a, trans_b, beta1);
+}
+
+void matmul_triple_into(CudaTensor& C0, CudaTensor& C1, CudaTensor& C2,
+                        const CudaTensor& A0, const CudaTensor& A1, const CudaTensor& A2,
+                        const CudaTensor& B0, const CudaTensor& B1, const CudaTensor& B2,
+                        bool trans_a, bool trans_b, float beta) {
+    const bool same_ab =
+        (A0.dtype == A1.dtype) && (A0.dtype == A2.dtype) &&
+        (B0.dtype == B1.dtype) && (B0.dtype == B2.dtype) &&
+        (A0.shape[0] == A1.shape[0]) && (A0.shape[0] == A2.shape[0]) &&
+        (A0.shape[1] == A1.shape[1]) && (A0.shape[1] == A2.shape[1]) &&
+        (B0.shape[0] == B1.shape[0]) && (B0.shape[0] == B2.shape[0]) &&
+        (B0.shape[1] == B1.shape[1]) && (B0.shape[1] == B2.shape[1]);
+    if (!same_ab) {
+        matmul_into(C0, A0, B0, trans_a, trans_b, beta);
+        matmul_into(C1, A1, B1, trans_a, trans_b, beta);
+        matmul_into(C2, A2, B2, trans_a, trans_b, beta);
+        return;
+    }
+
+    int m = trans_a ? (int)A0.shape[1] : (int)A0.shape[0];
+    int n = trans_b ? (int)B0.shape[0] : (int)B0.shape[1];
+    int k = trans_a ? (int)A0.shape[0] : (int)A0.shape[1];
+    DType out_dt = (A0.dtype == DType::F32) ? DType::F32 : A0.dtype;
+
+    float beta0 = beta, beta1 = beta, beta2 = beta;
+    ensure_gemm_output(C0, m, n, out_dt, A0.dtype, B0.dtype, beta0);
+    ensure_gemm_output(C1, m, n, out_dt, A1.dtype, B1.dtype, beta1);
+    ensure_gemm_output(C2, m, n, out_dt, A2.dtype, B2.dtype, beta2);
+
+    const int tiles       = ((m + 127) / 128) * ((n + 127) / 128);
+    const int wave_thresh = (ctx.sm_count > 0) ? (2 * ctx.sm_count) : 160;
+
+    if (ctx.pinned_gemm_ptrs_dev != nullptr &&
+        C0.dtype == C1.dtype && C0.dtype == C2.dtype &&
+        beta0 == beta1 && beta0 == beta2 && tiles < wave_thresh) {
+        size_t base = (size_t)(ctx.gemm_ptr_cursor++ % (uint64_t)CudaContext::kGemmBatchSlots)
+                    * (size_t)CudaContext::kGemmSlotPtrs;
+        void** h_ptrs = ctx.pinned_gemm_ptrs_host + base;
+        void** d_ptrs = ctx.pinned_gemm_ptrs_dev  + base;
+        h_ptrs[0] = B0.data; h_ptrs[1] = B1.data; h_ptrs[2] = B2.data;
+        h_ptrs[3] = A0.data; h_ptrs[4] = A1.data; h_ptrs[5] = A2.data;
+        h_ptrs[6] = C0.data; h_ptrs[7] = C1.data; h_ptrs[8] = C2.data;
+        std::atomic_thread_fence(std::memory_order_release);
+
+        float alpha = 1.0f;
+        cublasStatus_t st = cublasGemmBatchedEx(
+            ctx.cublas_handle,
+            trans_b ? CUBLAS_OP_T : CUBLAS_OP_N,
+            trans_a ? CUBLAS_OP_T : CUBLAS_OP_N,
+            n, m, k,
+            &alpha,
+            (const void* const*)(d_ptrs + 0), cu_dtype(B0.dtype), trans_b ? (int)B0.shape[1] : n,
+            (const void* const*)(d_ptrs + 3), cu_dtype(A0.dtype), trans_a ? (int)A0.shape[1] : k,
+            &beta0,
+            (void* const*)(d_ptrs + 6),       cu_dtype(C0.dtype), n,
+            3,
+            cu_compute(A0.dtype),
+            CUBLAS_GEMM_DEFAULT_TENSOR_OP);
+        if (st == CUBLAS_STATUS_SUCCESS) return;
+    }
+
+    matmul_into(C0, A0, B0, trans_a, trans_b, beta0);
+    matmul_into(C1, A1, B1, trans_a, trans_b, beta1);
+    matmul_into(C2, A2, B2, trans_a, trans_b, beta2);
+}
+
+CudaTensor matmul(const CudaTensor& A, const CudaTensor& B,
+                  bool trans_a, bool trans_b) {
+    int m = trans_a ? (int)A.shape[1] : (int)A.shape[0];
+    int n = trans_b ? (int)B.shape[0] : (int)B.shape[1];
+    DType out_dt = (A.dtype == DType::F32) ? DType::F32 : A.dtype;
+    CudaTensor C({m, n}, out_dt);
+    matmul_into(C, A, B, trans_a, trans_b, 0.0f);
+    return C;
+}
+
+CudaTensor matmul_transb(const CudaTensor& A, const CudaTensor& B) {
+    return matmul(A, B, false, true);
+}
+
+// ─── RMSNorm ───────────────────────────────────────────────────────────────
+static inline void unpack_rmsnorm_dims(const CudaTensor& t, int& B, int& S, int& D) {
+    if (t.ndim >= 4) {
+        B = (int)t.shape[0] * (int)t.shape[1];
+        S = (int)t.shape[2];
+        D = (int)t.shape[3];
+    } else if (t.ndim == 3) {
+        B = (int)t.shape[0];
+        S = (int)t.shape[1];
+        D = (int)t.shape[2];
+    } else if (t.ndim == 2) {
+        B = (int)t.shape[0];
+        S = 1;
+        D = (int)t.shape[1];
+    } else {
+        B = 1;
+        S = 1;
+        D = (int)t.shape[0];
+    }
+}
+
+CudaTensor rms_norm(const CudaTensor& x, const CudaTensor& gamma, float eps,
+                    CudaTensor& saved_rsqrt, CudaTensor& saved_normed) {
+    int B = 1, S = 1, D = 1;
+    unpack_rmsnorm_dims(x, B, S, D);
+
+    saved_rsqrt = CudaTensor({B, S}, DType::FP16);
+    saved_normed = CudaTensor(x.shape_vec(), DType::FP16);
+    CudaTensor y(x.shape_vec(), DType::FP16);
+
+    rms_norm_fused_kernel_forward(
+        (const __half*)x.data, (const __half*)gamma.data,
+        (__half*)y.data, (__half*)saved_rsqrt.data, (__half*)saved_normed.data,
+        B, S, D, eps, ctx.compute_stream);
+    return y;
+}
+
+CudaTensor fused_add_rms_norm(CudaTensor& x_inout, const CudaTensor& residual_add,
+                              const CudaTensor& gamma, float eps,
+                              CudaTensor& saved_rsqrt, CudaTensor& saved_normed) {
+    int B = 1, S = 1, D = 1;
+    unpack_rmsnorm_dims(x_inout, B, S, D);
+
+    saved_rsqrt  = CudaTensor({B, S}, DType::FP16);
+    saved_normed = CudaTensor(x_inout.shape_vec(), DType::FP16);
+    CudaTensor y(x_inout.shape_vec(), DType::FP16);
+
+    fused_add_rms_norm_kernel_forward(
+        (__half*)x_inout.data, (const __half*)residual_add.data, (const __half*)gamma.data,
+        (__half*)y.data, (__half*)saved_rsqrt.data, (__half*)saved_normed.data,
+        B, S, D, eps, ctx.compute_stream);
+    return y;
+}
+
+void rms_norm_backward(const CudaTensor& dy, const CudaTensor& gamma,
+                       const CudaTensor& saved_rsqrt, const CudaTensor& saved_normed,
+                       CudaTensor& dx, CudaTensor& dgamma, float eps) {
+    int B = 1, S = 1, D = 1;
+    unpack_rmsnorm_dims(dy, B, S, D);
+
+    // Zero-fill removed: rms_norm_fused_kernel_backward deterministically
+    // overwrites 100% of dx [B*S, D] and dgamma [D] without atomicAdd.
+    rms_norm_fused_kernel_backward(
+        (const __half*)dy.data, (const __half*)gamma.data,
+        (const __half*)saved_rsqrt.data, (const __half*)saved_normed.data,
+        (__half*)dx.data, (__half*)dgamma.data,
+        B, S, D, eps, ctx.compute_stream);
+}
+
+void rms_norm_backward_add(const CudaTensor& dy, const CudaTensor& gamma,
+                           const CudaTensor& saved_rsqrt, const CudaTensor& saved_normed,
+                           CudaTensor& dx_inout, CudaTensor& dgamma, float eps) {
+    int B = 1, S = 1, D = 1;
+    unpack_rmsnorm_dims(dy, B, S, D);
+
+    rms_norm_fused_kernel_backward_add(
+        (const __half*)dy.data, (const __half*)gamma.data,
+        (const __half*)saved_rsqrt.data, (const __half*)saved_normed.data,
+        (__half*)dx_inout.data, (__half*)dgamma.data,
+        B, S, D, eps, ctx.compute_stream);
+}
+
+// ─── RoPE ──────────────────────────────────────────────────────────────────
+void rope_inplace(CudaTensor& x, int num_heads, int d_head, int offset,
+                  const float* cos_table, const float* sin_table) {
+    int B = (int)x.shape[0];
+    int S = (int)x.shape[1];
+    rope_fused_forward((__half*)x.data, cos_table, sin_table,
+                       B, S, num_heads, d_head, offset, ctx.compute_stream);
+}
+
+void rope_backward_inplace(CudaTensor& dx, int num_heads, int d_head, int offset,
+                           const float* cos_table, const float* sin_table) {
+    int B = (int)dx.shape[0];
+    int S = (int)dx.shape[1];
+    rope_fused_backward((__half*)dx.data, cos_table, sin_table,
+                        B, S, num_heads, d_head, offset, ctx.compute_stream);
+}
+
+// ─── SwiGLU ────────────────────────────────────────────────────────────────
+CudaTensor swiglu(const CudaTensor& gate, const CudaTensor& up,
+                  CudaTensor& saved_silu) {
+    int B = (int)gate.shape[0], S = (int)gate.shape[1], FD = (int)gate.shape[2];
+    CudaTensor y({B, S, FD}, DType::FP16);
+    saved_silu = CudaTensor({B, S, FD}, DType::FP16);
+
+    swiglu_fused_forward(
+        (const __half*)gate.data, (const __half*)up.data,
+        (__half*)y.data, (__half*)saved_silu.data,
+        B, S, FD, ctx.compute_stream);
+    return y;
+}
+
+void swiglu_backward(const CudaTensor& dy, const CudaTensor& gate,
+                     const CudaTensor& up, const CudaTensor& saved_silu,
+                     CudaTensor& dgate, CudaTensor& dup) {
+    int B = (int)dy.shape[0], S = (int)dy.shape[1], FD = (int)dy.shape[2];
+    swiglu_fused_backward(
+        (const __half*)dy.data, (const __half*)gate.data,
+        (const __half*)up.data, (const __half*)saved_silu.data,
+        (__half*)dgate.data, (__half*)dup.data,
+        B, S, FD, ctx.compute_stream);
+}
+
+// ─── Online-Softmax Device Helpers (internal linkage for cuda_backend) ─────
+static __device__ __forceinline__ void ops_online_softmax_combine(
+    float& m_a, float& d_a, float m_b, float d_b)
+{
+    if (d_b == 0.0f) return;
+    if (d_a == 0.0f) {
+        m_a = m_b;
+        d_a = d_b;
+        return;
+    }
+    if (m_a >= m_b) {
+        d_a += d_b * expf(m_b - m_a);
+    } else if (m_b > m_a) {
+        d_a = d_a * expf(m_a - m_b) + d_b;
+        m_a = m_b;
+    } else {
+        m_a = m_a + m_b;
+        d_a = d_a + d_b;
+    }
+}
+
+static __device__ __forceinline__ void ops_online_softmax_update(
+    float& m, float& d, float x)
+{
+    if (d == 0.0f) {
+        m = x;
+        d = 1.0f;
+    } else if (x > m) {
+        d = d * expf(m - x) + 1.0f;
+        m = x;
+    } else if (m >= x) {
+        d += expf(x - m);
+    } else {
+        m = m + x;
+        d = d + x;
+    }
+}
+
+static __device__ __forceinline__ void ops_row_online_softmax_fp16(
+    const __half* __restrict__ row, int V, int tid, int block_threads,
+    float& out_max, float& out_sum)
+{
+    float m_local = -1e30f;
+    float d_local = 0.0f;
+    const bool aligned = ((((uintptr_t)row) & 15u) == 0u);
+
+    if (aligned && V >= 8) {
+        const int vec_V = V >> 3;
+        const uint4* row_v8 = reinterpret_cast<const uint4*>(row);
+        for (int idx = tid; idx < vec_V; idx += block_threads) {
+            uint4 pack = __ldg(&row_v8[idx]);
+            const __half* h = reinterpret_cast<const __half*>(&pack);
+            float v0 = __half2float(h[0]);
+            float v1 = __half2float(h[1]);
+            float v2 = __half2float(h[2]);
+            float v3 = __half2float(h[3]);
+            float v4 = __half2float(h[4]);
+            float v5 = __half2float(h[5]);
+            float v6 = __half2float(h[6]);
+            float v7 = __half2float(h[7]);
+            float tmax = fmaxf(fmaxf(fmaxf(v0, v1), fmaxf(v2, v3)),
+                               fmaxf(fmaxf(v4, v5), fmaxf(v6, v7)));
+            float tsum = expf(v0 - tmax) + expf(v1 - tmax) + expf(v2 - tmax) + expf(v3 - tmax)
+                       + expf(v4 - tmax) + expf(v5 - tmax) + expf(v6 - tmax) + expf(v7 - tmax);
+            ops_online_softmax_combine(m_local, d_local, tmax, tsum);
+        }
+        for (int j = (vec_V << 3) + tid; j < V; j += block_threads) {
+            ops_online_softmax_update(m_local, d_local, __half2float(__ldg(&row[j])));
+        }
+    } else {
+        for (int j = tid; j < V; j += block_threads) {
+            ops_online_softmax_update(m_local, d_local, __half2float(__ldg(&row[j])));
+        }
+    }
+
+    #pragma unroll
+    for (int offset = 16; offset > 0; offset >>= 1) {
+        float m_other = __shfl_down_sync(0xffffffffu, m_local, offset);
+        float d_other = __shfl_down_sync(0xffffffffu, d_local, offset);
+        ops_online_softmax_combine(m_local, d_local, m_other, d_other);
+    }
+
+    __shared__ float sm_m[32];
+    __shared__ float sm_d[32];
+    const int warp_id   = tid >> 5;
+    const int lane      = tid & 31;
+    const int num_warps = block_threads >> 5;
+    if (lane == 0) {
+        sm_m[warp_id] = m_local;
+        sm_d[warp_id] = d_local;
+    }
+    __syncthreads();
+
+    if (warp_id == 0) {
+        float wm = (lane < num_warps) ? sm_m[lane] : -1e30f;
+        float wd = (lane < num_warps) ? sm_d[lane] : 0.0f;
+        #pragma unroll
+        for (int offset = 16; offset > 0; offset >>= 1) {
+            float m_other = __shfl_down_sync(0xffffffffu, wm, offset);
+            float d_other = __shfl_down_sync(0xffffffffu, wd, offset);
+            ops_online_softmax_combine(wm, wd, m_other, d_other);
+        }
+        if (lane == 0) {
+            sm_m[0] = wm;
+            sm_d[0] = wd;
+        }
+    }
+    __syncthreads();
+    out_max = sm_m[0];
+    out_sum = sm_d[0];
+}
+
+static __global__ void ops_ce_loss_sum_online_kernel(
+    const __half* __restrict__ logits,
+    const int*    __restrict__ targets,
+    const float*  __restrict__ mask,
+    float*        __restrict__ loss_sum_out,
+    int BS, int V)
+{
+    const int pos = blockIdx.x;
+    if (pos >= BS) return;
+
+    const float m   = mask ? mask[pos] : 1.0f;
+    const int   tgt = targets[pos];
+    if (m <= 0.0f || tgt < 0 || tgt >= V) return;
+
+    const __half* row = logits + (size_t)pos * V;
+    float max_val = -1e30f, sum_exp = 0.0f;
+    ops_row_online_softmax_fp16(row, V, threadIdx.x, blockDim.x, max_val, sum_exp);
+
+    if (threadIdx.x == 0) {
+        float tok_loss = -(__half2float(__ldg(&row[tgt])) - max_val - logf(sum_exp)) * m;
+        atomicAdd(loss_sum_out, tok_loss);
+    }
+}
+
+static __global__ void ops_ce_bwd_online_kernel(
+    const __half* __restrict__ logits,
+    const int*    __restrict__ targets,
+    const float*  __restrict__ mask,
+    __half*       __restrict__ d_logits,
+    int BS, int V)
+{
+    const int pos = blockIdx.x;
+    if (pos >= BS) return;
+
+    const int   tid       = threadIdx.x;
+    const int   tgt       = targets[pos];
+    const float m         = mask ? mask[pos] : 1.0f;
+    const bool  valid_tgt = (tgt >= 0 && tgt < V);
+    __half*     drow      = d_logits + (size_t)pos * V;
+
+    if (m == 0.0f) {
+        const uint4 z = make_uint4(0u, 0u, 0u, 0u);
+        if (((((uintptr_t)drow) & 15u) == 0u) && V >= 8) {
+            const int vec_V = V >> 3;
+            uint4* drow_v8 = reinterpret_cast<uint4*>(drow);
+            for (int idx = tid; idx < vec_V; idx += blockDim.x) drow_v8[idx] = z;
+            for (int j = (vec_V << 3) + tid; j < V; j += blockDim.x) drow[j] = __float2half(0.0f);
+        } else {
+            for (int j = tid; j < V; j += blockDim.x) drow[j] = __float2half(0.0f);
+        }
+        return;
+    }
+
+    const __half* row = logits + (size_t)pos * V;
+    float max_val = -1e30f, sum_exp = 0.0f;
+    ops_row_online_softmax_fp16(row, V, tid, blockDim.x, max_val, sum_exp);
+
+    const float inv_sum = 1.0f / sum_exp;
+    const bool  aligned = (((((uintptr_t)row) | ((uintptr_t)drow)) & 15u) == 0u);
+    if (aligned && V >= 8) {
+        const int vec_V    = V >> 3;
+        const int tgt_vec  = valid_tgt ? (tgt >> 3) : -1;
+        const int tgt_lane = tgt & 7;
+        const uint4* row_v8 = reinterpret_cast<const uint4*>(row);
+        uint4* drow_v8      = reinterpret_cast<uint4*>(drow);
+        for (int idx = tid; idx < vec_V; idx += blockDim.x) {
+            uint4 in_pack = __ldg(&row_v8[idx]);
+            const __half* h_in = reinterpret_cast<const __half*>(&in_pack);
+            uint4 out_pack;
+            __half* h_out = reinterpret_cast<__half*>(&out_pack);
+            if (idx != tgt_vec) {
+                #pragma unroll
+                for (int k = 0; k < 8; k++) {
+                    float g  = (expf(__half2float(h_in[k]) - max_val) * inv_sum) * m;
+                    h_out[k] = __float2half(isfinite(g) ? g : 0.0f);
+                }
+            } else {
+                #pragma unroll
+                for (int k = 0; k < 8; k++) {
+                    float prob = expf(__half2float(h_in[k]) - max_val) * inv_sum;
+                    float g    = (prob - ((k == tgt_lane) ? 1.0f : 0.0f)) * m;
+                    h_out[k]   = __float2half(isfinite(g) ? g : 0.0f);
+                }
+            }
+            drow_v8[idx] = out_pack;
+        }
+        for (int j = (vec_V << 3) + tid; j < V; j += blockDim.x) {
+            float prob = expf(__half2float(__ldg(&row[j])) - max_val) * inv_sum;
+            float g    = (prob - ((j == tgt) ? 1.0f : 0.0f)) * m;
+            drow[j]    = __float2half(isfinite(g) ? g : 0.0f);
+        }
+    } else {
+        for (int j = tid; j < V; j += blockDim.x) {
+            float prob = expf(__half2float(__ldg(&row[j])) - max_val) * inv_sum;
+            float g    = (prob - ((j == tgt) ? 1.0f : 0.0f)) * m;
+            drow[j]    = __float2half(isfinite(g) ? g : 0.0f);
+        }
+    }
+}
+
+// ─── Cross-Entropy (1-pass online-softmax forward, 2-pass backward) ────────
+CudaTensor cross_entropy_loss(const CudaTensor& logits,
+                              const CudaTensor& targets,
+                              const CudaTensor& mask) {
+    int V  = (int)logits.shape[logits.ndim - 1];
+    int BS = (V > 0) ? (int)(logits.numel() / (size_t)V) : 0;
+    CudaTensor loss({1}, DType::F32);
+    loss.fill_zero(ctx.compute_stream);
+    if (BS > 0 && V > 0) {
+        ops_ce_loss_sum_online_kernel<<<BS, 256, 0, ctx.compute_stream>>>(
+            (const __half*)logits.data, (const int*)targets.data,
+            (const float*)mask.data, (float*)loss.data, BS, V);
+    }
+    return loss;
+}
+
+void cross_entropy_backward(const CudaTensor& logits, const CudaTensor& targets,
+                            const CudaTensor& mask, CudaTensor& d_logits) {
+    int V  = (int)logits.shape[logits.ndim - 1];
+    int BS = (V > 0) ? (int)(logits.numel() / (size_t)V) : 0;
+    if (BS > 0 && V > 0) {
+        ops_ce_bwd_online_kernel<<<BS, 256, 0, ctx.compute_stream>>>(
+            (const __half*)logits.data, (const int*)targets.data,
+            (const float*)mask.data, (__half*)d_logits.data, BS, V);
+    }
+}
+
+// ─── Embedding ─────────────────────────────────────────────────────────────
+CudaTensor embedding_forward(const CudaTensor& embed, const CudaTensor& token_ids) {
+    int B = 1, S = (int)token_ids.numel(), D = (int)embed.shape[1], V = (int)embed.shape[0];
+    if (token_ids.ndim >= 2) { B = (int)token_ids.shape[0]; S = (int)token_ids.shape[1]; }
+
+    CudaTensor out({B, S, D}, DType::FP16);
+    embedding_gather_forward(
+        (const __half*)embed.data, (const int*)token_ids.data,
+        (__half*)out.data, B, S, D, V, ctx.compute_stream);
+    return out;
+}
+
+// ─── Reshape / Transpose (zero-copy views) ─────────────────────────────────
+// reshape() is already defined inline in cuda_tensor.h — no redefinition here
+
+CudaTensor transpose(CudaTensor& src, const std::vector<int>& axes) {
+    CudaTensor v;
+    v.data   = src.data;
+    v.ndim   = src.ndim;
+    v.nbytes = src.nbytes;
+    v.dtype  = src.dtype;
+    v.owns   = false;
+    for (int i = 0; i < v.ndim && i < 4; i++) {
+        v.shape[i] = src.shape[axes[i]];
+    }
+    return v;
+}
+
+// ─── Sum ───────────────────────────────────────────────────────────────────
+CudaTensor sum_all(const CudaTensor& t) {
+    CudaTensor out({1}, DType::F32);
+    if (t.dtype == DType::FP16) {
+        sum_all_fp16_impl((const __half*)t.data, (float*)out.data, t.numel(),
+                     ctx.compute_stream);
+    }
+    cuda::sync_compute();
+    return out;
+}
+
+// ─── AdamW ─────────────────────────────────────────────────────────────────
+void adamw_step(CudaTensor& param, CudaTensor& master_param,
+                CudaTensor& m, CudaTensor& v,
+                const CudaTensor& grad,
+                float lr, float beta1, float beta2,
+                float eps, float wd, int step) {
+    adamw_fused_update(
+        (__half*)param.data, (float*)master_param.data,
+        (float*)m.data, (float*)v.data,
+        (const __half*)grad.data,
+        param.numel(), lr, beta1, beta2, eps, wd, step,
+        ctx.compute_stream);
+}
+
+// ─── Reduction kernels (needed by cross_entropy) ──────────────────────────
+__global__ void sum_reduce_fp16(const __half* in, float* out, size_t n) {
+    extern __shared__ float s[];
+    int tid = threadIdx.x;
+    float sum = 0.0f;
+    for (size_t i = tid; i < n; i += blockDim.x)
+        sum += __half2float(in[i]);
+    s[tid] = sum;
+    __syncthreads();
+    for (int stride = blockDim.x / 2; stride > 0; stride >>= 1) {
+        if (tid < stride) s[tid] += s[tid + stride];
+        __syncthreads();
+    }
+    if (tid == 0) out[0] = s[0];
+}
+
+void sum_all_fp16_impl(const __half* in, float* out, size_t n, cudaStream_t stream) {
+    int block = 256;
+    sum_reduce_fp16<<<1, block, block * sizeof(float), stream>>>(in, out, n);
+}
+
+// ─── DPO / RL: 1-Pass Vectorized Online-Softmax Log-Probs ─────────────────
+// Computes per-token log_softmax(logits)[target] on active (mask > 0) tokens
+// in a single coalesced 128-bit uint4 pass over V, skipping masked rows entirely.
+static __global__ void per_token_masked_lp_online_kernel(
+    const __half* __restrict__ logits,
+    const int*    __restrict__ targets,
+    const float*  __restrict__ mask,
+    float*        __restrict__ tok_lp,
+    int BS, int V)
+{
+    const int pos = blockIdx.x;
+    if (pos >= BS) return;
+    const int tid = threadIdx.x;
+
+    if (mask[pos] <= 0.0f) {
+        if (tid == 0) tok_lp[pos] = 0.0f;
+        return;
+    }
+    const int target = targets[pos];
+    if (target < 0 || target >= V) {
+        if (tid == 0) tok_lp[pos] = 0.0f;
+        return;
+    }
+
+    const __half* row = logits + (size_t)pos * V;
+    float max_val = -1e30f, sum_exp = 0.0f;
+    ops_row_online_softmax_fp16(row, V, tid, blockDim.x, max_val, sum_exp);
+
+    if (tid == 0) {
+        tok_lp[pos] = __half2float(__ldg(&row[target])) - max_val - logf(sum_exp);
+    }
+}
+
+static __global__ void reduce_seq_mean_lp_kernel(
+    const float* __restrict__ tok_lp,
+    const float* __restrict__ mask,
+    float*       __restrict__ out,
+    int B, int S)
+{
+    const int b = blockIdx.x;
+    if (b >= B) return;
+    const int tid = threadIdx.x;
+
+    float lsum = 0.0f, lcnt = 0.0f;
+    const int base = b * S;
+    for (int t = tid; t < S; t += blockDim.x) {
+        if (mask[base + t] > 0.0f) {
+            lsum += tok_lp[base + t];
+            lcnt += 1.0f;
+        }
+    }
+
+    #pragma unroll
+    for (int offset = 16; offset > 0; offset >>= 1) {
+        lsum += __shfl_down_sync(0xffffffffu, lsum, offset);
+        lcnt += __shfl_down_sync(0xffffffffu, lcnt, offset);
+    }
+
+    __shared__ float sm_sum[32];
+    __shared__ float sm_cnt[32];
+    const int warp_id   = tid >> 5;
+    const int lane      = tid & 31;
+    const int num_warps = blockDim.x >> 5;
+    if (lane == 0) {
+        sm_sum[warp_id] = lsum;
+        sm_cnt[warp_id] = lcnt;
+    }
+    __syncthreads();
+
+    if (warp_id == 0) {
+        float ws = (lane < num_warps) ? sm_sum[lane] : 0.0f;
+        float wc = (lane < num_warps) ? sm_cnt[lane] : 0.0f;
+        #pragma unroll
+        for (int offset = 16; offset > 0; offset >>= 1) {
+            ws += __shfl_down_sync(0xffffffffu, ws, offset);
+            wc += __shfl_down_sync(0xffffffffu, wc, offset);
+        }
+        if (lane == 0) {
+            out[b] = (wc > 0.0f) ? (ws / wc) : 0.0f;
+        }
+    }
+}
+
+CudaTensor masked_log_probs(const CudaTensor& logits, const CudaTensor& targets,
+                            const CudaTensor& mask) {
+    // logits: [B, S, V] or [B*S, V], targets: [B, S] or [B*S], mask: [B, S] or [B*S]
+    int BS = (int)targets.numel();
+    int V  = (logits.ndim == 3) ? (int)logits.shape[2] : (int)logits.shape[logits.ndim - 1];
+
+    CudaTensor out({1}, DType::F32);
+    if (BS <= 0 || V <= 0) {
+        out.fill_zero(ctx.compute_stream);
+        return out;
+    }
+    CudaTensor tok_lp({(int64_t)BS}, DType::F32);
+    const int block = 256;
+    per_token_masked_lp_online_kernel<<<BS, block, 0, ctx.compute_stream>>>(
+        (const __half*)logits.data, (const int*)targets.data,
+        (const float*)mask.data, (float*)tok_lp.data, BS, V);
+    reduce_seq_mean_lp_kernel<<<1, block, 0, ctx.compute_stream>>>(
+        (const float*)tok_lp.data, (const float*)mask.data,
+        (float*)out.data, 1, BS);
+    return out;
+}
+
+void masked_log_probs_batch_into(const CudaTensor& logits, const CudaTensor& targets,
+                                 const CudaTensor& mask, int B, int S, CudaTensor& out) {
+    int BS = B * S;
+    int V  = (logits.ndim == 3) ? (int)logits.shape[2] : (int)logits.shape[logits.ndim - 1];
+    if (!out.data || out.dtype != DType::F32 || out.numel() != (size_t)B) {
+        out = CudaTensor({(int64_t)B}, DType::F32);
+    }
+    if (BS <= 0 || V <= 0) {
+        out.fill_zero(ctx.compute_stream);
+        return;
+    }
+    CudaTensor tok_lp({(int64_t)BS}, DType::F32);
+    const int block = 256;
+    per_token_masked_lp_online_kernel<<<BS, block, 0, ctx.compute_stream>>>(
+        (const __half*)logits.data, (const int*)targets.data,
+        (const float*)mask.data, (float*)tok_lp.data, BS, V);
+    reduce_seq_mean_lp_kernel<<<B, block, 0, ctx.compute_stream>>>(
+        (const float*)tok_lp.data, (const float*)mask.data,
+        (float*)out.data, B, S);
+}
+
+CudaTensor masked_log_probs_batch(const CudaTensor& logits, const CudaTensor& targets,
+                                  const CudaTensor& mask, int B, int S) {
+    CudaTensor out({(int64_t)B}, DType::F32);
+    masked_log_probs_batch_into(logits, targets, mask, B, S, out);
+    return out;
+}
+
+// ─── DPO / DDP: vectorized uint4 scale_fp16 (asynchronous on compute_stream) ─
+static __global__ void scale_fp16_vec8_kernel(__half* __restrict__ data, float scale, size_t n) {
+    const size_t vec_n = n >> 3;
+    const size_t idx   = (size_t)blockIdx.x * blockDim.x + threadIdx.x;
+    if (idx < vec_n) {
+        uint4 pack = reinterpret_cast<const uint4*>(data)[idx];
+        __half* h  = reinterpret_cast<__half*>(&pack);
+        #pragma unroll
+        for (int k = 0; k < 8; k++) {
+            h[k] = __float2half(__half2float(h[k]) * scale);
+        }
+        reinterpret_cast<uint4*>(data)[idx] = pack;
+    }
+    if (blockIdx.x == 0 && threadIdx.x < 8) {
+        size_t tail = (vec_n << 3) + threadIdx.x;
+        if (tail < n) {
+            data[tail] = __float2half(__half2float(data[tail]) * scale);
+        }
+    }
+}
+
+__global__ void scale_fp16_kernel(const __half* in, __half* out, float scale, size_t n) {
+    size_t idx = (size_t)blockIdx.x * blockDim.x + threadIdx.x;
+    if (idx < n) {
+        out[idx] = __float2half(__half2float(in[idx]) * scale);
+    }
+}
+
+void scale_fp16(CudaTensor& t, float scale) {
+    size_t n = t.numel();
+    if (n == 0) return;
+    int block = 256;
+    if (((((uintptr_t)t.data) & 15u) == 0u) && n >= 8) {
+        size_t vec_n = n >> 3;
+        int grid = (int)((vec_n + block - 1) / block);
+        if (grid < 1) grid = 1;
+        scale_fp16_vec8_kernel<<<grid, block, 0, ctx.compute_stream>>>(
+            (__half*)t.data, scale, n);
+    } else {
+        int grid = (int)((n + block - 1) / block);
+        scale_fp16_kernel<<<grid, block, 0, ctx.compute_stream>>>(
+            (const __half*)t.data, (__half*)t.data, scale, n);
+    }
+}
+
+} // namespace cuda
+
+// ─── Free-function wrappers (declared in cuda_kernels.cuh, no namespace) ──
+void sum_all_fp16(const __half* in, float* out, size_t n, cudaStream_t stream) {
+    cuda::sum_all_fp16_impl(in, out, n, stream);
+}

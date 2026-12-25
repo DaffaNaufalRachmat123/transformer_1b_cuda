@@ -1,0 +1,19 @@
+{
+  "tsv": "data/wikidata_facts_expanded_train.tsv",
+  "facts": 63066,
+  "exposures": 150,
+  "by_lang": {
+    "en": {
+      "documents": 2485472,
+      "bytes": 493156039,
+      "est_tokens": 139704260,
+      "path": "/Users/daffanaufalrachmat/Documents/Real Projects/TransformerSample/transformer_100m_cuda/data/corpus_inject_facts/facts_en.txt"
+    },
+    "ja": {
+      "documents": 2485472,
+      "bytes": 730189260,
+      "est_tokens": 229619264,
+      "path": "/Users/daffanaufalrachmat/Documents/Real Projects/TransformerSample/transformer_100m_cuda/data/corpus_inject_facts/facts_ja.txt"
+    }
+  }
+}

@@ -1,0 +1,7 @@
+{
+  "per_category": {
+    "star_constellation": 400
+  },
+  "total_new": 400,
+  "out": "data/wikidata_facts_expanded.tsv"
+}
