@@ -8,7 +8,8 @@
 #   bash scripts/run_1b_opt.sh verify        # Build + run all 22 grad_check tests (Gate G1)
 #   bash scripts/run_1b_opt.sh smoke         # 4K->8K->16K->32K short curriculum smoke test (Gate G3/G4)
 #   bash scripts/run_1b_opt.sh ablation      # 2B-token Muon vs AdamW comparison (Gate G2)
-#   bash scripts/run_1b_opt.sh pretrain100b  # Full 100B-token production curriculum launch
+#   bash scripts/run_1b_opt.sh pretrain100b      # Full 100B-token production curriculum launch
+#   bash scripts/run_1b_opt.sh pretrain180b_128k # Tier A 1.37B 180B 4K->128K curriculum w/ phase upload + VRAM OOM gate
 #
 # Optional env overrides:
 #   DATA_DIR=data/corpus_1b
@@ -153,8 +154,41 @@ case "$MODE" in
             $FP8_ARGS $DDP_ARGS
         ;;
 
+    pretrain180b_128k)
+        detect_gpus
+        detect_fp8
+        ARCH_128K="${ARCH_CFG_128K:-config_1b_128k.json}"
+        echo "=== [Production Tier A 1.37B] 180B-Token Progressive 4K->8K->16K->32K->64K->128K ==="
+        echo "  GPUs=${NUM_GPUS} | FP8='${FP8_ARGS:-off}' | Arch=${ARCH_128K} | Vocab=${VOCAB_DIR} | Ckpt=${CKPT_DIR}"
+        echo "  Phase-End Sync Upload: ON | Auto VRAM OOM Gate: ON"
+        mkdir -p "$CKPT_DIR"
+        ./build/train_pretrain_cuda \
+            --arch_config "$ARCH_128K" \
+            --data_dir "$DATA_DIR" \
+            --vocab_dir "$VOCAB_DIR" \
+            --checkpoint_dir "$CKPT_DIR" \
+            --optimizer muon \
+            --muon_beta 0.95 --muon_lr_mult 1.0 --muon_ns_steps 5 \
+            --lr_schedule wsd --wsd_warmup_tokens 2B --wsd_decay_tokens 27B --wsd_decay_shape sqrt \
+            --curriculum 180b_128k \
+            --upload_on_phase_end \
+            --vram_probe_on_switch \
+            --batch_size "$BATCH_SIZE" \
+            --global_batch_tokens 262144 \
+            --grad_ckpt auto \
+            --ce_chunk_size 2048 \
+            --z_loss 1e-4 \
+            --lr "$LR" \
+            --grad_clip 0.5 \
+            --safety light \
+            --log_every 10 \
+            --save_every 500 \
+            --resume \
+            $FP8_ARGS $DDP_ARGS
+        ;;
+
     *)
-        echo "Usage: bash scripts/run_1b_opt.sh {verify|smoke|ablation|pretrain100b}"
+        echo "Usage: bash scripts/run_1b_opt.sh {verify|smoke|ablation|pretrain100b|pretrain180b_128k}"
         exit 1
         ;;
 esac

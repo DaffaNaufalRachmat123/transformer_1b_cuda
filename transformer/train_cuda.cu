@@ -187,6 +187,8 @@ static bool g_overwrite_ckpt = true;  // always overwrite checkpoint
 static int g_upload_every  = 0;      // 0 = disabled; N = upload ckpt to GDrive every N steps
 static int g_upload_prep_ahead = 20; // prepare zip N steps before upload_every
 static std::string g_upload_script = ""; // path to upload script
+static bool g_upload_on_phase_end  = true; // save & synchronously upload ckpt when a context phase finishes
+static bool g_vram_probe_on_switch = true; // probe GPU VRAM before escalating seq_len; stop cleanly if OOM
 static int g_debug_steps   = 0;      // 0 = disabled; N = dump diag every N steps
 
 // ─── Eval-during-training config ────────────────────────────────────────────
@@ -313,6 +315,19 @@ static std::vector<PhaseConfig> compute_phases(uint64_t total_tokens) {
                 {32768,  4'000'000'000ULL, 1000000.0f, "long_32k"  },
                 { 4096,  6'000'000'000ULL, 1000000.0f, "anneal_4k" },
                 {32768,  2'000'000'000ULL, 1000000.0f, "anneal_32k"},
+            };
+        } else if (g_curriculum_spec == "180b_128k" || g_curriculum_spec == "180B_128K") {
+            // Tier A 1.37B 6-language 180B progressive curriculum up to 128K context.
+            // At each context escalation (4K->8K->16K->32K->64K->128K), the trainer
+            // saves & synchronously uploads a checkpoint, then probes GPU VRAM for the
+            // next context size — continuing if it fits, or stopping cleanly if OOM.
+            out = {
+                {  4096, 120'000'000'000ULL,  500000.0f, "base_4k"   },
+                {  8192,  20'000'000'000ULL,  500000.0f, "mid_8k"    },
+                { 16384,  12'000'000'000ULL,  750000.0f, "long_16k"  },
+                { 32768,  10'000'000'000ULL, 1000000.0f, "long_32k"  },
+                { 65536,   9'000'000'000ULL, 2500000.0f, "long_64k"  },
+                {131072,   9'000'000'000ULL, 5000000.0f, "long_128k" },
             };
         } else {
             // Parse comma-separated "seq:tokens[@theta]" entries
@@ -995,6 +1010,10 @@ int main(int argc, char** argv) {
         else if (arg == "--upload_every" && i+1 < argc) g_upload_every = std::stoi(argv[++i]);
         else if (arg == "--upload_prep_ahead" && i+1 < argc) g_upload_prep_ahead = std::stoi(argv[++i]);
         else if (arg == "--upload_script" && i+1 < argc) g_upload_script = argv[++i];
+        else if (arg == "--upload_on_phase_end")         g_upload_on_phase_end = true;
+        else if (arg == "--no_upload_on_phase_end")      g_upload_on_phase_end = false;
+        else if (arg == "--vram_probe_on_switch")        g_vram_probe_on_switch = true;
+        else if (arg == "--no_vram_probe_on_switch")     g_vram_probe_on_switch = false;
         else if (arg == "--debug_steps" && i+1 < argc) g_debug_steps = std::stoi(argv[++i]);
         else if (arg == "--eval_every_tokens" && i+1 < argc) g_eval_every_tokens = std::stoull(argv[++i]);
         else if (arg == "--eval_infer_bin" && i+1 < argc)   g_eval_infer_bin = argv[++i];
@@ -1018,7 +1037,11 @@ int main(int argc, char** argv) {
             printf("  --wsd_decay_tokens <N>    WSD decay/anneal tokens (supports K/M/B) [auto: 10%%]\n");
             printf("  --wsd_decay_shape <name>  WSD decay curve: 'sqrt', 'cosine', or 'linear' [sqrt]\n");
             printf("  --min_lr <float>          Floor LR [auto: 0.0 for WSD, 0.1*lr for cosine]\n");
-            printf("  --curriculum <spec>       Context curriculum: '100b' preset or 'seq:toks[@theta],...'\n");
+            printf("  --curriculum <spec>       Context curriculum: '100b', '180b_128k', or 'seq:toks[@theta],...'\n");
+            printf("  --upload_on_phase_end     Save & synchronously upload ckpt at each context phase end [default: on]\n");
+            printf("  --no_upload_on_phase_end  Disable automatic upload at context phase boundaries\n");
+            printf("  --vram_probe_on_switch    Probe GPU VRAM before escalating context; stop cleanly if OOM [default: on]\n");
+            printf("  --no_vram_probe_on_switch Disable GPU VRAM probe on context switch\n");
             printf("  --batch_size <N>          Batch size per GPU [8]\n");
             printf("  --seq <N>                 Sequence length (single-phase) [2048]\n");
             printf("  --grad_accum <N>          Gradient accumulation micro-steps [1]\n");
@@ -1780,6 +1803,85 @@ printf("║  Safety: %-7s | LR: %-8.1e                             ║\n",
         return (cuda::arena.capacity_ > 0 && est_act_bytes > (cuda::arena.capacity_ * 55ULL) / 100ULL);
     };
 
+    // Live GPU VRAM feasibility probe before escalating to a longer context size
+    // (e.g., 32K -> 64K or 64K -> 128K). Combines exact analytical activation +
+    // workspace budgeting with a real cudaMalloc overflow probe so OOM triggers a
+    // clean graceful stop AFTER the previous phase checkpoint is safely uploaded.
+    auto probe_vram_for_context = [&](int next_B, int next_S, bool next_grad_ckpt) -> bool {
+        cuda::arena.reset();
+        cuda::sync_compute();
+
+        size_t free_bytes = 0, total_bytes = 0;
+        cudaError_t mem_err = cudaMemGetInfo(&free_bytes, &total_bytes);
+        if (mem_err != cudaSuccess) {
+            cudaGetLastError();
+            fprintf(stderr, "[VRAM-PROBE] WARN: cudaMemGetInfo failed (%s) — treating as OOM\n",
+                    cudaGetErrorString(mem_err));
+            return false;
+        }
+
+        const size_t kv_dim = (size_t)N_KV_HEADS * (size_t)D_HEAD;
+        const size_t bs = (size_t)next_B * (size_t)next_S;
+        const size_t ce_chunk = (g_ce_chunk_size > 0)
+            ? std::min<size_t>(bs, (size_t)g_ce_chunk_size)
+            : bs;
+        const size_t ce_bytes = 2ULL * ce_chunk * (size_t)VOCAB_SIZE * 2ULL;
+        const size_t one_layer_bytes = bs * (
+            12ULL * (size_t)D_MODEL + 6ULL * kv_dim + 8ULL * (size_t)FFN_DIM
+            + 8ULL * (size_t)N_Q_HEADS + 4ULL * (size_t)N_KV_HEADS
+        ) * 2ULL;
+        const size_t ckpt_saved_bytes = next_grad_ckpt
+            ? ((size_t)N_LAYERS * bs * (size_t)D_MODEL * 2ULL)
+            : ((size_t)N_LAYERS * one_layer_bytes);
+        const size_t workspace_margin = 256ULL << 20; // 256 MiB cuBLAS/FlashAttn safety margin
+        const size_t est_needed = ckpt_saved_bytes + std::max(one_layer_bytes, ce_bytes) + workspace_margin;
+        const size_t arena_cap  = cuda::arena.capacity_;
+        const size_t avail_bytes = arena_cap + free_bytes;
+
+        const double gib = 1024.0 * 1024.0 * 1024.0;
+        printf("[VRAM-PROBE] Checking seq=%d batch=%d grad_ckpt=%s | est_needed=%.2f GiB | "
+               "avail=%.2f GiB (arena=%.2f + free=%.2f / total=%.2f GiB)\n",
+               next_S, next_B, next_grad_ckpt ? "on" : "off",
+               (double)est_needed / gib, (double)avail_bytes / gib,
+               (double)arena_cap / gib, (double)free_bytes / gib, (double)total_bytes / gib);
+        fflush(stdout);
+
+        if (est_needed > avail_bytes) {
+            printf("[VRAM-PROBE] FAIL (analytical): est_needed (%.2f GiB) exceeds available VRAM (%.2f GiB)\n",
+                   (double)est_needed / gib, (double)avail_bytes / gib);
+            fflush(stdout);
+            return false;
+        }
+
+        if (est_needed <= arena_cap) {
+            printf("[VRAM-PROBE] PASS: fits entirely inside pre-allocated CUDA arena (%.2f / %.2f GiB)\n",
+                   (double)est_needed / gib, (double)arena_cap / gib);
+            fflush(stdout);
+            return true;
+        }
+
+        // Needs memory beyond pre-allocated arena — perform a real live cudaMalloc probe
+        // for the overflow + safety margin to verify the GPU will not OOM mid-step.
+        const size_t probe_bytes = est_needed - arena_cap;
+        void* probe_ptr = nullptr;
+        cudaError_t alloc_err = cudaMalloc(&probe_ptr, probe_bytes);
+        if (alloc_err != cudaSuccess || !probe_ptr) {
+            cudaGetLastError(); // clear sticky OOM error cleanly
+            printf("[VRAM-PROBE] FAIL (live cudaMalloc %.2f GiB overflow): %s\n",
+                   (double)probe_bytes / gib, cudaGetErrorString(alloc_err));
+            fflush(stdout);
+            return false;
+        }
+        cudaFree(probe_ptr);
+        cuda::sync_compute();
+        printf("[VRAM-PROBE] PASS (live cudaMalloc %.2f GiB overflow succeeded)\n",
+               (double)probe_bytes / gib);
+        fflush(stdout);
+        return true;
+    };
+
+    bool uploaded_at_phase_stop = false;
+
     while (g_tokens_processed < g_max_tokens && !g_stop_requested) {
         // Update seq_len & global RoPE theta based on multi-stage curriculum phase
         const size_t new_phase_idx = get_phase_idx_for_tokens(g_tokens_processed, phases);
@@ -1788,7 +1890,89 @@ printf("║  Safety: %-7s | LR: %-8.1e                             ║\n",
         const bool   theta_changed = (cur_phase_cfg.rope_theta_global > 0.0f &&
                                       std::fabs(cur_phase_cfg.rope_theta_global - ROPE_THETA_GLOBAL) > 1.0f);
         if (cur_seq != g_max_seq || (int)new_phase_idx != g_current_phase || theta_changed) {
-            const bool seq_changed = (cur_seq != g_max_seq);
+            const int  prev_seq    = g_max_seq;
+            const bool seq_changed = (cur_seq != prev_seq);
+            const bool escalating_context = (step > start_step && seq_changed && cur_seq > prev_seq);
+
+            // ── PHASE-BOUNDARY CHECKPOINT + SYNCHRONOUS UPLOAD + VRAM PROBE GATE ──
+            // Whenever a context phase finishes (e.g., 32K -> 64K or 64K -> 128K):
+            //   1. Save checkpoint for the completed context size.
+            //   2. Upload checkpoint synchronously and WAIT until upload completes.
+            //   3. Probe GPU VRAM for the next context size & target batch size.
+            //   4. If OOM / insufficient VRAM, stop gracefully without crashing.
+            if (escalating_context) {
+                cuda::sync_compute();
+                printf("\n[PHASE-GATE] Completed context seq=%d at %s tokens (step=%d). "
+                       "Preparing transition -> seq=%d (%s)...\n",
+                       prev_seq, fmt_tok(g_tokens_processed).c_str(), step,
+                       cur_seq, cur_phase_cfg.label.c_str());
+                fflush(stdout);
+
+#ifdef USE_DDP
+                if (!g_use_ddp || cuda::ddp::is_main()) {
+#endif
+                    const std::string tag = "_seq" + std::to_string(prev_seq);
+                    save_checkpoint(g_checkpoint_dir, params, adamw_m, adamw_v,
+                                    g_tokens_processed, step,
+                                    ema_loss, ema_local_min, lr_decay_factor, tag);
+                    save_checkpoint(g_checkpoint_dir, params, adamw_m, adamw_v,
+                                    g_tokens_processed, step,
+                                    ema_loss, ema_local_min, lr_decay_factor);
+
+                    if (g_upload_on_phase_end && !guard_stopping()) {
+                        std::string script = g_upload_script.empty()
+                            ? "python3 scripts/upload_gdrive.py"
+                            : g_upload_script;
+                        std::string cmd = script
+                            + " --ckpt_dir " + g_checkpoint_dir
+                            + " --step " + std::to_string(step)
+                            + " --tokens " + std::to_string(g_tokens_processed)
+                            + " --stage pretrain_seq" + std::to_string(prev_seq)
+                            + " --zip"; // synchronous: wait until upload completes!
+                        printf("[PHASE-GATE] Uploading completed seq=%d checkpoint (waiting until done)...\n",
+                               prev_seq);
+                        fflush(stdout);
+                        int rc = system(cmd.c_str());
+                        printf("[PHASE-GATE] Upload finished (rc=%d).\n", rc);
+                        fflush(stdout);
+                    }
+#ifdef USE_DDP
+                }
+                if (g_use_ddp) (void)cuda::ddp::allreduce_scalar_max(0.0f); // barrier after rank-0 upload
+#endif
+
+                if (g_vram_probe_on_switch) {
+                    int next_batch = g_batch_size;
+                    if (const char* env_bs = std::getenv("TW_SEQ_SWITCH_BATCH"); env_bs && *env_bs) {
+                        next_batch = std::max(1, std::atoi(env_bs));
+                    } else {
+                        next_batch = std::max(1, (cli_batch_size * cli_seq) / cur_seq);
+                    }
+                    const bool next_gc = decide_grad_ckpt(next_batch, cur_seq);
+                    bool local_ok = probe_vram_for_context(next_batch, cur_seq, next_gc);
+                    bool all_ok = local_ok;
+#ifdef USE_DDP
+                    if (g_use_ddp) {
+                        float oom_any = cuda::ddp::allreduce_scalar_max(local_ok ? 0.0f : 1.0f);
+                        all_ok = (oom_any < 0.5f);
+                    }
+#endif
+                    if (!all_ok) {
+                        printf("\n[PHASE-GATE] STOP: GPU cannot fit next context seq=%d (batch=%d). "
+                               "Completed seq=%d checkpoint is already saved%s. Ending training cleanly.\n",
+                               cur_seq, next_batch, prev_seq,
+                               g_upload_on_phase_end ? " and uploaded" : "");
+                        fflush(stdout);
+                        uploaded_at_phase_stop = g_upload_on_phase_end;
+                        g_stop_requested = true;
+                        break;
+                    }
+                    printf("[PHASE-GATE] VRAM OK — advancing to context seq=%d (batch=%d).\n\n",
+                           cur_seq, next_batch);
+                    fflush(stdout);
+                }
+            }
+
             g_max_seq = cur_seq;
             g_current_phase = (int)new_phase_idx;
 
@@ -2461,7 +2645,10 @@ printf("║  Safety: %-7s | LR: %-8.1e                             ║\n",
     cuda::arena.print_stats();
 
     // ─── Final upload to Google Drive ─────────────────────────────────────
-    if (!guard_stopping()) {
+    if (!guard_stopping() && !uploaded_at_phase_stop) {
+#ifdef USE_DDP
+        if (!g_use_ddp || cuda::ddp::is_main()) {
+#endif
         std::string script = g_upload_script.empty()
             ? "python3 scripts/upload_gdrive.py"
             : g_upload_script;
@@ -2472,6 +2659,9 @@ printf("║  Safety: %-7s | LR: %-8.1e                             ║\n",
             + " --stage pretrain --zip";
         printf("[UPLOAD] Final upload...\n");
         (void)system(cmd.c_str());
+#ifdef USE_DDP
+        }
+#endif
     }
 
     cudaFree(d_norm_sq);
