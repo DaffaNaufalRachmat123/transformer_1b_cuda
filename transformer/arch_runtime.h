@@ -44,9 +44,16 @@ inline bool load(const std::string& path, ModelConfig& cfg) {
                 cfg.d_head);
         return false;
     }
-    printf("[ARCH] %s -> D=%u L=%u QH=%u KVH=%u DH=%u FFN=%u V=%u qk_norm=%s | %.1fM params\n",
+    uint32_t n_global = 0;
+    for (uint32_t l = 0; l < cfg.n_layers; l++)
+        if (cfg.is_global_layer(l)) n_global++;
+    printf("[ARCH] %s -> D=%u L=%u QH=%u KVH=%u DH=%u FFN=%u V=%u max_seq=%u qk_norm=%s "
+           "swa=%u (global=%u/%u, theta=%.0f/%.0f) | %.1fM params\n",
            path.c_str(), cfg.d_model, cfg.n_layers, cfg.n_q_heads, cfg.n_kv_heads,
-           cfg.d_head, cfg.ffn_dim, cfg.vocab_size, cfg.qk_norm ? "on" : "off",
+           cfg.d_head, cfg.ffn_dim, cfg.vocab_size, cfg.max_seq_len,
+           cfg.qk_norm ? "on" : "off",
+           cfg.swa_window, n_global, cfg.n_layers,
+           cfg.rope_theta_local, cfg.rope_theta_global,
            cfg.param_count() / 1e6);
     return true;
 }

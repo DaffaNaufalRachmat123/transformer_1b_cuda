@@ -71,11 +71,43 @@ def report(path, seq, vram_gb):
           f"V={c['vocab_size']}")
     print(f"  params          : {n/1e6:.1f}M")
 
-    # AdamW keeps FP32 master + m + v alongside FP16 weights and grads.
-    static_gb = n * (2 + 4 + 4 + 4 + 2) / 1024**3
-    print(f"  static VRAM     : {static_gb:.2f} GB  (fp16 w+g, fp32 master+m+v)")
+    # Hybrid SWA + Dual RoPE topology summary
+    swa_w = int(c.get("swa_window", 0))
+    g_every = int(c.get("global_attn_every", 1))
+    L = int(c["n_layers"])
+    if swa_w > 0 and g_every > 1:
+        n_global = sum(1 for l in range(L) if ((l + 1) % g_every == 0) or (l + 1 == L))
+        n_swa = L - n_global
+        th_l = float(c.get("rope_theta_local", 10000.0))
+        th_g = float(c.get("rope_theta_global", c.get("rope_theta", 500000.0)))
+        print(f"  attention       : Hybrid SWA W={swa_w} ({n_swa} local / {n_global} global, every {g_every})")
+        print(f"  dual RoPE theta : local={th_l:.0f} | global={th_g:.0f} | max_seq={c.get('max_seq_len', 2048)}")
+    else:
+        print(f"  attention       : Full causal ({L} global layers) | max_seq={c.get('max_seq_len', 2048)}")
 
-    # Activations scale with width x depth; logits scale with vocab.
+    # Parameter breakdown: 2D hidden weights (Muon) vs 1D/embed (AdamW)
+    d, dh = c["d_model"], c["d_head"]
+    q_dim, kv_dim, ffn = c["n_q_heads"] * dh, c["n_kv_heads"] * dh, c["ffn_dim"]
+    muon_2d = L * (d * q_dim + 2 * d * kv_dim + q_dim * d + 3 * d * ffn)
+    adamw_only = n - muon_2d
+
+    # AdamW keeps FP32 master + m + v alongside BF16/FP16 weights and grads (16 B/param).
+    # Muon drops FP32 `v` for all internal 2D weights (12 B/param on Muon group).
+    static_adamw_gb = n * (2 + 4 + 4 + 4 + 2) / 1024**3
+    static_muon_gb  = (adamw_only * 16 + muon_2d * 12) / 1024**3
+    print(f"  static VRAM     : {static_adamw_gb:.2f} GB (AdamW) | {static_muon_gb:.2f} GB (Muon, saves {static_adamw_gb - static_muon_gb:.2f} GB)")
+
+    # Optimized training VRAM estimate (Per-Layer Grad-Ckpt + Chunked CE chunk=2048)
+    ce_chunk = min(seq, 2048)
+    ckpt_saved_gb = (L * seq * d * 2) / 1024**3
+    one_layer_peak_gb = (seq * (12 * d + 6 * kv_dim + 8 * ffn + 8 * c["n_q_heads"] + 4 * c["n_kv_heads"]) * 2) / 1024**3
+    chunked_ce_gb = (2 * ce_chunk * c["vocab_size"] * 2) / 1024**3
+    opt_act_gb = ckpt_saved_gb + max(one_layer_peak_gb, chunked_ce_gb) + 0.15  # +0.15 GB NS/cuBLAS workspace
+    opt_total_muon_gb = static_muon_gb + opt_act_gb
+    print(f"  opt VRAM (B=1)  : {opt_total_muon_gb:.2f} GB @ seq={seq} (Muon + grad_ckpt + ce_chunk={ce_chunk}, act={opt_act_gb:.2f} GB)")
+
+    # Legacy T4 un-checkpointed estimate (preserved for backwards comparison)
+    static_gb = static_adamw_gb
     act_scale = (c["d_model"] / BASE_D_MODEL) * (c["n_layers"] / BASE_LAYERS)
     logits_gb = seq * c["vocab_size"] * 6 / 1024**3          # fp16 + fp32 softmax
     act_per_sample = (BASE_VRAM_ACT_GB / BASE_BATCH) * act_scale * (seq / 256)
@@ -83,11 +115,11 @@ def report(path, seq, vram_gb):
     budget = vram_gb - static_gb
     batch = int(budget / per_sample) if per_sample > 0 else 0
 
-    print(f"  per-sample act  : {per_sample*1024:.0f} MB @ seq={seq}")
+    print(f"  legacy act (T4) : {per_sample*1024:.0f} MB @ seq={seq} (no ckpt/chunk)")
     if batch < 1:
-        print(f"  batch/GPU       : DOES NOT FIT in {vram_gb} GB")
+        print(f"  legacy batch/GPU: DOES NOT FIT in {vram_gb} GB (use grad_ckpt + ce_chunk)")
     else:
-        print(f"  batch/GPU       : ~{batch} (in {budget:.2f} GB free)")
+        print(f"  legacy batch/GPU: ~{batch} (in {budget:.2f} GB free)")
 
     tok_s = BASE_TOK_S * BASE_PARAMS / n
     print(f"  est throughput  : {tok_s/1000:.1f}K tok/s (T4 x2, seq=256)")

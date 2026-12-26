@@ -51,9 +51,27 @@ else
     echo "[GPU] DDP disabled (USE_DDP=0)"
 fi
 
+# Precision selection: AUTO uses native BF16 on sm_80+ (A100/RTX30/40/H100) and FP16 on sm_75 (Kaggle T4)
+BF16_FLAG="-DUSE_BF16=AUTO"
+if [ "${USE_BF16:-auto}" = "1" ] || [ "${USE_BF16:-auto}" = "ON" ]; then
+    BF16_FLAG="-DUSE_BF16=ON"
+elif [ "${USE_BF16:-auto}" = "0" ] || [ "${USE_BF16:-auto}" = "OFF" ]; then
+    BF16_FLAG="-DUSE_BF16=OFF"
+fi
+
+# FP8 selection: AUTO enables FP8 cuBLASLt support on sm_89+ (RTX 4090 / L40S / H100 / RTX 5090)
+FP8_FLAG="-DUSE_FP8=AUTO"
+if [ "${USE_FP8:-auto}" = "1" ] || [ "${USE_FP8:-auto}" = "ON" ]; then
+    FP8_FLAG="-DUSE_FP8=ON"
+elif [ "${USE_FP8:-auto}" = "0" ] || [ "${USE_FP8:-auto}" = "OFF" ]; then
+    FP8_FLAG="-DUSE_FP8=OFF"
+fi
+
 cmake .. \
     -DCMAKE_BUILD_TYPE=Release \
     -DCMAKE_CUDA_ARCHITECTURES=${ARCH} \
+    ${BF16_FLAG} \
+    ${FP8_FLAG} \
     ${DDP_FLAG}
 
 make -j$(nproc)

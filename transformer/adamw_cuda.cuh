@@ -34,9 +34,9 @@ struct AdamWState {
                 float lr, float beta1, float beta2,
                 float eps, float wd, int step) {
         adamw_fused_update(
-            (__half*)param.data, (float*)master_param.data,
+            (act_t*)param.data, (float*)master_param.data,
             (float*)m.data, (float*)v.data,
-            (const __half*)grad.data,
+            (const act_t*)grad.data,
             param.numel(), lr, beta1, beta2, eps, wd, step,
             ctx.compute_stream);
     }
@@ -87,11 +87,11 @@ public:
 
         for (size_t i = 0; i < nt; i++) {
             MultiTensorParamMeta m{};
-            m.param        = (__half*)params[i].data;
+            m.param        = (act_t*)params[i].data;
             m.master_param = (float*)master[i].data;
             m.m            = (float*)opt_m[i].data;
             m.v            = (float*)opt_v[i].data;
-            m.grad         = (const __half*)grad_ptrs[i]->data;
+            m.grad         = (const act_t*)grad_ptrs[i]->data;
             m.numel        = params[i].numel();
             m.wd_mult      = wd_mults[i];
             m.pad_         = 0.0f;
@@ -134,11 +134,11 @@ public:
         bool dirty = false;
         const size_t nt = h_metas.size();
         for (size_t i = 0; i < nt; i++) {
-            __half*       p  = (__half*)params[i].data;
+            act_t*       p  = (act_t*)params[i].data;
             float*        mp = (float*)master[i].data;
             float*        m  = (float*)opt_m[i].data;
             float*        v  = (float*)opt_v[i].data;
-            const __half* g  = (const __half*)grad_ptrs[i]->data;
+            const act_t* g  = (const act_t*)grad_ptrs[i]->data;
             if (h_metas[i].param != p || h_metas[i].master_param != mp ||
                 h_metas[i].m != m     || h_metas[i].v != v             ||
                 h_metas[i].grad != g) {

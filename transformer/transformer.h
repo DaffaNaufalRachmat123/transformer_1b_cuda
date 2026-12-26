@@ -41,17 +41,21 @@ private:
 
     std::vector<float> final_rms_; // [D]
 
-    // ── RoPE precomputed tables ──
+    // ── Dual RoPE precomputed tables (global full-attn & local SWA) ──
 
-    std::vector<float> rope_cos_; // [max_seq_len, half_dim]
-    std::vector<float> rope_sin_;
+    std::vector<float> rope_cos_global_; // [max_seq_len, half_dim]
+    std::vector<float> rope_sin_global_;
+    std::vector<float> rope_cos_local_;  // [max_seq_len, half_dim]
+    std::vector<float> rope_sin_local_;
     void precompute_rope();
 
-    // ── KV-cache ──
+    // ── Hybrid KV-cache (full length for global layers, ring buffer W for SWA layers) ──
 
     struct LayerKVCache {
-        std::vector<float> k; // [max_seq_len, n_kv_heads, d_head]
+        std::vector<float> k; // [capacity, n_kv_heads, d_head]
         std::vector<float> v;
+        uint32_t capacity = 0; // max_seq_len (global) or swa_window (local SWA)
+        uint32_t window   = 0; // 0 = global full attention, >0 = sliding window W
     };
     std::vector<LayerKVCache> kv_cache_;
 
@@ -63,7 +67,7 @@ private:
     static void matmul_vec(const float* x, const float* W,
                            float* out, int D_in, int D_out);
 
-    void apply_rope(float* vec, int n_heads, int d_head, int pos) const;
+    void apply_rope(float* vec, int n_heads, int d_head, int pos, bool is_global) const;
 
     static void swiglu(const float* gate, const float* up,
                        float* out, int N);

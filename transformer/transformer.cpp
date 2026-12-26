@@ -51,27 +51,33 @@ void Transformer::precompute_rope() {
     int half    = d_head / 2;
     size_t size = (size_t)max_seq * half;
 
-    rope_cos_.resize(size);
-    rope_sin_.resize(size);
-
-    for (int pos = 0; pos < max_seq; ++pos) {
-        for (int j = 0; j < half; ++j) {
-            float freq = (float)pos /
-                std::pow(cfg_.rope_theta, 2.0f * j / d_head);
-            rope_cos_[pos * half + j] = std::cos(freq);
-            rope_sin_[pos * half + j] = std::sin(freq);
+    auto build_table = [&](float theta, std::vector<float>& cos_tbl, std::vector<float>& sin_tbl) {
+        cos_tbl.resize(size);
+        sin_tbl.resize(size);
+        for (int pos = 0; pos < max_seq; ++pos) {
+            for (int j = 0; j < half; ++j) {
+                float freq = (float)pos /
+                    std::pow(theta, 2.0f * j / d_head);
+                cos_tbl[(size_t)pos * half + j] = std::cos(freq);
+                sin_tbl[(size_t)pos * half + j] = std::sin(freq);
+            }
         }
-    }
+    };
+
+    build_table(cfg_.rope_theta_global, rope_cos_global_, rope_sin_global_);
+    build_table(cfg_.rope_theta_local,  rope_cos_local_,  rope_sin_local_);
 }
 
 // =============================================================================
 // Apply RoPE in-place (interleaved pairs, matching rope_forward_kernel)
 // =============================================================================
 
-void Transformer::apply_rope(float* vec, int n_heads, int d_head, int pos) const {
+void Transformer::apply_rope(float* vec, int n_heads, int d_head, int pos, bool is_global) const {
     int half = d_head / 2;
-    const float* cos_row = rope_cos_.data() + (size_t)pos * half;
-    const float* sin_row = rope_sin_.data() + (size_t)pos * half;
+    const auto& cos_tbl = is_global ? rope_cos_global_ : rope_cos_local_;
+    const auto& sin_tbl = is_global ? rope_sin_global_ : rope_sin_local_;
+    const float* cos_row = cos_tbl.data() + (size_t)pos * half;
+    const float* sin_row = sin_tbl.data() + (size_t)pos * half;
 
     for (int h = 0; h < n_heads; ++h) {
         float* head = vec + (size_t)h * d_head;
@@ -164,13 +170,21 @@ void Transformer::load_safetensors(const std::string& path) {
     // Precompute RoPE tables
     precompute_rope();
 
-    // Allocate KV cache
+    // Allocate hybrid KV-cache (full max_seq for global layers, ring-buffer W for SWA layers)
     uint32_t max_seq = cfg_.max_seq_len;
     kv_cache_.resize(L);
+    size_t total_kv_slots = 0;
+    uint32_t n_global = 0;
     for (uint32_t l = 0; l < L; ++l) {
         auto& c = kv_cache_[l];
-        c.k.resize((size_t)max_seq * KVD, 0.0f);
-        c.v.resize((size_t)max_seq * KVD, 0.0f);
+        uint32_t win = cfg_.layer_window_size(l);
+        uint32_t cap = (win > 0 && win < max_seq) ? win : max_seq;
+        c.window   = win;
+        c.capacity = cap;
+        c.k.resize((size_t)cap * KVD, 0.0f);
+        c.v.resize((size_t)cap * KVD, 0.0f);
+        total_kv_slots += cap;
+        if (win == 0) ++n_global;
     }
 
     // Allocate scratch buffers
@@ -190,9 +204,10 @@ void Transformer::load_safetensors(const std::string& path) {
     scratch_.down.resize(D);
     x_final_.resize(D);
 
-    std::cerr << "[Transformer] KV-cache: " << L << " layers x "
-              << max_seq << " pos x " << KVD << " dim (K+V) = "
-              << (L * max_seq * KVD * 2 * 4 / (1024*1024)) << " MB\n";
+    std::cerr << "[Transformer] KV-cache: " << L << " layers (" << n_global << " global@"
+              << max_seq << ", " << (L - n_global) << " SWA@" << cfg_.swa_window
+              << ") x " << KVD << " dim (K+V) = "
+              << (total_kv_slots * KVD * 2ULL * sizeof(float) / (1024ULL * 1024ULL)) << " MB\n";
 }
 
 // =============================================================================
@@ -257,49 +272,60 @@ void Transformer::forward_one_token(std::vector<float>& logits, int token_id, in
             }
         }
 
-        // (c) RoPE in-place
-        apply_rope(q, (int)HQ,  (int)DH, pos);
-        apply_rope(k, (int)HKV, (int)DH, pos);
+        // (c) Dual RoPE in-place (local theta for SWA layers, global theta for full layers)
+        const bool is_global = (kcache.window == 0);
+        apply_rope(q, (int)HQ,  (int)DH, pos, is_global);
+        apply_rope(k, (int)HKV, (int)DH, pos, is_global);
 
-        // (d) Save K, V into cache at position pos
-        size_t kvo_base = (size_t)pos * KVD;
+        // (d) Save K, V into cache (ring-buffer slot for SWA layers, linear slot for global)
+        const size_t write_slot = (kcache.window > 0)
+                                ? ((size_t)pos % (size_t)kcache.capacity)
+                                : (size_t)pos;
+        size_t kvo_base = write_slot * KVD;
         std::memcpy(kcache.k.data() + kvo_base, k, KVD * sizeof(float));
         std::memcpy(kcache.v.data() + kvo_base, v, KVD * sizeof(float));
 
-        // (e) GQA causal attention  (query over all positions 0..pos)
+        // (e) GQA causal attention (full 0..pos for global layers, [pos-W+1..pos] for SWA layers)
+        const size_t p_start = (kcache.window > 0 && (size_t)pos >= (size_t)kcache.window)
+                             ? ((size_t)pos - (size_t)kcache.window + 1)
+                             : 0;
+        const size_t n_tokens = (size_t)pos - p_start + 1;
         float* attn = scratch_.attn.data();
         for (uint32_t hq = 0; hq < HQ; ++hq) {
             uint32_t hkv = hq / (HQ / HKV);         // 0→0 1→0 2→0  3→1 ...
             float* q_head  = q  + (size_t)hq  * DH; // [DH]
             float* a_head  = attn + (size_t)hq * DH;
 
-            // Compute scores
+            // Compute scores over valid causal / sliding-window range
             float max_score = -1e30f;
-            size_t n_tokens = (size_t)pos + 1;
-            for (size_t j = 0; j < n_tokens; ++j) {
+            for (size_t idx = 0; idx < n_tokens; ++idx) {
+                const size_t p = p_start + idx;
+                const size_t j = (kcache.window > 0) ? (p % (size_t)kcache.capacity) : p;
                 const float* k_head = kcache.k.data() + j * KVD + (size_t)hkv * DH;
                 float dot = 0.0f;
                 for (uint32_t d = 0; d < DH; ++d)
                     dot += q_head[d] * k_head[d];
                 float s = dot * attn_scale;
-                scratch_.scores[j] = s;
+                scratch_.scores[idx] = s;
                 if (s > max_score) max_score = s;
             }
 
             // Softmax (numerically stable)
             float sum_exp = 0.0f;
-            for (size_t j = 0; j < n_tokens; ++j) {
-                float e = std::exp(scratch_.scores[j] - max_score);
-                scratch_.scores[j] = e;
+            for (size_t idx = 0; idx < n_tokens; ++idx) {
+                float e = std::exp(scratch_.scores[idx] - max_score);
+                scratch_.scores[idx] = e;
                 sum_exp += e;
             }
             float inv_sum = 1.0f / sum_exp;
 
             // Weighted sum of values
             std::memset(a_head, 0, DH * sizeof(float));
-            for (size_t j = 0; j < n_tokens; ++j) {
+            for (size_t idx = 0; idx < n_tokens; ++idx) {
+                const size_t p = p_start + idx;
+                const size_t j = (kcache.window > 0) ? (p % (size_t)kcache.capacity) : p;
                 const float* v_head = kcache.v.data() + j * KVD + (size_t)hkv * DH;
-                float w = scratch_.scores[j] * inv_sum;
+                float w = scratch_.scores[idx] * inv_sum;
                 for (uint32_t d = 0; d < DH; ++d)
                     a_head[d] += w * v_head[d];
             }

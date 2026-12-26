@@ -141,7 +141,10 @@ void ModelConfig::print() const {
     std::cout << std::left << std::setw(20) << "d_head"       << d_head       << "\n";
     std::cout << std::left << std::setw(20) << "ffn_dim"      << ffn_dim      << "\n";
     std::cout << std::left << std::setw(20) << "max_seq_len"  << max_seq_len  << "\n";
-    std::cout << std::left << std::setw(20) << "rope_theta"   << rope_theta   << "\n";
+    std::cout << std::left << std::setw(20) << "rope_theta_global" << rope_theta_global << "\n";
+    std::cout << std::left << std::setw(20) << "rope_theta_local"  << rope_theta_local  << "\n";
+    std::cout << std::left << std::setw(20) << "swa_window"        << swa_window        << "\n";
+    std::cout << std::left << std::setw(20) << "global_attn_every" << global_attn_every << "\n";
     std::cout << std::left << std::setw(20) << "qk_norm"      << (qk_norm ? "true" : "false") << "\n";
     std::cout << std::left << std::setw(20) << "weight_tying" << (weight_tying ? "true" : "false") << "\n";
 
@@ -167,17 +170,27 @@ void ModelConfig::save(const std::string& path) const {
     j.write("n_kv_heads",   n_kv_heads);
     j.write("d_head",       d_head);
     j.write("ffn_dim",      ffn_dim);
-    j.write("max_seq_len",  max_seq_len);
-    j.write("rope_theta",   rope_theta);
-    j.write("qk_norm",      qk_norm);
-    j.write("weight_decay", weight_decay);
-    j.write("grad_clip",    grad_clip);
-    j.write("weight_tying", weight_tying);
-    j.write("pad_token_id", pad_token_id);
-    j.write("eos_token_id", eos_token_id);
-    j.write("bos_token_id", bos_token_id);
-    j.write("architecture",
-            std::to_string(param_count() / 1000000) + "m_gqa_rope_swiglu" + (qk_norm ? "_qknorm" : ""));
+    j.write("max_seq_len",       max_seq_len);
+    j.write("rope_theta",        rope_theta_global);
+    j.write("rope_theta_global", rope_theta_global);
+    j.write("rope_theta_local",  rope_theta_local);
+    j.write("swa_window",        swa_window);
+    j.write("global_attn_every", global_attn_every);
+    j.write("qk_norm",           qk_norm);
+    j.write("weight_decay",      weight_decay);
+    j.write("grad_clip",         grad_clip);
+    j.write("weight_tying",      weight_tying);
+    j.write("pad_token_id",      pad_token_id);
+    j.write("eos_token_id",      eos_token_id);
+    j.write("bos_token_id",      bos_token_id);
+    std::string arch_tag = std::to_string(param_count() / 1000000) + "m_gqa";
+    if (swa_window > 0 && global_attn_every > 1)
+        arch_tag += "_swa" + std::to_string(global_attn_every - 1) + "1_dualrope";
+    else
+        arch_tag += "_rope";
+    arch_tag += "_swiglu";
+    if (qk_norm) arch_tag += "_qknorm";
+    j.write("architecture", arch_tag);
     j.write_array("languages", {"en", "ja", "id"});
     j.end();
 
@@ -208,6 +221,13 @@ ModelConfig ModelConfig::load(const std::string& path) {
     cfg.ffn_dim      = r.get_u32  ("ffn_dim",      cfg.ffn_dim);
     cfg.max_seq_len  = r.get_u32  ("max_seq_len",  cfg.max_seq_len);
     cfg.rope_theta   = r.get_float("rope_theta",   cfg.rope_theta);
+    // Backward-compatible defaults for older JSON configs lacking SWA / dual-RoPE keys:
+    // if omitted from JSON, treat as full causal attention using single `rope_theta`.
+    cfg.rope_theta_global = r.get_float("rope_theta_global", cfg.rope_theta);
+    cfg.rope_theta        = cfg.rope_theta_global;
+    cfg.rope_theta_local  = r.get_float("rope_theta_local",  cfg.rope_theta_global);
+    cfg.swa_window        = r.get_u32  ("swa_window",        0u);
+    cfg.global_attn_every = r.get_u32  ("global_attn_every", 1u);
     cfg.qk_norm      = r.get_bool ("qk_norm",      cfg.qk_norm);
     cfg.weight_decay = r.get_float("weight_decay", cfg.weight_decay);
     cfg.grad_clip    = r.get_float("grad_clip",    cfg.grad_clip);

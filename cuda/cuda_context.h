@@ -6,6 +6,9 @@
 
 #include <cuda_runtime.h>
 #include <cublas_v2.h>
+#ifdef USE_FP8
+#include <cublasLt.h>
+#endif
 #include <cudnn.h>
 #include <cstddef>
 #include <cstdint>
@@ -23,8 +26,14 @@ struct CudaContext {
     cudaStream_t   compute_stream  = nullptr;
     cudaStream_t   copy_stream     = nullptr;
     cudaStream_t   loss_stream     = nullptr;
-    cublasHandle_t cublas_handle   = nullptr;
-    cudnnHandle_t  cudnn_handle    = nullptr;
+    cublasHandle_t   cublas_handle   = nullptr;
+#ifdef USE_FP8
+    cublasLtHandle_t cublaslt_handle = nullptr;
+    // Persistent 4-float device scratch for FP8 dynamic absmax/dequant scales:
+    //   [0]=amax_a_lt, [1]=amax_b_lt, [2]=dequant_scale_a_lt, [3]=dequant_scale_b_lt
+    float*           fp8_scratch_dev = nullptr;
+#endif
+    cudnnHandle_t    cudnn_handle    = nullptr;
 
     // Hardware topology & capability flags (populated in init())
     size_t total_memory               = 0;
@@ -36,6 +45,7 @@ struct CudaContext {
     size_t shared_mem_per_block_optin = 0;
     size_t l2_cache_bytes             = 0;
     bool   supports_bf16              = false;
+    bool   supports_fp8               = false;
     bool   supports_cp_async          = false;
     char   device_name[256]           = {0};
 

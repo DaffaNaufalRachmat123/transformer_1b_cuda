@@ -1,0 +1,160 @@
+#!/usr/bin/env bash
+# =============================================================================
+# run_1b_opt.sh — Build, verify, smoke-test, ablate, and launch the optimized
+#                 1.006B Transformer (Hybrid SWA 3:1 + Dual RoPE + Muon + WSD
+#                 + Native BF16 + Optional FP8 on Ada/Hopper)
+#
+# Subcommands:
+#   bash scripts/run_1b_opt.sh verify        # Build + run all 22 grad_check tests (Gate G1)
+#   bash scripts/run_1b_opt.sh smoke         # 4K->8K->16K->32K short curriculum smoke test (Gate G3/G4)
+#   bash scripts/run_1b_opt.sh ablation      # 2B-token Muon vs AdamW comparison (Gate G2)
+#   bash scripts/run_1b_opt.sh pretrain100b  # Full 100B-token production curriculum launch
+#
+# Optional env overrides:
+#   DATA_DIR=data/corpus_1b
+#   VOCAB_DIR=vocab_9
+#   ARCH_CFG=config_1b.json
+#   CKPT_DIR=checkpoints/1b_opt
+#   BATCH_SIZE=4          # per-GPU micro-batch at seq=4096 (auto-scales on seq switches)
+#   NUM_GPUS=1            # >=2 automatically passes --ddp --num_gpus $NUM_GPUS
+#   ENABLE_FP8=auto       # auto (enables --fp8 on sm_89+), 1, or 0
+#   LR=6e-4               # peak LR (Muon+WSD default 6e-4; AdamW baseline 3e-4)
+# =============================================================================
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+MODE="${1:-help}"
+DATA_DIR="${DATA_DIR:-data/corpus_1b}"
+VOCAB_DIR="${VOCAB_DIR:-vocab_9}"
+ARCH_CFG="${ARCH_CFG:-config_1b.json}"
+CKPT_DIR="${CKPT_DIR:-checkpoints/1b_opt}"
+BATCH_SIZE="${BATCH_SIZE:-4}"
+NUM_GPUS="${NUM_GPUS:-0}"
+ENABLE_FP8="${ENABLE_FP8:-auto}"
+LR="${LR:-6e-4}"
+
+detect_gpus() {
+    if [ "$NUM_GPUS" -le 0 ] 2>/dev/null; then
+        NUM_GPUS=$(nvidia-smi -L 2>/dev/null | wc -l | tr -d ' ')
+        [ -z "$NUM_GPUS" ] && NUM_GPUS=1
+    fi
+    DDP_ARGS=""
+    if [ "$NUM_GPUS" -ge 2 ]; then
+        DDP_ARGS="--ddp --num_gpus ${NUM_GPUS}"
+    fi
+}
+
+detect_fp8() {
+    FP8_ARGS=""
+    if [ "$ENABLE_FP8" = "1" ] || [ "$ENABLE_FP8" = "on" ]; then
+        FP8_ARGS="--fp8"
+    elif [ "$ENABLE_FP8" = "auto" ]; then
+        CC=$(nvidia-smi --query-gpu=compute_cap --format=csv,noheader 2>/dev/null | head -1 | tr -d ' .')
+        if [ -n "$CC" ] && [ "$CC" -ge 89 ] 2>/dev/null; then
+            FP8_ARGS="--fp8"
+        fi
+    fi
+}
+
+case "$MODE" in
+    verify)
+        echo "=== [Gate G1] Building CUDA binaries + running grad_check (22 suites) ==="
+        python3 scripts/check_arch.py "$ARCH_CFG" --seq 4096 --vram 24
+        python3 scripts/check_arch.py "$ARCH_CFG" --seq 32768 --vram 24
+        RUN_GRADCHECK=1 bash scripts/build_cuda.sh
+        echo "=== [Gate G1] COMPLETE ==="
+        ;;
+
+    smoke)
+        detect_gpus
+        detect_fp8
+        echo "=== [Gate G3/G4] 4K->8K->16K->32K Short Curriculum Smoke Test ==="
+        echo "  GPUs=${NUM_GPUS} | FP8='${FP8_ARGS:-off}' | Arch=${ARCH_CFG}"
+        mkdir -p "${CKPT_DIR}_smoke"
+        ./build/train_pretrain_cuda \
+            --arch_config "$ARCH_CFG" \
+            --data_dir "$DATA_DIR" \
+            --vocab_dir "$VOCAB_DIR" \
+            --checkpoint_dir "${CKPT_DIR}_smoke" \
+            --optimizer muon \
+            --lr_schedule wsd --wsd_warmup_tokens 4M --wsd_decay_tokens 4M --wsd_decay_shape sqrt \
+            --curriculum "4096:8M,8192:8M,16384:8M@750000,32768:8M@1000000" \
+            --batch_size "$BATCH_SIZE" \
+            --global_batch_tokens 65536 \
+            --grad_ckpt auto \
+            --ce_chunk_size 2048 \
+            --z_loss 1e-4 \
+            --lr "$LR" \
+            --log_every 5 \
+            --save_every 100 \
+            $FP8_ARGS $DDP_ARGS
+        ;;
+
+    ablation)
+        detect_gpus
+        detect_fp8
+        echo "=== [Gate G2] 2B-Token Ablation: Muon vs AdamW (seq=4096) ==="
+        mkdir -p "${CKPT_DIR}_abl_adamw" "${CKPT_DIR}_abl_muon"
+        echo "--- [1/2] AdamW baseline (2B tokens, lr=3e-4) ---"
+        ./build/train_pretrain_cuda \
+            --arch_config "$ARCH_CFG" \
+            --data_dir "$DATA_DIR" \
+            --vocab_dir "$VOCAB_DIR" \
+            --checkpoint_dir "${CKPT_DIR}_abl_adamw" \
+            --optimizer adamw \
+            --lr_schedule wsd --wsd_warmup_tokens 100M --wsd_decay_tokens 200M --wsd_decay_shape sqrt \
+            --max_tokens 2B \
+            --seq 4096 --batch_size "$BATCH_SIZE" --global_batch_tokens 262144 \
+            --grad_ckpt auto --ce_chunk_size 2048 --z_loss 1e-4 \
+            --lr 3e-4 --log_every 20 --save_every 1000 \
+            $FP8_ARGS $DDP_ARGS
+
+        echo "--- [2/2] Muon hybrid (2B tokens, lr=${LR}) ---"
+        ./build/train_pretrain_cuda \
+            --arch_config "$ARCH_CFG" \
+            --data_dir "$DATA_DIR" \
+            --vocab_dir "$VOCAB_DIR" \
+            --checkpoint_dir "${CKPT_DIR}_abl_muon" \
+            --optimizer muon \
+            --lr_schedule wsd --wsd_warmup_tokens 100M --wsd_decay_tokens 200M --wsd_decay_shape sqrt \
+            --max_tokens 2B \
+            --seq 4096 --batch_size "$BATCH_SIZE" --global_batch_tokens 262144 \
+            --grad_ckpt auto --ce_chunk_size 2048 --z_loss 1e-4 \
+            --lr "$LR" --log_every 20 --save_every 1000 \
+            $FP8_ARGS $DDP_ARGS
+        ;;
+
+    pretrain100b)
+        detect_gpus
+        detect_fp8
+        echo "=== [Production] 1.006B 100B-Token Muon + WSD + Hybrid SWA 3:1 Curriculum ==="
+        echo "  GPUs=${NUM_GPUS} | FP8='${FP8_ARGS:-off}' | Arch=${ARCH_CFG} | Ckpt=${CKPT_DIR}"
+        mkdir -p "$CKPT_DIR"
+        ./build/train_pretrain_cuda \
+            --arch_config "$ARCH_CFG" \
+            --data_dir "$DATA_DIR" \
+            --vocab_dir "$VOCAB_DIR" \
+            --checkpoint_dir "$CKPT_DIR" \
+            --optimizer muon \
+            --muon_beta 0.95 --muon_lr_mult 1.0 --muon_ns_steps 5 \
+            --lr_schedule wsd --wsd_warmup_tokens 1.5B --wsd_decay_tokens 8B --wsd_decay_shape sqrt \
+            --curriculum 100b \
+            --batch_size "$BATCH_SIZE" \
+            --global_batch_tokens 262144 \
+            --grad_ckpt auto \
+            --ce_chunk_size 2048 \
+            --z_loss 1e-4 \
+            --lr "$LR" \
+            --grad_clip 0.5 \
+            --safety light \
+            --log_every 10 \
+            --save_every 500 \
+            --resume \
+            $FP8_ARGS $DDP_ARGS
+        ;;
+
+    *)
+        echo "Usage: bash scripts/run_1b_opt.sh {verify|smoke|ablation|pretrain100b}"
+        exit 1
+        ;;
+esac

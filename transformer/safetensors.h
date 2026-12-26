@@ -45,6 +45,12 @@ enum class STDtype : uint8_t {
     I8   = 4,
 };
 
+#ifdef USE_BF16
+inline constexpr STDtype kActSTDtype = STDtype::BF16;
+#else
+inline constexpr STDtype kActSTDtype = STDtype::F16;
+#endif
+
 inline size_t dtype_bytes(STDtype d) {
     switch (d) {
         case STDtype::F32:  return 4;
@@ -484,6 +490,40 @@ public:
             throw std::runtime_error("read_into_fp16: unsupported dtype for " + name);
         }
         if (!f_) throw std::runtime_error("Read error for tensor: " + name);
+    }
+
+    // Read tensor into BF16 (__nv_bfloat16) buffer. Converts from F16/F32 if needed.
+    void read_into_bf16(const std::string& name, void* dst) {
+        const TensorDesc& td = tensor(name);
+        uint64_t file_offset = data_base_offset_ + td.data_offset_start;
+        f_.seekg(file_offset);
+
+        if (td.dtype == STDtype::BF16) {
+            f_.read(reinterpret_cast<char*>(dst), td.byte_size());
+        } else if (td.dtype == STDtype::F16) {
+            std::vector<uint16_t> tmp(td.numel());
+            f_.read(reinterpret_cast<char*>(tmp.data()), td.byte_size());
+            uint16_t* out = reinterpret_cast<uint16_t*>(dst);
+            for (size_t i = 0; i < td.numel(); i++) {
+                out[i] = f32_to_bf16(f16_to_f32(tmp[i]));
+            }
+        } else if (td.dtype == STDtype::F32) {
+            std::vector<float> tmp(td.numel());
+            f_.read(reinterpret_cast<char*>(tmp.data()), td.byte_size());
+            f32_to_bf16_array(tmp.data(), reinterpret_cast<uint16_t*>(dst), td.numel());
+        } else {
+            throw std::runtime_error("read_into_bf16: unsupported dtype for " + name);
+        }
+        if (!f_) throw std::runtime_error("Read error for tensor: " + name);
+    }
+
+    // Read tensor into active build precision (BF16 when USE_BF16, else FP16)
+    void read_into_act(const std::string& name, void* dst) {
+#ifdef USE_BF16
+        read_into_bf16(name, dst);
+#else
+        read_into_fp16(name, dst);
+#endif
     }
 
     // List all tensor names

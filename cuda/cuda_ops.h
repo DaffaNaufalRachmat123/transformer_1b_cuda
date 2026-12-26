@@ -20,6 +20,15 @@ CudaTensor astype(const CudaTensor& src, DType target_dtype);
 void matmul_into(CudaTensor& C, const CudaTensor& A, const CudaTensor& B,
                  bool trans_a = false, bool trans_b = false, float beta = 0.0f);
 
+// FP8 linear GEMM via cuBLASLt (Ada sm_89 / Hopper sm_90+) with dynamic per-tensor
+// absmax scaling (E4M3 for activations/weights, E5M2 for backward gradients).
+// Transparently falls back to matmul_into() on unsupported GPUs, builds without
+// USE_FP8, unaligned dimensions (not multiples of 16), or unsupported dtypes.
+void matmul_fp8_into(CudaTensor& C, const CudaTensor& A, const CudaTensor& B,
+                     bool trans_a = false, bool trans_b = false, float beta = 0.0f,
+                     bool a_is_grad = false, bool b_is_grad = false,
+                     bool fast_accum = false);
+
 void matmul_pair_into(CudaTensor& C0, CudaTensor& C1,
                       const CudaTensor& A0, const CudaTensor& A1,
                       const CudaTensor& B0, const CudaTensor& B1,
@@ -44,17 +53,21 @@ CudaTensor fused_add_rms_norm(CudaTensor& x_inout, const CudaTensor& residual_ad
 
 void rms_norm_backward(const CudaTensor& dy, const CudaTensor& gamma,
                        const CudaTensor& saved_rsqrt, const CudaTensor& saved_normed,
-                       CudaTensor& dx, CudaTensor& dgamma, float eps);
+                       CudaTensor& dx, CudaTensor& dgamma, float eps,
+                       bool accum_dgamma = false);
 
 void rms_norm_backward_add(const CudaTensor& dy, const CudaTensor& gamma,
                            const CudaTensor& saved_rsqrt, const CudaTensor& saved_normed,
-                           CudaTensor& dx_inout, CudaTensor& dgamma, float eps);
+                           CudaTensor& dx_inout, CudaTensor& dgamma, float eps,
+                           bool accum_dgamma = false);
 
 void rope_inplace(CudaTensor& x, int num_heads, int d_head, int offset,
-                  const float* cos_table, const float* sin_table);
+                  const float* cos_table, const float* sin_table,
+                  const int* pos_ids = nullptr);
 
 void rope_backward_inplace(CudaTensor& dx, int num_heads, int d_head, int offset,
-                           const float* cos_table, const float* sin_table);
+                           const float* cos_table, const float* sin_table,
+                           const int* pos_ids = nullptr);
 
 // ─── Flash attention (via cuDNN) ───────────────────────────────────────────
 CudaTensor flash_attention(const CudaTensor& Q, const CudaTensor& K, const CudaTensor& V,

@@ -29,6 +29,7 @@
 #include "cuda_ops.h"
 #include "ce_embed_kernels.cuh"
 #include "transformer/adamw_cuda.cuh"
+#include "transformer/muon_cuda.cuh"
 #include "transformer/train_step.cuh"
 #include <cuda_runtime.h>
 #include <cuda_fp16.h>
@@ -59,27 +60,27 @@ static float* dev_f32(const std::vector<float>& h) {
     return d;
 }
 
-static __half* dev_f16(const std::vector<float>& h) {
-    std::vector<__half> tmp(h.size());
-    for (size_t i = 0; i < h.size(); i++) tmp[i] = __float2half(h[i]);
-    __half* d = nullptr;
-    cudaMalloc(&d, tmp.size() * sizeof(__half));
-    cudaMemcpy(d, tmp.data(), tmp.size() * sizeof(__half), cudaMemcpyHostToDevice);
+static act_t* dev_f16(const std::vector<float>& h) {
+    std::vector<act_t> tmp(h.size());
+    for (size_t i = 0; i < h.size(); i++) tmp[i] = float2act(h[i]);
+    act_t* d = nullptr;
+    cudaMalloc(&d, tmp.size() * sizeof(act_t));
+    cudaMemcpy(d, tmp.data(), tmp.size() * sizeof(act_t), cudaMemcpyHostToDevice);
     return d;
 }
 
-static __half* dev_f16_empty(size_t n) {
-    __half* d = nullptr;
-    cudaMalloc(&d, n * sizeof(__half));
-    cudaMemset(d, 0, n * sizeof(__half));
+static act_t* dev_f16_empty(size_t n) {
+    act_t* d = nullptr;
+    cudaMalloc(&d, n * sizeof(act_t));
+    cudaMemset(d, 0, n * sizeof(act_t));
     return d;
 }
 
-static std::vector<float> host_f16(const __half* d, size_t n) {
-    std::vector<__half> tmp(n);
-    cudaMemcpy(tmp.data(), d, n * sizeof(__half), cudaMemcpyDeviceToHost);
+static std::vector<float> host_f16(const act_t* d, size_t n) {
+    std::vector<act_t> tmp(n);
+    cudaMemcpy(tmp.data(), d, n * sizeof(act_t), cudaMemcpyDeviceToHost);
     std::vector<float> out(n);
-    for (size_t i = 0; i < n; i++) out[i] = __half2float(tmp[i]);
+    for (size_t i = 0; i < n; i++) out[i] = act2float(tmp[i]);
     return out;
 }
 
@@ -121,11 +122,11 @@ static void test_reducer_exact() {
     for (int D : Ds) {
         const int rows = 4;
         std::vector<float> x(rows * D, 1.0f), gamma(D, 1.0f);
-        __half* d_x = dev_f16(x);
-        __half* d_g = dev_f16(gamma);
-        __half* d_y = dev_f16_empty(rows * D);
-        __half* d_rs = dev_f16_empty(rows);
-        __half* d_nm = dev_f16_empty(rows * D);
+        act_t* d_x = dev_f16(x);
+        act_t* d_g = dev_f16(gamma);
+        act_t* d_y = dev_f16_empty(rows * D);
+        act_t* d_rs = dev_f16_empty(rows);
+        act_t* d_nm = dev_f16_empty(rows * D);
 
         rms_norm_fused_kernel_forward(d_x, d_g, d_y, d_rs, d_nm,
                                       rows, 1, D, eps, 0);
@@ -221,18 +222,18 @@ static void test_rmsnorm_backward() {
     std::vector<float> xf(D), gf(D), dyf(D);
     for (int i = 0; i < D; i++) { xf[i] = (float)x[i]; gf[i] = (float)g[i]; dyf[i] = (float)dy[i]; }
 
-    __half* d_x  = dev_f16(xf);
-    __half* d_g  = dev_f16(gf);
-    __half* d_dy = dev_f16(dyf);
-    __half* d_y  = dev_f16_empty(D);
-    __half* d_rs = dev_f16_empty(1);
-    __half* d_nm = dev_f16_empty(D);
+    act_t* d_x  = dev_f16(xf);
+    act_t* d_g  = dev_f16(gf);
+    act_t* d_dy = dev_f16(dyf);
+    act_t* d_y  = dev_f16_empty(D);
+    act_t* d_rs = dev_f16_empty(1);
+    act_t* d_nm = dev_f16_empty(D);
 
     rms_norm_fused_kernel_forward(d_x, d_g, d_y, d_rs, d_nm, 1, 1, D, (float)eps, 0);
     CUDA_OK(cudaDeviceSynchronize());
 
-    __half* d_dx = dev_f16_empty(D);
-    __half* d_dg = dev_f16_empty(D);
+    act_t* d_dx = dev_f16_empty(D);
+    act_t* d_dg = dev_f16_empty(D);
     rms_norm_fused_kernel_backward(d_dy, d_g, d_rs, d_nm, d_dx, d_dg,
                                    1, 1, D, (float)eps, 0);
     CUDA_OK(cudaDeviceSynchronize());
@@ -301,11 +302,11 @@ static void test_swiglu_backward() {
     std::vector<float> gf(FD), uf(FD), dyf(FD);
     for (int i = 0; i < FD; i++) { gf[i]=(float)gate[i]; uf[i]=(float)up[i]; dyf[i]=(float)dy[i]; }
 
-    __half* d_gate = dev_f16(gf);
-    __half* d_up   = dev_f16(uf);
-    __half* d_dy   = dev_f16(dyf);
-    __half* d_y    = dev_f16_empty(FD);
-    __half* d_silu = dev_f16_empty(FD);
+    act_t* d_gate = dev_f16(gf);
+    act_t* d_up   = dev_f16(uf);
+    act_t* d_dy   = dev_f16(dyf);
+    act_t* d_y    = dev_f16_empty(FD);
+    act_t* d_silu = dev_f16_empty(FD);
 
     swiglu_fused_forward(d_gate, d_up, d_y, d_silu, 1, 1, FD, 0);
     CUDA_OK(cudaDeviceSynchronize());
@@ -318,8 +319,8 @@ static void test_swiglu_backward() {
         check_vec("forward y = gate*silu(up)", y, yref);
     }
 
-    __half* d_dgate = dev_f16_empty(FD);
-    __half* d_dup   = dev_f16_empty(FD);
+    act_t* d_dgate = dev_f16_empty(FD);
+    act_t* d_dup   = dev_f16_empty(FD);
     swiglu_fused_backward(d_dy, d_gate, d_up, d_silu, d_dgate, d_dup, 1, 1, FD, 0);
     CUDA_OK(cudaDeviceSynchronize());
 
@@ -359,7 +360,7 @@ static void test_rope_transpose() {
 
     float* d_cos = dev_f32(cosv);
     float* d_sin = dev_f32(sinv);
-    __half* d_v  = dev_f16(v);
+    act_t* d_v  = dev_f16(v);
 
     rope_fused_forward(d_v, d_cos, d_sin, B, S, H, DH, 0, 0);
     CUDA_OK(cudaDeviceSynchronize());
@@ -398,8 +399,8 @@ static void test_rmsnorm_bwd_phase1_multishape() {
         const size_t N = (size_t)BS * (size_t)D;
 
         std::vector<float> xf(N), gf(D), dyf(N);
-        for (int j = 0; j < D; j++) gf[j] = __half2float(__float2half(uni(rng)));
-        for (size_t i = 0; i < N; i++) xf[i] = __half2float(__float2half(nrm(rng)));
+        for (int j = 0; j < D; j++) gf[j] = act2float(float2act(uni(rng)));
+        for (size_t i = 0; i < N; i++) xf[i] = act2float(float2act(nrm(rng)));
 
         // Correlate dy with normed x so rank-1 gamma-placement bugs cannot hide
         for (int r = 0; r < BS; r++) {
@@ -408,7 +409,7 @@ static void test_rmsnorm_bwd_phase1_multishape() {
             double inv = 1.0 / std::sqrt(ss / D + eps);
             for (int j = 0; j < D; j++) {
                 float raw = 0.08f * nrm(rng) + 0.06f * (float)(xf[(size_t)r * D + j] * inv);
-                dyf[(size_t)r * D + j] = __half2float(__float2half(raw));
+                dyf[(size_t)r * D + j] = act2float(float2act(raw));
             }
         }
 
@@ -440,18 +441,18 @@ static void test_rmsnorm_bwd_phase1_multishape() {
         }
         for (int j = 0; j < D; j++) dg_ref[j] = (float)dg_acc64[j];
 
-        __half* d_x  = dev_f16(xf);
-        __half* d_g  = dev_f16(gf);
-        __half* d_dy = dev_f16(dyf);
-        __half* d_y  = dev_f16_empty(N);
-        __half* d_rs = dev_f16_empty(BS);
-        __half* d_nm = dev_f16_empty(N);
+        act_t* d_x  = dev_f16(xf);
+        act_t* d_g  = dev_f16(gf);
+        act_t* d_dy = dev_f16(dyf);
+        act_t* d_y  = dev_f16_empty(N);
+        act_t* d_rs = dev_f16_empty(BS);
+        act_t* d_nm = dev_f16_empty(N);
 
         // Deliberately poison dx and dgamma with non-zero garbage (-77.0) to verify
         // rms_norm_backward does NOT depend on prior fill_zero!
         std::vector<float> poison_dx(N, -77.0f), poison_dg(D, -77.0f);
-        __half* d_dx = dev_f16(poison_dx);
-        __half* d_dg = dev_f16(poison_dg);
+        act_t* d_dx = dev_f16(poison_dx);
+        act_t* d_dg = dev_f16(poison_dg);
 
         rms_norm_fused_kernel_forward(d_x, d_g, d_y, d_rs, d_nm,
                                       tc.B, tc.S, D, (float)eps, cuda::ctx.compute_stream);
@@ -464,14 +465,16 @@ static void test_rmsnorm_bwd_phase1_multishape() {
 
         std::string dx_lbl = std::string("dx ") + tc.label;
         std::string dg_lbl = std::string("dg ") + tc.label;
-        check_vec(dx_lbl.c_str(), dx_got, dx_ref, 0.9999, 0.006);
-        check_vec(dg_lbl.c_str(), dg_got, dg_ref, 0.9999, 0.006);
+        const double t5_cos = ACT_IS_BF16 ? 0.999  : 0.9999;
+        const double t5_rel = ACT_IS_BF16 ? 0.025  : 0.006;
+        check_vec(dx_lbl.c_str(), dx_got, dx_ref, t5_cos, t5_rel);
+        check_vec(dg_lbl.c_str(), dg_got, dg_ref, t5_cos, t5_rel);
 
         // On BS=4096, D=1280: also verify bitwise determinism & zero scratch reallocation
         if (BS == 4096 && D == 1280) {
-            std::vector<__half> raw_dx1(N), raw_dg1(D), raw_dx2(N), raw_dg2(D);
-            cudaMemcpy(raw_dx1.data(), d_dx, N * sizeof(__half), cudaMemcpyDeviceToHost);
-            cudaMemcpy(raw_dg1.data(), d_dg, D * sizeof(__half), cudaMemcpyDeviceToHost);
+            std::vector<act_t> raw_dx1(N), raw_dg1(D), raw_dx2(N), raw_dg2(D);
+            cudaMemcpy(raw_dx1.data(), d_dx, N * sizeof(act_t), cudaMemcpyDeviceToHost);
+            cudaMemcpy(raw_dg1.data(), d_dg, D * sizeof(act_t), cudaMemcpyDeviceToHost);
 
             float* scratch_before = cuda::ctx.rmsnorm_bwd_scratch;
             size_t cap_before     = cuda::ctx.rmsnorm_bwd_scratch_floats;
@@ -480,11 +483,11 @@ static void test_rmsnorm_bwd_phase1_multishape() {
                                                tc.B, tc.S, D, (float)eps, cuda::ctx.compute_stream);
             }
             CUDA_OK(cudaStreamSynchronize(cuda::ctx.compute_stream));
-            cudaMemcpy(raw_dx2.data(), d_dx, N * sizeof(__half), cudaMemcpyDeviceToHost);
-            cudaMemcpy(raw_dg2.data(), d_dg, D * sizeof(__half), cudaMemcpyDeviceToHost);
+            cudaMemcpy(raw_dx2.data(), d_dx, N * sizeof(act_t), cudaMemcpyDeviceToHost);
+            cudaMemcpy(raw_dg2.data(), d_dg, D * sizeof(act_t), cudaMemcpyDeviceToHost);
 
-            bool bit_exact = (std::memcmp(raw_dx1.data(), raw_dx2.data(), N * sizeof(__half)) == 0) &&
-                             (std::memcmp(raw_dg1.data(), raw_dg2.data(), D * sizeof(__half)) == 0);
+            bool bit_exact = (std::memcmp(raw_dx1.data(), raw_dx2.data(), N * sizeof(act_t)) == 0) &&
+                             (std::memcmp(raw_dg1.data(), raw_dg2.data(), D * sizeof(act_t)) == 0);
             bool zero_alloc = (cuda::ctx.rmsnorm_bwd_scratch == scratch_before) &&
                               (cuda::ctx.rmsnorm_bwd_scratch_floats == cap_before);
             printf("  %-34s %s\n", "bitwise determinism (20x BS=4096)", bit_exact ? "PASS" : "*** FAIL ***");
@@ -507,7 +510,7 @@ static void test_arena_scope_and_matmul_into() {
 
     // 1. Allocate persistent weight-grad buffer BEFORE arena init (must stay from_pool=false)
     const int M = 128, K = 256, N = 128;
-    cuda::CudaTensor persistent_dw({K, N}, cuda::DType::FP16);
+    cuda::CudaTensor persistent_dw({K, N}, cuda::kActDType);
     void* orig_dw_ptr = persistent_dw.data;
     bool  orig_pool   = persistent_dw.from_pool;
 
@@ -523,8 +526,8 @@ static void test_arena_scope_and_matmul_into() {
     std::mt19937 rng(42);
     std::normal_distribution<float> nrm(0.0f, 0.2f);
     std::vector<float> hA(M * K), hB(M * N);
-    for (auto& v : hA) v = __half2float(__float2half(nrm(rng)));
-    for (auto& v : hB) v = __half2float(__float2half(nrm(rng)));
+    for (auto& v : hA) v = act2float(float2act(nrm(rng)));
+    for (auto& v : hB) v = act2float(float2act(nrm(rng)));
 
     // FP64 reference for A^T @ B -> [K, N]
     std::vector<float> ref_dw(K * N, 0.0f);
@@ -547,11 +550,11 @@ static void test_arena_scope_and_matmul_into() {
 
         for (int sub = 0; sub < 4; sub++) {
             cuda::ArenaScope scope;
-            cuda::CudaTensor A({M, K}, cuda::DType::FP16);
-            cuda::CudaTensor B({M, N}, cuda::DType::FP16);
-            std::vector<__half> hA16(M * K), hB16(M * N);
-            for (int i = 0; i < M * K; i++) hA16[i] = __float2half(hA[i]);
-            for (int i = 0; i < M * N; i++) hB16[i] = __float2half(hB[i]);
+            cuda::CudaTensor A({M, K}, cuda::kActDType);
+            cuda::CudaTensor B({M, N}, cuda::kActDType);
+            std::vector<act_t> hA16(M * K), hB16(M * N);
+            for (int i = 0; i < M * K; i++) hA16[i] = float2act(hA[i]);
+            for (int i = 0; i < M * N; i++) hB16[i] = float2act(hB[i]);
             cuda::ctx.copy_h2d_async(A.data, hA16.data(), A.nbytes);
             cuda::ctx.copy_h2d_async(B.data, hB16.data(), B.nbytes);
 
@@ -577,8 +580,10 @@ static void test_arena_scope_and_matmul_into() {
     if (!ptr_preserved) g_failures++;
     if (!scope_clean)   g_failures++;
 
-    auto got_dw = host_f16((const __half*)persistent_dw.data, K * N);
-    check_vec("matmul_into A^T@B vs FP64", got_dw, ref_dw, 0.9999, 0.005);
+    auto got_dw = host_f16((const act_t*)persistent_dw.data, K * N);
+    check_vec("matmul_into A^T@B vs FP64", got_dw, ref_dw,
+              ACT_IS_BF16 ? 0.9998 : 0.9999,
+              ACT_IS_BF16 ? 0.015  : 0.005);
 
     cuda::arena.destroy();
 }
@@ -641,32 +646,32 @@ static void test_fused_add_rmsnorm_fwd_bwd() {
         const size_t N = (size_t)B * S * D;
         std::vector<float> x0(N), sub(N), g(D), dy(N), d_upstream(N);
         for (size_t i = 0; i < N; i++) {
-            x0[i]         = __half2float(__float2half(nrm(rng)));
-            sub[i]        = __half2float(__float2half(nrm(rng)));
-            dy[i]         = __half2float(__float2half(0.1f * nrm(rng)));
-            d_upstream[i] = __half2float(__float2half(0.1f * nrm(rng)));
+            x0[i]         = act2float(float2act(nrm(rng)));
+            sub[i]        = act2float(float2act(nrm(rng)));
+            dy[i]         = act2float(float2act(0.1f * nrm(rng)));
+            d_upstream[i] = act2float(float2act(0.1f * nrm(rng)));
         }
-        for (int j = 0; j < D; j++) g[j] = __half2float(__float2half(uni(rng)));
+        for (int j = 0; j < D; j++) g[j] = act2float(float2act(uni(rng)));
 
         // Path A: Unfused reference (elementwise_add_fp16 + rms_norm_fwd + rms_norm_bwd + add)
-        __half *d_xa = dev_f16(x0), *d_sa = dev_f16(sub), *d_g = dev_f16(g), *d_dy = dev_f16(dy);
-        __half *d_ya = dev_f16_empty(N), *d_rsa = dev_f16_empty(B * S), *d_nma = dev_f16_empty(N);
+        act_t *d_xa = dev_f16(x0), *d_sa = dev_f16(sub), *d_g = dev_f16(g), *d_dy = dev_f16(dy);
+        act_t *d_ya = dev_f16_empty(N), *d_rsa = dev_f16_empty(B * S), *d_nma = dev_f16_empty(N);
         elementwise_add_fp16(d_xa, d_sa, d_xa, N, cuda::ctx.compute_stream);
         rms_norm_fused_kernel_forward(d_xa, d_g, d_ya, d_rsa, d_nma, B, S, D, eps, cuda::ctx.compute_stream);
 
-        __half *d_dxa_tmp = dev_f16_empty(N), *d_dga = dev_f16_empty(D), *d_dxa = dev_f16(d_upstream);
+        act_t *d_dxa_tmp = dev_f16_empty(N), *d_dga = dev_f16_empty(D), *d_dxa = dev_f16(d_upstream);
         rms_norm_fused_kernel_backward(d_dy, d_g, d_rsa, d_nma, d_dxa_tmp, d_dga, B, S, D, eps, cuda::ctx.compute_stream);
         elementwise_add_fp16(d_dxa, d_dxa_tmp, d_dxa, N, cuda::ctx.compute_stream);
 
         // Path B: Fused Add+RMSNorm forward & Fused RMSNorm Backward-Add
-        __half *d_xb = dev_f16(x0), *d_yb = dev_f16_empty(N), *d_rsb = dev_f16_empty(B * S), *d_nmb = dev_f16_empty(N);
+        act_t *d_xb = dev_f16(x0), *d_yb = dev_f16_empty(N), *d_rsb = dev_f16_empty(B * S), *d_nmb = dev_f16_empty(N);
         fused_add_rms_norm_kernel_forward(d_xb, d_sa, d_g, d_yb, d_rsb, d_nmb, B, S, D, eps, cuda::ctx.compute_stream);
 
-        __half *d_dxb = dev_f16(d_upstream), *d_dgb = dev_f16_empty(D);
+        act_t *d_dxb = dev_f16(d_upstream), *d_dgb = dev_f16_empty(D);
         rms_norm_fused_kernel_backward_add(d_dy, d_g, d_rsb, d_nmb, d_dxb, d_dgb, B, S, D, eps, cuda::ctx.compute_stream);
         CUDA_OK(cudaStreamSynchronize(cuda::ctx.compute_stream));
 
-        std::vector<__half> h_xa(N), h_xb(N), h_ya(N), h_yb(N), h_dxa(N), h_dxb(N), h_dga(D), h_dgb(D);
+        std::vector<act_t> h_xa(N), h_xb(N), h_ya(N), h_yb(N), h_dxa(N), h_dxb(N), h_dga(D), h_dgb(D);
         cudaMemcpy(h_xa.data(),  d_xa,  N * 2, cudaMemcpyDeviceToHost);
         cudaMemcpy(h_xb.data(),  d_xb,  N * 2, cudaMemcpyDeviceToHost);
         cudaMemcpy(h_ya.data(),  d_ya,  N * 2, cudaMemcpyDeviceToHost);
@@ -709,8 +714,8 @@ static void test_vectorized_embedding_gather_and_scatter() {
     std::normal_distribution<float> nrm(0.0f, 0.5f);
 
     std::vector<float> emb_h((size_t)V * D), dx_h((size_t)BS * D);
-    for (auto& v : emb_h) v = __half2float(__float2half(nrm(rng)));
-    for (auto& v : dx_h)  v = __half2float(__float2half(nrm(rng)));
+    for (auto& v : emb_h) v = act2float(float2act(nrm(rng)));
+    for (auto& v : dx_h)  v = act2float(float2act(nrm(rng)));
 
     // Include heavy token duplicates (ids in [0..15]) plus out-of-bounds (-3, V+5)
     std::vector<int> ids_h(BS);
@@ -731,9 +736,9 @@ static void test_vectorized_embedding_gather_and_scatter() {
         }
     }
 
-    __half* d_emb = dev_f16(emb_h);
-    __half* d_dx  = dev_f16(dx_h);
-    __half* d_out = dev_f16_empty((size_t)BS * D);
+    act_t* d_emb = dev_f16(emb_h);
+    act_t* d_dx  = dev_f16(dx_h);
+    act_t* d_out = dev_f16_empty((size_t)BS * D);
     int* d_ids = nullptr;
     cudaMalloc(&d_ids, BS * sizeof(int));
     cudaMemcpy(d_ids, ids_h.data(), BS * sizeof(int), cudaMemcpyHostToDevice);
@@ -780,7 +785,7 @@ static void test_vectorized_rope_swiglu_transpose() {
             }
         }
         std::vector<float> x0(N), x_ref(N);
-        for (size_t i = 0; i < N; i++) x0[i] = __half2float(__float2half(nrm(rng)));
+        for (size_t i = 0; i < N; i++) x0[i] = act2float(float2act(nrm(rng)));
         for (int b = 0; b < B; b++)
             for (int s = 0; s < S; s++)
                 for (int h = 0; h < H; h++)
@@ -788,20 +793,24 @@ static void test_vectorized_rope_swiglu_transpose() {
                         size_t base = (((size_t)b * S + s) * H + h) * DH + j * 2;
                         float c = cos_t[(s + off) * half_d + j];
                         float sn = sin_t[(s + off) * half_d + j];
-                        x_ref[base]     = __half2float(__float2half(x0[base] * c - x0[base + 1] * sn));
-                        x_ref[base + 1] = __half2float(__float2half(x0[base] * sn + x0[base + 1] * c));
+                        x_ref[base]     = act2float(float2act(x0[base] * c - x0[base + 1] * sn));
+                        x_ref[base + 1] = act2float(float2act(x0[base] * sn + x0[base + 1] * c));
                     }
 
         float *d_cos = dev_f32(cos_t), *d_sin = dev_f32(sin_t);
-        __half* d_x = dev_f16(x0);
+        act_t* d_x = dev_f16(x0);
         rope_fused_forward(d_x, d_cos, d_sin, B, S, H, DH, off, cuda::ctx.compute_stream);
         CUDA_OK(cudaStreamSynchronize(cuda::ctx.compute_stream));
         auto got_fwd = host_f16(d_x, N);
-        check_vec("vec8 RoPE fwd (offset=11) vs ref", got_fwd, x_ref, 0.999999, 1e-5);
+        check_vec("vec8 RoPE fwd (offset=11) vs ref", got_fwd, x_ref,
+                  ACT_IS_BF16 ? 0.9999 : 0.999999,
+                  ACT_IS_BF16 ? 0.005  : 1e-5);
 
         rope_fused_backward(d_x, d_cos, d_sin, B, S, H, DH, off, cuda::ctx.compute_stream);
         CUDA_OK(cudaStreamSynchronize(cuda::ctx.compute_stream));
-        check_vec("vec8 RoPE bwd(fwd(x)) == x", host_f16(d_x, N), x0, 0.9999, 0.003);
+        check_vec("vec8 RoPE bwd(fwd(x)) == x", host_f16(d_x, N), x0,
+                  ACT_IS_BF16 ? 0.9995 : 0.9999,
+                  ACT_IS_BF16 ? 0.015  : 0.003);
         cudaFree(d_cos); cudaFree(d_sin); cudaFree(d_x);
     }
 
@@ -810,9 +819,9 @@ static void test_vectorized_rope_swiglu_transpose() {
         const int B = 2, S = 1, FD = 1029, N = B * S * FD;
         std::vector<float> gate(N), up(N), dy(N), y_ref(N), dg_ref(N), du_ref(N);
         for (int i = 0; i < N; i++) {
-            gate[i] = __half2float(__float2half(nrm(rng)));
-            up[i]   = __half2float(__float2half(nrm(rng)));
-            dy[i]   = __half2float(__float2half(0.2f * nrm(rng)));
+            gate[i] = act2float(float2act(nrm(rng)));
+            up[i]   = act2float(float2act(nrm(rng)));
+            dy[i]   = act2float(float2act(0.2f * nrm(rng)));
             double sig = 1.0 / (1.0 + std::exp(-(double)up[i]));
             double sl  = (double)up[i] * sig;
             double dsl = sl + sig * (1.0 - sl);
@@ -820,16 +829,18 @@ static void test_vectorized_rope_swiglu_transpose() {
             dg_ref[i] = (float)((double)dy[i] * sl);
             du_ref[i] = (float)((double)dy[i] * (double)gate[i] * dsl);
         }
-        __half *dg = dev_f16(gate), *du = dev_f16(up), *ddy = dev_f16(dy);
-        __half *dy_out = dev_f16_empty(N), *dsilu = dev_f16_empty(N);
-        __half *ddg = dev_f16_empty(N), *ddu = dev_f16_empty(N);
+        act_t *dg = dev_f16(gate), *du = dev_f16(up), *ddy = dev_f16(dy);
+        act_t *dy_out = dev_f16_empty(N), *dsilu = dev_f16_empty(N);
+        act_t *ddg = dev_f16_empty(N), *ddu = dev_f16_empty(N);
         swiglu_fused_forward(dg, du, dy_out, dsilu, B, S, FD, cuda::ctx.compute_stream);
         swiglu_fused_backward(ddy, dg, du, dsilu, ddg, ddu, B, S, FD, cuda::ctx.compute_stream);
         CUDA_OK(cudaStreamSynchronize(cuda::ctx.compute_stream));
 
-        check_vec("vec8+tail SwiGLU fwd (N=2058)", host_f16(dy_out, N), y_ref, 0.99999, 0.002);
-        check_vec("vec8+tail SwiGLU dgate",        host_f16(ddg, N),    dg_ref, 0.99999, 0.002);
-        check_vec("vec8+tail SwiGLU dup",          host_f16(ddu, N),    du_ref, 0.99999, 0.002);
+        const double sw_cos = ACT_IS_BF16 ? 0.9995 : 0.99999;
+        const double sw_rel = ACT_IS_BF16 ? 0.015  : 0.002;
+        check_vec("vec8+tail SwiGLU fwd (N=2058)", host_f16(dy_out, N), y_ref,  sw_cos, sw_rel);
+        check_vec("vec8+tail SwiGLU dgate",        host_f16(ddg, N),    dg_ref, sw_cos, sw_rel);
+        check_vec("vec8+tail SwiGLU dup",          host_f16(ddu, N),    du_ref, sw_cos, sw_rel);
         cudaFree(dg); cudaFree(du); cudaFree(ddy); cudaFree(dy_out); cudaFree(dsilu); cudaFree(ddg); cudaFree(ddu);
     }
 
@@ -838,7 +849,7 @@ static void test_vectorized_rope_swiglu_transpose() {
         const int B = 2, S = 13, H = 20, DH = 64;
         const size_t N = (size_t)B * S * H * DH;
         std::vector<float> src(N), ref_t(N);
-        for (size_t i = 0; i < N; i++) src[i] = __half2float(__float2half((float)(i % 1024) * 0.01f));
+        for (size_t i = 0; i < N; i++) src[i] = act2float(float2act((float)(i % 1024) * 0.01f));
         for (int b = 0; b < B; b++)
             for (int s = 0; s < S; s++)
                 for (int h = 0; h < H; h++)
@@ -846,7 +857,7 @@ static void test_vectorized_rope_swiglu_transpose() {
                         ref_t[(((size_t)b * H + h) * S + s) * DH + d] =
                             src[(((size_t)b * S + s) * H + h) * DH + d];
 
-        __half *d_a = dev_f16(src), *d_b = dev_f16_empty(N), *d_c = dev_f16_empty(N);
+        act_t *d_a = dev_f16(src), *d_b = dev_f16_empty(N), *d_c = dev_f16_empty(N);
         transpose_0213_fp16(d_a, d_b, B, S, H, DH, cuda::ctx.compute_stream);
         transpose_0213_fp16(d_b, d_c, B, H, S, DH, cuda::ctx.compute_stream);
         CUDA_OK(cudaStreamSynchronize(cuda::ctx.compute_stream));
@@ -894,25 +905,25 @@ static void test_multi_tensor_fused_optimizer() {
         ref_m[t].assign(n, 0.0f);
         ref_v[t].assign(n, 0.0f);
         h_grads[t].resize(n);
-        std::vector<__half> hp(n), hg(n);
+        std::vector<act_t> hp(n), hg(n);
         for (size_t i = 0; i < n; i++) {
-            hp[i] = __float2half(wdist(rng));
-            ref_mp[t][i] = __half2float(hp[i]);
+            hp[i] = float2act(wdist(rng));
+            ref_mp[t][i] = act2float(hp[i]);
             // Store scaled gradient (loss_scale = 4096) in FP16
-            hg[i] = __float2half(gdist(rng) * 4096.0f);
-            h_grads[t][i] = __half2float(hg[i]);
+            hg[i] = float2act(gdist(rng) * 4096.0f);
+            h_grads[t][i] = act2float(hg[i]);
         }
-        params.emplace_back(sh, cuda::DType::FP16);
+        params.emplace_back(sh, cuda::kActDType);
         master.emplace_back(sh, cuda::DType::F32);
         opt_m.emplace_back(sh, cuda::DType::F32);
         opt_v.emplace_back(sh, cuda::DType::F32);
-        grads.emplace_back(sh, cuda::DType::FP16);
+        grads.emplace_back(sh, cuda::kActDType);
 
-        cudaMemcpy(params[t].data, hp.data(), n * sizeof(__half), cudaMemcpyHostToDevice);
+        cudaMemcpy(params[t].data, hp.data(), n * sizeof(act_t), cudaMemcpyHostToDevice);
         cudaMemcpy(master[t].data, ref_mp[t].data(), n * sizeof(float), cudaMemcpyHostToDevice);
         cudaMemset(opt_m[t].data, 0, n * sizeof(float));
         cudaMemset(opt_v[t].data, 0, n * sizeof(float));
-        cudaMemcpy(grads[t].data, hg.data(), n * sizeof(__half), cudaMemcpyHostToDevice);
+        cudaMemcpy(grads[t].data, hg.data(), n * sizeof(act_t), cudaMemcpyHostToDevice);
     }
     for (int t = 0; t < NT; t++) grad_ptrs.push_back(&grads[t]);
 
@@ -964,12 +975,12 @@ static void test_multi_tensor_fused_optimizer() {
 
     // Scale gradients down 25x so Step 2 is UNCLIPPED (norm < 0.5)
     for (int t = 0; t < NT; t++) {
-        std::vector<__half> hg(h_grads[t].size());
+        std::vector<act_t> hg(h_grads[t].size());
         for (size_t i = 0; i < hg.size(); i++) {
-            hg[i] = __float2half(h_grads[t][i] * 0.04f);
-            h_grads[t][i] = __half2float(hg[i]);
+            hg[i] = float2act(h_grads[t][i] * 0.04f);
+            h_grads[t][i] = act2float(hg[i]);
         }
-        cudaMemcpy(grads[t].data, hg.data(), hg.size() * sizeof(__half), cudaMemcpyHostToDevice);
+        cudaMemcpy(grads[t].data, hg.data(), hg.size() * sizeof(act_t), cudaMemcpyHostToDevice);
     }
     float ref_gn2 = cpu_step(2);
     mt.launch_grad_norm_and_check(loss_scale, true);
@@ -1001,7 +1012,7 @@ static void test_multi_tensor_fused_optimizer() {
     if (!master_ok) g_failures++;
 
     // Case 3: Inject +Inf into tensor #9's gradient and verify GPU-side skip preserves ALL state!
-    std::vector<std::vector<__half>> snap_p(NT);
+    std::vector<std::vector<act_t>> snap_p(NT);
     std::vector<std::vector<float>>  snap_mp(NT), snap_m(NT), snap_v(NT);
     for (int t = 0; t < NT; t++) {
         params[t].copy_to_host(snap_p[t]);
@@ -1009,8 +1020,8 @@ static void test_multi_tensor_fused_optimizer() {
         opt_m[t].copy_to_host(snap_m[t]);
         opt_v[t].copy_to_host(snap_v[t]);
     }
-    __half inf_half = __float2half(INFINITY);
-    cudaMemcpy((__half*)grads[9].data + 333, &inf_half, sizeof(__half), cudaMemcpyHostToDevice);
+    act_t inf_half = float2act(INFINITY);
+    cudaMemcpy((act_t*)grads[9].data + 333, &inf_half, sizeof(act_t), cudaMemcpyHostToDevice);
 
     // Enqueue both kernels back-to-back with NO host sync in between!
     mt.launch_grad_norm_and_check(loss_scale, true);
@@ -1021,12 +1032,12 @@ static void test_multi_tensor_fused_optimizer() {
 
     bool skip_clean = (inf3 == 1u && nan3 == 0u);
     for (int t = 0; t < NT && skip_clean; t++) {
-        std::vector<__half> gp; std::vector<float> gmp, gm, gv;
+        std::vector<act_t> gp; std::vector<float> gmp, gm, gv;
         params[t].copy_to_host(gp);
         master[t].copy_to_host(gmp);
         opt_m[t].copy_to_host(gm);
         opt_v[t].copy_to_host(gv);
-        if (std::memcmp(gp.data(), snap_p[t].data(), gp.size() * sizeof(__half)) != 0 ||
+        if (std::memcmp(gp.data(), snap_p[t].data(), gp.size() * sizeof(act_t)) != 0 ||
             gmp != snap_mp[t] || gm != snap_m[t] || gv != snap_v[t]) {
             skip_clean = false;
         }
@@ -1057,7 +1068,7 @@ static void test_phase3_online_softmax_ce() {
         std::vector<float> h_rscale(BS);
 
         for (size_t i = 0; i < h_logits.size(); i++) {
-            h_logits[i] = __half2float(__float2half(logit_dist(rng)));
+            h_logits[i] = act2float(float2act(logit_dist(rng)));
         }
         for (int r = 0; r < BS; r++) {
             h_targets[r] = (r * 37 + 13) % V;
@@ -1091,15 +1102,15 @@ static void test_phase3_online_softmax_ce() {
             for (int j = 0; j < V; j++) {
                 double p = std::exp((double)row[j] - mval) / sexp;
                 double oh = (j == tgt) ? 1.0 : 0.0;
-                ref_dlogits_scaled[(size_t)r * V + j] = __half2float(__float2half((float)((p - oh) * eff)));
-                ref_dlogits_unit[(size_t)r * V + j]   = __half2float(__float2half((float)((p - oh) * m)));
+                ref_dlogits_scaled[(size_t)r * V + j] = act2float(float2act((float)((p - oh) * eff)));
+                ref_dlogits_unit[(size_t)r * V + j]   = act2float(float2act((float)((p - oh) * m)));
             }
         }
 
-        std::vector<__half> h_logits_f16(h_logits.size());
-        for (size_t i = 0; i < h_logits.size(); i++) h_logits_f16[i] = __float2half(h_logits[i]);
+        std::vector<act_t> h_logits_f16(h_logits.size());
+        for (size_t i = 0; i < h_logits.size(); i++) h_logits_f16[i] = float2act(h_logits[i]);
 
-        cuda::CudaTensor d_logits_in({BS, V}, cuda::DType::FP16);
+        cuda::CudaTensor d_logits_in({BS, V}, cuda::kActDType);
         cuda::ctx.copy_h2d_async(d_logits_in.data, h_logits_f16.data(), d_logits_in.nbytes);
         cuda::CudaTensor d_targets = cuda::CudaTensor::from_host(h_targets.data(), {BS});
         cuda::CudaTensor d_mask    = cuda::CudaTensor::from_host(h_mask.data(),    {BS});
@@ -1109,14 +1120,14 @@ static void test_phase3_online_softmax_ce() {
         cuda::CudaTensor d_losses({BS}, cuda::DType::F32);
         cuda::CudaTensor d_loss_sum({1}, cuda::DType::F32);
         d_loss_sum.fill_zero(cuda::ctx.compute_stream);
-        cuda::CudaTensor d_dl({BS, V}, cuda::DType::FP16);
+        cuda::CudaTensor d_dl({BS, V}, cuda::kActDType);
         // Pre-poison d_dl so masked/zero-scale rows must be explicitly zeroed
         CUDA_OK(cudaMemsetAsync(d_dl.data, 0x3C, d_dl.nbytes, cuda::ctx.compute_stream));
 
         launch_ce_fwd_bwd_scaled(
-            (const __half*)d_logits_in.data, (const int*)d_targets.data,
+            (const act_t*)d_logits_in.data, (const int*)d_targets.data,
             (const float*)d_mask.data, grad_scale, (const float*)d_rscale.data,
-            (float*)d_losses.data, (float*)d_loss_sum.data, (__half*)d_dl.data,
+            (float*)d_losses.data, (float*)d_loss_sum.data, (act_t*)d_dl.data,
             BS, V, cuda::ctx.compute_stream);
 
         // 2. Forward-only 1-pass mode (d_logits == nullptr)
@@ -1124,7 +1135,7 @@ static void test_phase3_online_softmax_ce() {
         cuda::CudaTensor d_sum_fwd({1}, cuda::DType::F32);
         d_sum_fwd.fill_zero(cuda::ctx.compute_stream);
         launch_ce_fwd_only(
-            (const __half*)d_logits_in.data, (const int*)d_targets.data,
+            (const act_t*)d_logits_in.data, (const int*)d_targets.data,
             (const float*)d_mask.data,
             (float*)d_losses_fwd.data, (float*)d_sum_fwd.data,
             BS, V, cuda::ctx.compute_stream);
@@ -1134,7 +1145,7 @@ static void test_phase3_online_softmax_ce() {
         cuda::CudaTensor targets_2d = ts::view_as(d_targets, {1, BS});
         cuda::CudaTensor mask_2d    = ts::view_as(d_mask,    {1, BS});
         cuda::CudaTensor ops_loss   = cuda::cross_entropy_loss(logits_3d, targets_2d, mask_2d);
-        cuda::CudaTensor ops_dl({1, BS, V}, cuda::DType::FP16);
+        cuda::CudaTensor ops_dl({1, BS, V}, cuda::kActDType);
         cuda::cross_entropy_backward(logits_3d, targets_2d, mask_2d, ops_dl);
 
         CUDA_OK(cudaStreamSynchronize(cuda::ctx.compute_stream));
@@ -1146,8 +1157,8 @@ static void test_phase3_online_softmax_ce() {
         d_sum_fwd.copy_to_host(got_sum_fwd);
         ops_loss.copy_to_host(got_ops_sum);
 
-        auto got_dl     = host_f16((const __half*)d_dl.data, (size_t)BS * V);
-        auto got_ops_dl = host_f16((const __half*)ops_dl.data, (size_t)BS * V);
+        auto got_dl     = host_f16((const act_t*)d_dl.data, (size_t)BS * V);
+        auto got_ops_dl = host_f16((const act_t*)ops_dl.data, (size_t)BS * V);
 
         double denom = std::max(1.0, std::abs(ref_loss_sum));
         bool scalar_ok = (std::abs((double)got_sum[0]     - ref_loss_sum) / denom < 1e-5) &&
@@ -1174,8 +1185,10 @@ static void test_phase3_online_softmax_ce() {
                (scalar_ok && zero_rows_exact) ? "PASS" : "*** FAIL ***");
         if (!scalar_ok || !zero_rows_exact) g_failures++;
 
-        check_vec(lbl2, got_dl,     ref_dlogits_scaled, 0.99999, 0.003);
-        check_vec(lbl3, got_ops_dl, ref_dlogits_unit,   0.99999, 0.003);
+        const double ce_cos = ACT_IS_BF16 ? 0.9998 : 0.99999;
+        const double ce_rel = ACT_IS_BF16 ? 0.012  : 0.003;
+        check_vec(lbl2, got_dl,     ref_dlogits_scaled, ce_cos, ce_rel);
+        check_vec(lbl3, got_ops_dl, ref_dlogits_unit,   ce_cos, ce_rel);
     }
 }
 
@@ -1191,14 +1204,14 @@ static void test_phase3_masked_log_probs() {
     std::mt19937 rng(3013);
     std::uniform_real_distribution<float> ldist(-30.0f, 45.0f);
 
-    std::vector<__half> h_logits_f16((size_t)BS * V);
+    std::vector<act_t> h_logits_f16((size_t)BS * V);
     std::vector<float>  h_logits((size_t)BS * V);
     std::vector<int>    h_targets(BS);
     std::vector<float>  h_mask(BS, 0.0f);
 
     for (size_t i = 0; i < h_logits.size(); i++) {
-        h_logits_f16[i] = __float2half(ldist(rng));
-        h_logits[i]     = __half2float(h_logits_f16[i]);
+        h_logits_f16[i] = float2act(ldist(rng));
+        h_logits[i]     = act2float(h_logits_f16[i]);
     }
     for (int b = 0; b < B; b++) {
         for (int t = 0; t < S; t++) {
@@ -1231,7 +1244,7 @@ static void test_phase3_masked_log_probs() {
     }
     float ref_mean = (global_cnt > 0) ? (float)(global_sum / global_cnt) : 0.0f;
 
-    cuda::CudaTensor d_logits({B, S, V}, cuda::DType::FP16);
+    cuda::CudaTensor d_logits({B, S, V}, cuda::kActDType);
     cuda::ctx.copy_h2d_async(d_logits.data, h_logits_f16.data(), d_logits.nbytes);
     cuda::CudaTensor d_targets = cuda::CudaTensor::from_host(h_targets.data(), {B, S});
     cuda::CudaTensor d_mask    = cuda::CudaTensor::from_host(h_mask.data(),    {B, S});
@@ -1271,12 +1284,12 @@ static void test_phase3_gemm_accum_and_batched() {
 
     auto rand_fp16_tensor = [&](int r, int c, float scale, std::vector<float>& h_out) {
         h_out.resize((size_t)r * c);
-        std::vector<__half> h16((size_t)r * c);
+        std::vector<act_t> h16((size_t)r * c);
         for (size_t i = 0; i < h16.size(); i++) {
-            h16[i]   = __float2half(nrm(rng) * scale);
-            h_out[i] = __half2float(h16[i]);
+            h16[i]   = float2act(nrm(rng) * scale);
+            h_out[i] = act2float(h16[i]);
         }
-        cuda::CudaTensor t({r, c}, cuda::DType::FP16);
+        cuda::CudaTensor t({r, c}, cuda::kActDType);
         cuda::ctx.copy_h2d_async(t.data, h16.data(), t.nbytes);
         return t;
     };
@@ -1291,7 +1304,7 @@ static void test_phase3_gemm_accum_and_batched() {
     auto Wk = rand_fp16_tensor(D, DKV, 1.0f, hWk);
     auto Wv = rand_fp16_tensor(D, DKV, 1.0f, hWv);
 
-    cuda::CudaTensor dn1({M, D}, cuda::DType::FP16);
+    cuda::CudaTensor dn1({M, D}, cuda::kActDType);
     cuda::matmul_into(dn1, dQ, Wq, false, true, 0.0f);
     cuda::matmul_into(dn1, dK, Wk, false, true, 1.0f);
     cuda::matmul_into(dn1, dV, Wv, false, true, 1.0f);
@@ -1307,21 +1320,23 @@ static void test_phase3_gemm_accum_and_batched() {
         }
     }
     CUDA_OK(cudaStreamSynchronize(cuda::ctx.compute_stream));
-    check_vec("3-way matmul_into(beta=1.0f)", host_f16((const __half*)dn1.data, M * D), ref_dn1, 0.9999, 0.005);
+    check_vec("3-way matmul_into(beta=1.0f)", host_f16((const act_t*)dn1.data, M * D), ref_dn1,
+              ACT_IS_BF16 ? 0.9995 : 0.9999,
+              ACT_IS_BF16 ? 0.020  : 0.005);
 
     // 2. Direct FP32 output GEMM (d_logits^T @ x_final -> embed_accum [V, D] F32)
     //    Deliberately sets row 0 dot-product > 80,000 (> FP16 max 65,504): an intermediate
     //    FP16 buffer would overflow to +Inf, whereas direct CUDA_R_32F stays exact!
     const int BS = 64, V = 32;
-    std::vector<__half> h_dl(BS * V, __float2half(0.0f)), h_xf(BS * D, __float2half(0.0f));
+    std::vector<act_t> h_dl(BS * V, float2act(0.0f)), h_xf(BS * D, float2act(0.0f));
     for (int i = 0; i < BS; i++) {
-        h_dl[i * V + 0] = __float2half(50.0f);
-        h_xf[i * D + 0] = __float2half(30.0f); // 64 * 50 * 30 = 96,000.0f (> 65504 FP16 max!)
-        h_dl[i * V + 7] = __float2half(-12.5f);
-        h_xf[i * D + 3] = __float2half(4.0f);  // 64 * (-12.5) * 4 = -3,200.0f
+        h_dl[i * V + 0] = float2act(50.0f);
+        h_xf[i * D + 0] = float2act(30.0f); // 64 * 50 * 30 = 96,000.0f (> 65504 FP16 max!)
+        h_dl[i * V + 7] = float2act(-12.5f);
+        h_xf[i * D + 3] = float2act(4.0f);  // 64 * (-12.5) * 4 = -3,200.0f
     }
-    cuda::CudaTensor d_dl({BS, V}, cuda::DType::FP16);
-    cuda::CudaTensor d_xf({BS, D}, cuda::DType::FP16);
+    cuda::CudaTensor d_dl({BS, V}, cuda::kActDType);
+    cuda::CudaTensor d_xf({BS, D}, cuda::kActDType);
     cuda::ctx.copy_h2d_async(d_dl.data, h_dl.data(), d_dl.nbytes);
     cuda::ctx.copy_h2d_async(d_xf.data, h_xf.data(), d_xf.nbytes);
 
@@ -1356,10 +1371,12 @@ static void test_phase3_gemm_accum_and_batched() {
     auto R2 = cuda::matmul(X, B2);
     CUDA_OK(cudaStreamSynchronize(cuda::ctx.compute_stream));
 
-    check_vec("matmul_pair_into vs single",   host_f16((const __half*)P1.data, 64 * 64),
-              host_f16((const __half*)R1.data, 64 * 64), 0.999999, 0.001);
-    check_vec("matmul_triple_into vs single", host_f16((const __half*)T2.data, 64 * 64),
-              host_f16((const __half*)R2.data, 64 * 64), 0.999999, 0.001);
+    const double bp_cos = ACT_IS_BF16 ? 0.9999 : 0.999999;
+    const double bp_rel = ACT_IS_BF16 ? 0.008  : 0.001;
+    check_vec("matmul_pair_into vs single",   host_f16((const act_t*)P1.data, 64 * 64),
+              host_f16((const act_t*)R1.data, 64 * 64), bp_cos, bp_rel);
+    check_vec("matmul_triple_into vs single", host_f16((const act_t*)T2.data, 64 * 64),
+              host_f16((const act_t*)R2.data, 64 * 64), bp_cos, bp_rel);
 }
 
 // =============================================================================
@@ -1395,10 +1412,10 @@ static void test_phase3_end_to_end_gqa_step() {
     std::uniform_real_distribution<float> guni(0.7f, 1.4f);
 
     auto make_param = [&](std::initializer_list<int64_t> shp, bool is_rms) {
-        cuda::CudaTensor t(shp, cuda::DType::FP16);
-        std::vector<__half> h(t.numel());
+        cuda::CudaTensor t(shp, cuda::kActDType);
+        std::vector<act_t> h(t.numel());
         for (size_t i = 0; i < h.size(); i++)
-            h[i] = __float2half(is_rms ? guni(rng) : wnrm(rng));
+            h[i] = float2act(is_rms ? guni(rng) : wnrm(rng));
         cuda::ctx.copy_h2d_async(t.data, h.data(), t.nbytes);
         return t;
     };
@@ -1423,24 +1440,24 @@ static void test_phase3_end_to_end_gqa_step() {
     params.push_back(make_param({m.D}, true)); // [23] final_rms
 
     ts::Grads grads;
-    grads.d_embed     = cuda::CudaTensor({m.V, m.D}, cuda::DType::FP16);
+    grads.d_embed     = cuda::CudaTensor({m.V, m.D}, cuda::kActDType);
     grads.embed_accum = cuda::CudaTensor({m.V, m.D}, cuda::DType::F32);
-    grads.d_final_rms = cuda::CudaTensor({m.D},      cuda::DType::FP16);
+    grads.d_final_rms = cuda::CudaTensor({m.D},      cuda::kActDType);
     grads.layers.resize(m.L);
     for (int l = 0; l < m.L; l++) {
         int base = ts::layer_base(l);
         auto& lg = grads.layers[l];
-        lg.dwq       = cuda::CudaTensor(params[base + 0].shape_vec(), cuda::DType::FP16);
-        lg.dwk       = cuda::CudaTensor(params[base + 1].shape_vec(), cuda::DType::FP16);
-        lg.dwv       = cuda::CudaTensor(params[base + 2].shape_vec(), cuda::DType::FP16);
-        lg.dwo       = cuda::CudaTensor(params[base + 3].shape_vec(), cuda::DType::FP16);
-        lg.dw1       = cuda::CudaTensor(params[base + 4].shape_vec(), cuda::DType::FP16);
-        lg.dw2       = cuda::CudaTensor(params[base + 5].shape_vec(), cuda::DType::FP16);
-        lg.dw3       = cuda::CudaTensor(params[base + 6].shape_vec(), cuda::DType::FP16);
-        lg.drms_attn = cuda::CudaTensor(params[base + 7].shape_vec(), cuda::DType::FP16);
-        lg.drms_ffn  = cuda::CudaTensor(params[base + 8].shape_vec(), cuda::DType::FP16);
-        lg.dq_norm   = cuda::CudaTensor(params[base + 9].shape_vec(), cuda::DType::FP16);
-        lg.dk_norm   = cuda::CudaTensor(params[base + 10].shape_vec(), cuda::DType::FP16);
+        lg.dwq       = cuda::CudaTensor(params[base + 0].shape_vec(), cuda::kActDType);
+        lg.dwk       = cuda::CudaTensor(params[base + 1].shape_vec(), cuda::kActDType);
+        lg.dwv       = cuda::CudaTensor(params[base + 2].shape_vec(), cuda::kActDType);
+        lg.dwo       = cuda::CudaTensor(params[base + 3].shape_vec(), cuda::kActDType);
+        lg.dw1       = cuda::CudaTensor(params[base + 4].shape_vec(), cuda::kActDType);
+        lg.dw2       = cuda::CudaTensor(params[base + 5].shape_vec(), cuda::kActDType);
+        lg.dw3       = cuda::CudaTensor(params[base + 6].shape_vec(), cuda::kActDType);
+        lg.drms_attn = cuda::CudaTensor(params[base + 7].shape_vec(), cuda::kActDType);
+        lg.drms_ffn  = cuda::CudaTensor(params[base + 8].shape_vec(), cuda::kActDType);
+        lg.dq_norm   = cuda::CudaTensor(params[base + 9].shape_vec(), cuda::kActDType);
+        lg.dk_norm   = cuda::CudaTensor(params[base + 10].shape_vec(), cuda::kActDType);
     }
 
     std::vector<cuda::CudaTensor*> grad_table;
@@ -1469,14 +1486,14 @@ static void test_phase3_end_to_end_gqa_step() {
         auto x_final = ts::forward(params, d_tokens, m, d_cos, d_sin, cache);
         cuda::CudaTensor d_loss_sum({1}, cuda::DType::F32);
         d_loss_sum.fill_zero(cuda::ctx.compute_stream);
-        cuda::CudaTensor d_logits({BS, m.V}, cuda::DType::FP16);
+        cuda::CudaTensor d_logits({BS, m.V}, cuda::kActDType);
         {
             auto logits = cuda::matmul_transb(x_final, params[0]);
             CUDA_OK(cudaStreamSynchronize(cuda::ctx.compute_stream));
-            h_gpu_logits = host_f16((const __half*)logits.data, (size_t)BS * m.V);
-            launch_ce_fwd_bwd_scaled((const __half*)logits.data, (const int*)d_targets.data,
+            h_gpu_logits = host_f16((const act_t*)logits.data, (size_t)BS * m.V);
+            launch_ce_fwd_bwd_scaled((const act_t*)logits.data, (const int*)d_targets.data,
                                      (const float*)d_mask.data, ce_scale, nullptr,
-                                     nullptr, (float*)d_loss_sum.data, (__half*)d_logits.data,
+                                     nullptr, (float*)d_loss_sum.data, (act_t*)d_logits.data,
                                      BS, m.V, cuda::ctx.compute_stream);
         }
         auto dx_final = cuda::matmul(d_logits, params[0]);
@@ -1493,7 +1510,7 @@ static void test_phase3_end_to_end_gqa_step() {
     // quantization noise while we also explicitly verify GPU forward logits vs FP64.
     std::vector<std::vector<double>> p64(params.size());
     for (size_t p_idx = 0; p_idx < params.size(); p_idx++) {
-        auto hp_f = host_f16((const __half*)params[p_idx].data, params[p_idx].numel());
+        auto hp_f = host_f16((const act_t*)params[p_idx].data, params[p_idx].numel());
         p64[p_idx].resize(hp_f.size());
         for (size_t i = 0; i < hp_f.size(); i++) p64[p_idx][i] = (double)hp_f[i];
     }
@@ -1657,7 +1674,9 @@ static void test_phase3_end_to_end_gqa_step() {
 
     std::vector<float> h_cpu_logits;
     (void)eval_cpu_fp64_loss(&h_cpu_logits);
-    check_vec("2-layer GQA fwd logits vs FP64", h_gpu_logits, h_cpu_logits, 0.9999, 0.01);
+    check_vec("2-layer GQA fwd logits vs FP64", h_gpu_logits, h_cpu_logits,
+              ACT_IS_BF16 ? 0.999 : 0.9999,
+              ACT_IS_BF16 ? 0.04  : 0.01);
 
     // Sample 4 coordinates from each of the 20 parameter tensors (80 total FD probes
     // spanning weight-tied embed, Q/K/V/O, Gate/Down/Up, RMSNorm attn/ffn, and final_rms!)
@@ -1666,7 +1685,7 @@ static void test_phase3_end_to_end_gqa_step() {
     const double eps_fd = 1.0e-6;
 
     for (size_t p_idx = 0; p_idx < params.size(); p_idx++) {
-        auto h_g = host_f16((const __half*)grad_table[p_idx]->data, grad_table[p_idx]->numel());
+        auto h_g = host_f16((const act_t*)grad_table[p_idx]->data, grad_table[p_idx]->numel());
         for (float v : h_g) {
             if (!std::isfinite(v)) { all_grads_finite = false; break; }
         }
@@ -1692,7 +1711,9 @@ static void test_phase3_end_to_end_gqa_step() {
            grad_table.size(), all_grads_finite ? "PASS" : "FAIL");
     if (!all_grads_finite) g_failures++;
 
-    check_vec("96-probe 2-layer GQA+QK-Norm vs FD", got_probes, fd_probes, 0.99, 0.035);
+    check_vec("96-probe 2-layer GQA+QK-Norm vs FD", got_probes, fd_probes,
+              ACT_IS_BF16 ? 0.985 : 0.99,
+              ACT_IS_BF16 ? 0.08  : 0.035);
 
     cudaFree(d_cos);
     cudaFree(d_sin);
@@ -1723,9 +1744,9 @@ static void test_phase4_wmma_flash_attn_gqa() {
         const size_t n_lse = (size_t)tc.B * HQ * tc.S;
 
         auto fill_fp16 = [&](size_t n, float mul) {
-            cuda::CudaTensor t({(int64_t)n}, cuda::DType::FP16);
-            std::vector<__half> h(n);
-            for (size_t i = 0; i < n; i++) h[i] = __float2half(nrm(rng) * mul);
+            cuda::CudaTensor t({(int64_t)n}, cuda::kActDType);
+            std::vector<act_t> h(n);
+            for (size_t i = 0; i < n; i++) h[i] = float2act(nrm(rng) * mul);
             cuda::ctx.copy_h2d_async(t.data, h.data(), t.nbytes);
             return t;
         };
@@ -1736,32 +1757,32 @@ static void test_phase4_wmma_flash_attn_gqa() {
         auto d_dO = fill_fp16(n_q,  tc.do_scale);
 
         // 1. Tiled WMMA path (run twice on backward to verify deterministic zero-atomic output)
-        cuda::CudaTensor O_tc({(int64_t)n_q},   cuda::DType::FP16);
+        cuda::CudaTensor O_tc({(int64_t)n_q},   cuda::kActDType);
         cuda::CudaTensor LSE_tc({(int64_t)n_lse}, cuda::DType::F32);
-        cuda::CudaTensor dQ_tc({(int64_t)n_q},  cuda::DType::FP16);
-        cuda::CudaTensor dK_tc({(int64_t)n_kv}, cuda::DType::FP16);
-        cuda::CudaTensor dV_tc({(int64_t)n_kv}, cuda::DType::FP16);
-        cuda::CudaTensor dK_tc2({(int64_t)n_kv}, cuda::DType::FP16);
+        cuda::CudaTensor dQ_tc({(int64_t)n_q},  cuda::kActDType);
+        cuda::CudaTensor dK_tc({(int64_t)n_kv}, cuda::kActDType);
+        cuda::CudaTensor dV_tc({(int64_t)n_kv}, cuda::kActDType);
+        cuda::CudaTensor dK_tc2({(int64_t)n_kv}, cuda::kActDType);
 
         size_t arena_before = cuda::arena.used();
         launch_gqa_attn_fwd(
-            (const __half*)d_Q.data, (const __half*)d_K.data, (const __half*)d_V.data,
-            (__half*)O_tc.data, (float*)LSE_tc.data,
+            (const act_t*)d_Q.data, (const act_t*)d_K.data, (const act_t*)d_V.data,
+            (act_t*)O_tc.data, (float*)LSE_tc.data,
             tc.B, tc.S, HQ, HKV, DH, scale, cuda::ctx.compute_stream);
         launch_gqa_attn_bwd_fp16(
-            (const __half*)d_Q.data, (const __half*)d_K.data, (const __half*)d_V.data,
-            (const __half*)O_tc.data, (const __half*)d_dO.data, (const float*)LSE_tc.data,
-            (__half*)dQ_tc.data, (__half*)dK_tc.data, (__half*)dV_tc.data,
+            (const act_t*)d_Q.data, (const act_t*)d_K.data, (const act_t*)d_V.data,
+            (const act_t*)O_tc.data, (const act_t*)d_dO.data, (const float*)LSE_tc.data,
+            (act_t*)dQ_tc.data, (act_t*)dK_tc.data, (act_t*)dV_tc.data,
             tc.B, tc.S, HQ, HKV, DH, scale, cuda::ctx.compute_stream);
         launch_gqa_attn_bwd_fp16(
-            (const __half*)d_Q.data, (const __half*)d_K.data, (const __half*)d_V.data,
-            (const __half*)O_tc.data, (const __half*)d_dO.data, (const float*)LSE_tc.data,
-            (__half*)dQ_tc.data, (__half*)dK_tc2.data, (__half*)dV_tc.data,
+            (const act_t*)d_Q.data, (const act_t*)d_K.data, (const act_t*)d_V.data,
+            (const act_t*)O_tc.data, (const act_t*)d_dO.data, (const float*)LSE_tc.data,
+            (act_t*)dQ_tc.data, (act_t*)dK_tc2.data, (act_t*)dV_tc.data,
             tc.B, tc.S, HQ, HKV, DH, scale, cuda::ctx.compute_stream);
         size_t arena_after = cuda::arena.used();
 
         // 2. Reference warp-per-query path
-        cuda::CudaTensor O_ref({(int64_t)n_q},    cuda::DType::FP16);
+        cuda::CudaTensor O_ref({(int64_t)n_q},    cuda::kActDType);
         cuda::CudaTensor LSE_ref({(int64_t)n_lse}, cuda::DType::F32);
         cuda::CudaTensor dQf_ref({(int64_t)n_q},  cuda::DType::F32);
         cuda::CudaTensor dKf_ref({(int64_t)n_kv}, cuda::DType::F32);
@@ -1771,12 +1792,12 @@ static void test_phase4_wmma_flash_attn_gqa() {
         dVf_ref.fill_zero(cuda::ctx.compute_stream);
 
         launch_gqa_attn_fwd_ref(
-            (const __half*)d_Q.data, (const __half*)d_K.data, (const __half*)d_V.data,
-            (__half*)O_ref.data, (float*)LSE_ref.data,
+            (const act_t*)d_Q.data, (const act_t*)d_K.data, (const act_t*)d_V.data,
+            (act_t*)O_ref.data, (float*)LSE_ref.data,
             tc.B, tc.S, HQ, HKV, DH, scale, cuda::ctx.compute_stream);
         launch_gqa_attn_bwd_ref(
-            (const __half*)d_Q.data, (const __half*)d_K.data, (const __half*)d_V.data,
-            (const __half*)d_dO.data, (const float*)LSE_ref.data,
+            (const act_t*)d_Q.data, (const act_t*)d_K.data, (const act_t*)d_V.data,
+            (const act_t*)d_dO.data, (const float*)LSE_ref.data,
             (float*)dQf_ref.data, (float*)dKf_ref.data, (float*)dVf_ref.data,
             tc.B, tc.S, HQ, HKV, DH, scale, cuda::ctx.compute_stream);
         CUDA_OK(cudaStreamSynchronize(cuda::ctx.compute_stream));
@@ -1787,31 +1808,1064 @@ static void test_phase4_wmma_flash_attn_gqa() {
         dQf_ref.copy_to_host(dq_ref);
         dKf_ref.copy_to_host(dk_ref);
         dVf_ref.copy_to_host(dv_ref);
-        for (float& x : dq_ref) x = __half2float(__float2half(x));
-        for (float& x : dk_ref) x = __half2float(__float2half(x));
-        for (float& x : dv_ref) x = __half2float(__float2half(x));
+        for (float& x : dq_ref) x = act2float(float2act(x));
+        for (float& x : dk_ref) x = act2float(float2act(x));
+        for (float& x : dv_ref) x = act2float(float2act(x));
 
-        auto dk1 = host_f16((const __half*)dK_tc.data,  n_kv);
-        auto dk2 = host_f16((const __half*)dK_tc2.data, n_kv);
+        auto dk1 = host_f16((const act_t*)dK_tc.data,  n_kv);
+        auto dk2 = host_f16((const act_t*)dK_tc2.data, n_kv);
         bool det_and_arena_ok = (dk1 == dk2) && (arena_after == arena_before);
 
+        const double fa_o_cos   = ACT_IS_BF16 ? 0.9995 : 0.9999;
+        const double fa_o_rel   = ACT_IS_BF16 ? 0.015  : 0.004;
+        const double fa_lse_cos = ACT_IS_BF16 ? 0.9999 : 0.99999;
+        const double fa_lse_rel = ACT_IS_BF16 ? 0.005  : 0.002;
+        const double fa_g_cos   = ACT_IS_BF16 ? 0.998  : 0.9995;
+        const double fa_g_rel   = ACT_IS_BF16 ? 0.035  : 0.010;
         char lbl[64];
         std::snprintf(lbl, sizeof(lbl), "%s O",   tc.tag);
-        check_vec(lbl, host_f16((const __half*)O_tc.data, n_q), host_f16((const __half*)O_ref.data, n_q), 0.9999, 0.004);
+        check_vec(lbl, host_f16((const act_t*)O_tc.data, n_q), host_f16((const act_t*)O_ref.data, n_q), fa_o_cos, fa_o_rel);
         std::snprintf(lbl, sizeof(lbl), "%s LSE", tc.tag);
-        check_vec(lbl, lse_got, lse_ref, 0.99999, 0.002);
+        check_vec(lbl, lse_got, lse_ref, fa_lse_cos, fa_lse_rel);
         std::snprintf(lbl, sizeof(lbl), "%s dQ",  tc.tag);
-        check_vec(lbl, host_f16((const __half*)dQ_tc.data, n_q), dq_ref, 0.9995, 0.01);
+        check_vec(lbl, host_f16((const act_t*)dQ_tc.data, n_q), dq_ref, fa_g_cos, fa_g_rel);
         std::snprintf(lbl, sizeof(lbl), "%s dK",  tc.tag);
-        check_vec(lbl, dk1, dk_ref, 0.9995, 0.01);
+        check_vec(lbl, dk1, dk_ref, fa_g_cos, fa_g_rel);
         std::snprintf(lbl, sizeof(lbl), "%s dV",  tc.tag);
-        check_vec(lbl, host_f16((const __half*)dV_tc.data, n_kv), dv_ref, 0.9995, 0.01);
+        check_vec(lbl, host_f16((const act_t*)dV_tc.data, n_kv), dv_ref, fa_g_cos, fa_g_rel);
 
         printf("  %-34s det=%d arena_rewind=%d  %s\n", tc.tag,
                (int)(dk1 == dk2), (int)(arena_after == arena_before),
                det_and_arena_ok ? "PASS" : "*** FAIL ***");
         if (!det_and_arena_ok) g_failures++;
     }
+}
+
+// =============================================================================
+// TEST 17 — Opt Phase 1: Chunked LM-Head + Fused CE + PaLM/Gemma Z-Loss
+//           Verifies:
+//             1) Pure CE loss sum is uncontaminated by Z-loss
+//             2) Z-loss sum matches exact FP64 sum(mask * log_z^2)
+//             3) d_logits matches exact FP64 ((1 + 2*z_coeff*log_z)*p - y)*scale
+//             4) Chunked LM-head (chunk=13, slice_rows_2d, ArenaScope) == unchunked
+// =============================================================================
+static void test_opt1_chunked_ce_and_zloss() {
+    printf("[TEST 17] Opt P1 — Chunked LM-Head + Fused CE + Z-Loss (FP64 & unchunked parity)\n");
+    cuda::ctx.init(0);
+    cuda::arena.destroy();
+    if (!cuda::arena.init(32ULL * 1024 * 1024)) {
+        printf("  [FAIL] arena.init failed\n");
+        g_failures++;
+        return;
+    }
+
+    const int BS = 37, D = 64, V = 512, CHUNK = 13;
+    const float z_coeff = 1e-2f; // strong enough that Z-loss grad term cannot hide in BF16/FP16 noise
+    const float scale   = 1.0f / (float)BS;
+
+    std::mt19937 rng(17017);
+    std::normal_distribution<float> nrm(0.0f, 0.8f);
+
+    std::vector<act_t> h_x((size_t)BS * D), h_emb((size_t)V * D);
+    std::vector<float> h_xf((size_t)BS * D), h_embf((size_t)V * D);
+    for (size_t i = 0; i < h_x.size(); i++)   { h_x[i]   = float2act(nrm(rng)); h_xf[i]   = act2float(h_x[i]); }
+    for (size_t i = 0; i < h_emb.size(); i++) { h_emb[i] = float2act(nrm(rng) * 0.5f); h_embf[i] = act2float(h_emb[i]); }
+
+    std::vector<int> h_targets(BS);
+    std::vector<float> h_mask(BS);
+    for (int r = 0; r < BS; r++) {
+        h_targets[r] = (r * 29 + 7) % V;
+        h_mask[r]    = (r % 5 == 0) ? 0.0f : 1.0f;
+    }
+
+    // 1. Direct Z-loss kernel check against FP64 reference on computed logits
+    std::vector<float> h_logits_f((size_t)BS * V);
+    std::vector<act_t> h_logits_a((size_t)BS * V);
+    for (int r = 0; r < BS; r++) {
+        for (int v = 0; v < V; v++) {
+            double acc = 0.0;
+            for (int d = 0; d < D; d++) acc += (double)h_xf[r * D + d] * (double)h_embf[v * D + d];
+            // Add constant offset (+3.5) so log_z is large and Z-loss gradient is strong!
+            h_logits_a[r * V + v] = float2act((float)(acc + 3.5));
+            h_logits_f[r * V + v] = act2float(h_logits_a[r * V + v]);
+        }
+    }
+
+    double ref_ce = 0.0, ref_zl = 0.0;
+    std::vector<float> ref_dlogits((size_t)BS * V, 0.0f);
+    for (int r = 0; r < BS; r++) {
+        const float* row = h_logits_f.data() + (size_t)r * V;
+        double mval = -1e300;
+        for (int j = 0; j < V; j++) mval = std::max(mval, (double)row[j]);
+        double sexp = 0.0;
+        for (int j = 0; j < V; j++) sexp += std::exp((double)row[j] - mval);
+        double log_z = mval + std::log(sexp);
+        double m = h_mask[r];
+        if (m > 0.0) {
+            ref_ce += -((double)row[h_targets[r]] - log_z) * m;
+            ref_zl += (log_z * log_z) * m;
+        }
+        double eff = m * (double)scale;
+        double pm  = 1.0 + 2.0 * (double)z_coeff * log_z;
+        for (int j = 0; j < V; j++) {
+            double p = std::exp((double)row[j] - mval) / sexp;
+            double oh = (j == h_targets[r]) ? 1.0 : 0.0;
+            ref_dlogits[(size_t)r * V + j] = (float)((pm * p - oh) * eff);
+        }
+    }
+
+    cuda::arena.reset();
+    cuda::CudaTensor d_logits_in({BS, V}, cuda::kActDType);
+    cuda::ctx.copy_h2d_async(d_logits_in.data, h_logits_a.data(), d_logits_in.nbytes);
+    auto d_targets = cuda::CudaTensor::from_host(h_targets.data(), {BS});
+    auto d_mask    = cuda::CudaTensor::from_host(h_mask.data(),    {BS});
+
+    cuda::CudaTensor d_ce_sum({1}, cuda::DType::F32), d_zl_sum({1}, cuda::DType::F32);
+    d_ce_sum.fill_zero(cuda::ctx.compute_stream);
+    d_zl_sum.fill_zero(cuda::ctx.compute_stream);
+    cuda::CudaTensor d_dl({BS, V}, cuda::kActDType);
+
+    launch_ce_fwd_bwd_scaled(
+        (const act_t*)d_logits_in.data, (const int*)d_targets.data, (const float*)d_mask.data,
+        scale, nullptr, nullptr, (float*)d_ce_sum.data, (act_t*)d_dl.data,
+        BS, V, cuda::ctx.compute_stream, z_coeff, (float*)d_zl_sum.data);
+    CUDA_OK(cudaStreamSynchronize(cuda::ctx.compute_stream));
+
+    std::vector<float> got_ce, got_zl;
+    d_ce_sum.copy_to_host(got_ce);
+    d_zl_sum.copy_to_host(got_zl);
+    bool sums_ok = (std::abs((double)got_ce[0] - ref_ce) / std::max(1.0, std::abs(ref_ce)) < 1e-4) &&
+                   (std::abs((double)got_zl[0] - ref_zl) / std::max(1.0, std::abs(ref_zl)) < 1e-4);
+    printf("  %-34s ce=%.3f(ref %.3f) zl=%.1f(ref %.1f) %s\n",
+           "Z-loss & pure-CE scalar sums", got_ce[0], (float)ref_ce,
+           got_zl[0], (float)ref_zl, sums_ok ? "PASS" : "*** FAIL ***");
+    if (!sums_ok) g_failures++;
+
+    check_vec("Z-loss d_logits vs FP64", host_f16((const act_t*)d_dl.data, (size_t)BS * V), ref_dlogits,
+              ACT_IS_BF16 ? 0.999 : 0.9999, ACT_IS_BF16 ? 0.02 : 0.005);
+
+    // 2. Chunked (CHUNK=13) vs Unchunked LM-Head + CE + Z-Loss parity
+    cuda::CudaTensor d_x({BS, D}, cuda::kActDType);
+    cuda::CudaTensor d_emb({V, D}, cuda::kActDType);
+    cuda::ctx.copy_h2d_async(d_x.data,   h_x.data(),   d_x.nbytes);
+    cuda::ctx.copy_h2d_async(d_emb.data, h_emb.data(), d_emb.nbytes);
+
+    cuda::CudaTensor loss_u({1}, cuda::DType::F32), dx_u({BS, D}, cuda::kActDType), demb_u({V, D}, cuda::DType::F32);
+    loss_u.fill_zero(cuda::ctx.compute_stream);
+    {
+        cuda::ArenaScope s;
+        cuda::CudaTensor lg({BS, V}, cuda::kActDType), dlg({BS, V}, cuda::kActDType);
+        cuda::matmul_into(lg, d_x, d_emb, false, true, 0.0f);
+        launch_ce_fwd_bwd_scaled((const act_t*)lg.data, (const int*)d_targets.data, (const float*)d_mask.data,
+                                 scale, nullptr, nullptr, (float*)loss_u.data, (act_t*)dlg.data,
+                                 BS, V, cuda::ctx.compute_stream, z_coeff, nullptr);
+        cuda::matmul_into(dx_u,   dlg, d_emb, false, false, 0.0f);
+        cuda::matmul_into(demb_u, dlg, d_x,   true,  false, 0.0f);
+    }
+
+    cuda::CudaTensor loss_c({1}, cuda::DType::F32), dx_c({BS, D}, cuda::kActDType), demb_c({V, D}, cuda::DType::F32);
+    loss_c.fill_zero(cuda::ctx.compute_stream);
+    size_t mark_before = cuda::arena.mark();
+    {
+        cuda::ArenaScope lm_scope;
+        cuda::CudaTensor lg_buf({CHUNK, V}, cuda::kActDType), dlg_buf({CHUNK, V}, cuda::kActDType);
+        for (int off = 0; off < BS; off += CHUNK) {
+            int cur = std::min(CHUNK, BS - off);
+            auto xc   = cuda::slice_rows_2d(d_x,     off, cur);
+            auto dxc  = cuda::slice_rows_2d(dx_c,    off, cur);
+            auto lgc  = cuda::slice_rows_2d(lg_buf,  0,   cur);
+            auto dlgc = cuda::slice_rows_2d(dlg_buf, 0,   cur);
+            cuda::matmul_into(lgc, xc, d_emb, false, true, 0.0f);
+            launch_ce_fwd_bwd_scaled((const act_t*)lgc.data, (const int*)d_targets.data + off,
+                                     (const float*)d_mask.data + off,
+                                     scale, nullptr, nullptr, (float*)loss_c.data, (act_t*)dlgc.data,
+                                     cur, V, cuda::ctx.compute_stream, z_coeff, nullptr);
+            cuda::matmul_into(dxc,    dlgc, d_emb, false, false, 0.0f);
+            cuda::matmul_into(demb_c, dlgc, xc,    true,  false, (off == 0) ? 0.0f : 1.0f);
+        }
+    }
+    bool rewind_ok = (cuda::arena.used() == mark_before);
+    CUDA_OK(cudaStreamSynchronize(cuda::ctx.compute_stream));
+
+    std::vector<float> lu, lc, eu, ec;
+    loss_u.copy_to_host(lu); loss_c.copy_to_host(lc);
+    demb_u.copy_to_host(eu); demb_c.copy_to_host(ec);
+    bool chunk_loss_ok = std::abs(lu[0] - lc[0]) / std::max(1.0f, std::abs(lu[0])) < 1e-5f;
+    printf("  %-34s diff=%.2e rewind=%d  %s\n",
+           "chunked vs unchunked loss+rewind", std::abs(lu[0] - lc[0]), (int)rewind_ok,
+           (chunk_loss_ok && rewind_ok) ? "PASS" : "*** FAIL ***");
+    if (!chunk_loss_ok || !rewind_ok) g_failures++;
+
+    check_vec("chunked vs unchunked dx_final",
+              host_f16((const act_t*)dx_c.data, (size_t)BS * D),
+              host_f16((const act_t*)dx_u.data, (size_t)BS * D),
+              ACT_IS_BF16 ? 0.9999 : 0.99999, ACT_IS_BF16 ? 0.008 : 0.002);
+    check_vec("chunked vs unchunked embed_accum", ec, eu, 0.99999, 0.002);
+
+    cuda::arena.destroy();
+}
+
+// =============================================================================
+// TEST 18 — Opt Phase 1+2: Per-Layer Activation Checkpointing (`grad_ckpt=true`)
+//           vs Non-Checkpointed Parity on 4-Layer Hybrid SWA + Dual RoPE + DocMask
+// =============================================================================
+static void test_opt1_activation_checkpointing_parity() {
+    printf("[TEST 18] Opt P1 — Activation Checkpointing parity (4L Hybrid SWA + Dual RoPE + DocMask)\n");
+    cuda::ctx.init(0);
+    ts::g_debug_fwd_count = 0;
+    cuda::arena.destroy(); // allocate persistent params/grads outside arena first
+
+    ts::ModelDims m{};
+    m.B = 2; m.S = 16; m.D = 64; m.L = 4;
+    m.HQ = 4; m.HKV = 2; m.DH = 16; m.FFN = 128; m.V = 96;
+    m.qk_norm = true;
+    m.swa_window = 6;
+    m.global_attn_every = 2; // L0,L2 = SWA(6), L1,L3 = Global
+    const int BS = m.B * m.S;
+    const int half_dh = m.DH / 2;
+
+    std::vector<float> h_cos_g(m.S * half_dh), h_sin_g(m.S * half_dh);
+    std::vector<float> h_cos_l(m.S * half_dh), h_sin_l(m.S * half_dh);
+    for (int p = 0; p < m.S; p++) {
+        for (int j = 0; j < half_dh; j++) {
+            float fg = (float)p / std::pow(500000.0f, (2.0f * j) / m.DH);
+            float fl = (float)p / std::pow(10000.0f,  (2.0f * j) / m.DH);
+            h_cos_g[p * half_dh + j] = std::cos(fg); h_sin_g[p * half_dh + j] = std::sin(fg);
+            h_cos_l[p * half_dh + j] = std::cos(fl); h_sin_l[p * half_dh + j] = std::sin(fl);
+        }
+    }
+    float *d_cos_g = dev_f32(h_cos_g), *d_sin_g = dev_f32(h_sin_g);
+    float *d_cos_l = dev_f32(h_cos_l), *d_sin_l = dev_f32(h_sin_l);
+    m.rope_cos_local = d_cos_l;
+    m.rope_sin_local = d_sin_l;
+
+    std::mt19937 rng(18018);
+    std::normal_distribution<float> wnrm(0.0f, 0.12f);
+    std::uniform_real_distribution<float> guni(0.7f, 1.3f);
+    auto make_p = [&](std::initializer_list<int64_t> shp, bool rms) {
+        cuda::CudaTensor t(shp, cuda::kActDType);
+        std::vector<act_t> h(t.numel());
+        for (size_t i = 0; i < h.size(); i++) h[i] = float2act(rms ? guni(rng) : wnrm(rng));
+        cuda::ctx.copy_h2d_async(t.data, h.data(), t.nbytes);
+        return t;
+    };
+
+    std::vector<cuda::CudaTensor> params;
+    params.push_back(make_p({m.V, m.D}, false));
+    for (int l = 0; l < m.L; l++) {
+        params.push_back(make_p({m.D, m.HQ * m.DH},  false));
+        params.push_back(make_p({m.D, m.HKV * m.DH}, false));
+        params.push_back(make_p({m.D, m.HKV * m.DH}, false));
+        params.push_back(make_p({m.D, m.D},          false));
+        params.push_back(make_p({m.D, m.FFN},        false));
+        params.push_back(make_p({m.FFN, m.D},        false));
+        params.push_back(make_p({m.D, m.FFN},        false));
+        params.push_back(make_p({m.D},               true));
+        params.push_back(make_p({m.D},               true));
+        params.push_back(make_p({m.DH},              true));
+        params.push_back(make_p({m.DH},              true));
+    }
+    params.push_back(make_p({m.D}, true));
+
+    auto make_grads = [&]() {
+        ts::Grads g;
+        g.d_embed     = cuda::CudaTensor({m.V, m.D}, cuda::kActDType);
+        g.embed_accum = cuda::CudaTensor({m.V, m.D}, cuda::DType::F32);
+        g.d_final_rms = cuda::CudaTensor({m.D},      cuda::kActDType);
+        g.layers.resize(m.L);
+        for (int l = 0; l < m.L; l++) {
+            int base = ts::layer_base(l);
+            auto& lg = g.layers[l];
+            lg.dwq = cuda::CudaTensor(params[base+0].shape_vec(), cuda::kActDType);
+            lg.dwk = cuda::CudaTensor(params[base+1].shape_vec(), cuda::kActDType);
+            lg.dwv = cuda::CudaTensor(params[base+2].shape_vec(), cuda::kActDType);
+            lg.dwo = cuda::CudaTensor(params[base+3].shape_vec(), cuda::kActDType);
+            lg.dw1 = cuda::CudaTensor(params[base+4].shape_vec(), cuda::kActDType);
+            lg.dw2 = cuda::CudaTensor(params[base+5].shape_vec(), cuda::kActDType);
+            lg.dw3 = cuda::CudaTensor(params[base+6].shape_vec(), cuda::kActDType);
+            lg.drms_attn = cuda::CudaTensor(params[base+7].shape_vec(), cuda::kActDType);
+            lg.drms_ffn  = cuda::CudaTensor(params[base+8].shape_vec(), cuda::kActDType);
+            lg.dq_norm   = cuda::CudaTensor(params[base+9].shape_vec(), cuda::kActDType);
+            lg.dk_norm   = cuda::CudaTensor(params[base+10].shape_vec(), cuda::kActDType);
+        }
+        return g;
+    };
+
+    ts::Grads g_nockpt = make_grads();
+    ts::Grads g_ckpt   = make_grads();
+
+    std::vector<int> h_tok(BS), h_tgt(BS), h_doc(BS), h_pos(BS);
+    std::vector<float> h_msk(BS, 1.0f);
+    for (int b = 0; b < m.B; b++) {
+        for (int s = 0; s < m.S; s++) {
+            int idx = b * m.S + s;
+            h_tok[idx] = (idx * 13 + 5) % m.V;
+            h_tgt[idx] = (idx * 19 + 3) % m.V;
+            int doc = (s >= 9) ? 1 : 0;
+            h_doc[idx] = doc;
+            h_pos[idx] = (doc == 0) ? s : (s - 9);
+            if (s == 8 || s == m.S - 1) h_msk[idx] = 0.0f;
+        }
+    }
+
+    auto d_tok = cuda::CudaTensor::from_host(h_tok.data(), {m.B, m.S});
+    auto d_tgt = cuda::CudaTensor::from_host(h_tgt.data(), {m.B, m.S});
+    auto d_msk = cuda::CudaTensor::from_host(h_msk.data(), {m.B, m.S});
+    auto d_doc = cuda::CudaTensor::from_host(h_doc.data(), {m.B, m.S});
+    auto d_pos = cuda::CudaTensor::from_host(h_pos.data(), {m.B, m.S});
+    m.doc_ids = (const int*)d_doc.data;
+    m.pos_ids = (const int*)d_pos.data;
+
+    if (!cuda::arena.init(32ULL * 1024 * 1024)) {
+        printf("  [FAIL] arena.init failed\n"); g_failures++; return;
+    }
+
+    auto run_step = [&](bool grad_ckpt, ts::Grads& g, std::vector<float>& out_xf, size_t& out_peak) {
+        cuda::arena.reset();
+        cuda::arena.peak_ = 0;
+        ts::FwdCache cache;
+        auto x_final = ts::forward(params, d_tok, m, d_cos_g, d_sin_g, cache, grad_ckpt);
+        CUDA_OK(cudaStreamSynchronize(cuda::ctx.compute_stream));
+        out_xf = host_f16((const act_t*)x_final.data, (size_t)BS * m.D);
+
+        cuda::CudaTensor d_loss_sum({1}, cuda::DType::F32);
+        d_loss_sum.fill_zero(cuda::ctx.compute_stream);
+        cuda::CudaTensor logits = cuda::matmul_transb(x_final, params[0]);
+        cuda::CudaTensor d_logits({BS, m.V}, cuda::kActDType);
+        launch_ce_fwd_bwd_scaled((const act_t*)logits.data, (const int*)d_tgt.data, (const float*)d_msk.data,
+                                 1.0f / (float)BS, nullptr, nullptr, (float*)d_loss_sum.data, (act_t*)d_logits.data,
+                                 BS, m.V, cuda::ctx.compute_stream, 1e-4f, nullptr);
+        auto dx_final = cuda::matmul(d_logits, params[0]);
+        cuda::matmul_into(g.embed_accum, d_logits, x_final, true, false, 0.0f);
+        ts::backward(params, d_tok, x_final, dx_final, m, d_cos_g, d_sin_g, cache, g);
+        CUDA_OK(cudaStreamSynchronize(cuda::ctx.compute_stream));
+        out_peak = cuda::arena.peak_used();
+    };
+
+    std::vector<float> xf_no, xf_ck;
+    size_t peak_no = 0, peak_ck = 0;
+    run_step(false, g_nockpt, xf_no, peak_no);
+    run_step(true,  g_ckpt,   xf_ck, peak_ck);
+
+    check_vec("grad_ckpt vs non-ckpt x_final", xf_ck, xf_no, 0.9999, ACT_IS_BF16 ? 0.01 : 0.002);
+
+    std::vector<cuda::CudaTensor*> gt_no, gt_ck;
+    std::vector<float> wd_tmp;
+    ts::build_param_grad_table(m.L, g_nockpt, gt_no, wd_tmp);
+    ts::build_param_grad_table(m.L, g_ckpt,   gt_ck, wd_tmp);
+
+    std::vector<float> all_no, all_ck;
+    for (size_t i = 0; i < gt_no.size(); i++) {
+        auto a = host_f16((const act_t*)gt_no[i]->data, gt_no[i]->numel());
+        auto b = host_f16((const act_t*)gt_ck[i]->data, gt_ck[i]->numel());
+        all_no.insert(all_no.end(), a.begin(), a.end());
+        all_ck.insert(all_ck.end(), b.begin(), b.end());
+    }
+    check_vec("grad_ckpt all 46 grads parity", all_ck, all_no,
+              ACT_IS_BF16 ? 0.999 : 0.9998, ACT_IS_BF16 ? 0.02 : 0.005);
+
+    bool mem_saved = (peak_ck < peak_no);
+    printf("  %-34s ckpt=%.1f KB < full=%.1f KB  %s\n",
+           "grad_ckpt lowers peak arena VRAM", peak_ck / 1024.0, peak_no / 1024.0,
+           mem_saved ? "PASS" : "*** FAIL ***");
+    if (!mem_saved) g_failures++;
+
+    cuda::arena.destroy();
+    cudaFree(d_cos_g); cudaFree(d_sin_g); cudaFree(d_cos_l); cudaFree(d_sin_l);
+}
+
+// =============================================================================
+// TEST 19 — Opt Phase 1: Gradient Accumulation (K=4 micro-batches) vs Single 4xB
+//           Full Batch Parity (including accum_dgamma RMSNorm & embed_accum)
+// =============================================================================
+static void test_opt1_grad_accum_parity() {
+    printf("[TEST 19] Opt P1 — Gradient Accumulation (K=4 micro-batches vs 1x full batch + RMSNorm accum_dgamma)\n");
+    cuda::ctx.init(0);
+    ts::g_debug_fwd_count = 0;
+    cuda::arena.destroy();
+
+    const int K = 4, S = 16, D = 64, L = 2, HQ = 4, HKV = 2, DH = 16, FFN = 128, V = 96;
+    const int half_dh = DH / 2;
+    std::vector<float> h_cos(S * half_dh), h_sin(S * half_dh);
+    for (int p = 0; p < S; p++)
+        for (int j = 0; j < half_dh; j++) {
+            float f = (float)p / std::pow(10000.0f, (2.0f * j) / DH);
+            h_cos[p * half_dh + j] = std::cos(f);
+            h_sin[p * half_dh + j] = std::sin(f);
+        }
+    float *d_cos = dev_f32(h_cos), *d_sin = dev_f32(h_sin);
+
+    std::mt19937 rng(19019);
+    std::normal_distribution<float> wnrm(0.0f, 0.12f);
+    std::uniform_real_distribution<float> guni(0.7f, 1.3f);
+    auto make_p = [&](std::initializer_list<int64_t> shp, bool rms) {
+        cuda::CudaTensor t(shp, cuda::kActDType);
+        std::vector<act_t> h(t.numel());
+        for (size_t i = 0; i < h.size(); i++) h[i] = float2act(rms ? guni(rng) : wnrm(rng));
+        cuda::ctx.copy_h2d_async(t.data, h.data(), t.nbytes);
+        return t;
+    };
+
+    std::vector<cuda::CudaTensor> params;
+    params.push_back(make_p({V, D}, false));
+    for (int l = 0; l < L; l++) {
+        params.push_back(make_p({D, HQ * DH},  false));
+        params.push_back(make_p({D, HKV * DH}, false));
+        params.push_back(make_p({D, HKV * DH}, false));
+        params.push_back(make_p({D, D},        false));
+        params.push_back(make_p({D, FFN},      false));
+        params.push_back(make_p({FFN, D},      false));
+        params.push_back(make_p({D, FFN},      false));
+        params.push_back(make_p({D},           true));
+        params.push_back(make_p({D},           true));
+        params.push_back(make_p({DH},          true));
+        params.push_back(make_p({DH},          true));
+    }
+    params.push_back(make_p({D}, true));
+
+    auto make_grads = [&]() {
+        ts::Grads g;
+        g.d_embed     = cuda::CudaTensor({V, D}, cuda::kActDType);
+        g.embed_accum = cuda::CudaTensor({V, D}, cuda::DType::F32);
+        g.d_final_rms = cuda::CudaTensor({D},    cuda::kActDType);
+        g.layers.resize(L);
+        for (int l = 0; l < L; l++) {
+            int base = ts::layer_base(l);
+            auto& lg = g.layers[l];
+            lg.dwq = cuda::CudaTensor(params[base+0].shape_vec(), cuda::kActDType);
+            lg.dwk = cuda::CudaTensor(params[base+1].shape_vec(), cuda::kActDType);
+            lg.dwv = cuda::CudaTensor(params[base+2].shape_vec(), cuda::kActDType);
+            lg.dwo = cuda::CudaTensor(params[base+3].shape_vec(), cuda::kActDType);
+            lg.dw1 = cuda::CudaTensor(params[base+4].shape_vec(), cuda::kActDType);
+            lg.dw2 = cuda::CudaTensor(params[base+5].shape_vec(), cuda::kActDType);
+            lg.dw3 = cuda::CudaTensor(params[base+6].shape_vec(), cuda::kActDType);
+            lg.drms_attn = cuda::CudaTensor(params[base+7].shape_vec(), cuda::kActDType);
+            lg.drms_ffn  = cuda::CudaTensor(params[base+8].shape_vec(), cuda::kActDType);
+            lg.dq_norm   = cuda::CudaTensor(params[base+9].shape_vec(), cuda::kActDType);
+            lg.dk_norm   = cuda::CudaTensor(params[base+10].shape_vec(), cuda::kActDType);
+        }
+        return g;
+    };
+
+    ts::Grads g_full  = make_grads();
+    ts::Grads g_accum = make_grads();
+
+    const int full_BS = K * S;
+    std::vector<int>   h_tok(full_BS), h_tgt(full_BS);
+    std::vector<float> h_msk(full_BS);
+    int total_active = 0;
+    for (int i = 0; i < full_BS; i++) {
+        h_tok[i] = (i * 17 + 11) % V;
+        h_tgt[i] = (i * 23 + 5)  % V;
+        h_msk[i] = (i % S == S - 1) ? 0.0f : 1.0f;
+        if (h_msk[i] > 0.0f) total_active++;
+    }
+    const float ce_scale = 1.0f / (float)total_active;
+
+    // 1. Single full batch (B = K = 4)
+    {
+        ts::ModelDims m{};
+        m.B = K; m.S = S; m.D = D; m.L = L; m.HQ = HQ; m.HKV = HKV; m.DH = DH; m.FFN = FFN; m.V = V;
+        m.qk_norm = true;
+        auto d_tok = cuda::CudaTensor::from_host(h_tok.data(), {K, S});
+        auto d_tgt = cuda::CudaTensor::from_host(h_tgt.data(), {K, S});
+        auto d_msk = cuda::CudaTensor::from_host(h_msk.data(), {K, S});
+        ts::FwdCache cache;
+        auto x_final = ts::forward(params, d_tok, m, d_cos, d_sin, cache, false);
+        cuda::CudaTensor d_loss({1}, cuda::DType::F32); d_loss.fill_zero(cuda::ctx.compute_stream);
+        auto logits = cuda::matmul_transb(x_final, params[0]);
+        cuda::CudaTensor d_logits({full_BS, V}, cuda::kActDType);
+        launch_ce_fwd_bwd_scaled((const act_t*)logits.data, (const int*)d_tgt.data, (const float*)d_msk.data,
+                                 ce_scale, nullptr, nullptr, (float*)d_loss.data, (act_t*)d_logits.data,
+                                 full_BS, V, cuda::ctx.compute_stream);
+        auto dx_final = cuda::matmul(d_logits, params[0]);
+        cuda::matmul_into(g_full.embed_accum, d_logits, x_final, true, false, 0.0f);
+        ts::backward(params, d_tok, x_final, dx_final, m, d_cos, d_sin, cache, g_full, false, true);
+    }
+
+    // 2. K=4 accumulated micro-batches (B = 1 each)
+    for (int micro = 0; micro < K; micro++) {
+        ts::ModelDims m{};
+        m.B = 1; m.S = S; m.D = D; m.L = L; m.HQ = HQ; m.HKV = HKV; m.DH = DH; m.FFN = FFN; m.V = V;
+        m.qk_norm = true;
+        auto d_tok = cuda::CudaTensor::from_host(h_tok.data() + micro * S, {1, S});
+        auto d_tgt = cuda::CudaTensor::from_host(h_tgt.data() + micro * S, {1, S});
+        auto d_msk = cuda::CudaTensor::from_host(h_msk.data() + micro * S, {1, S});
+        ts::FwdCache cache;
+        auto x_final = ts::forward(params, d_tok, m, d_cos, d_sin, cache, /*grad_ckpt=*/true);
+        cuda::CudaTensor d_loss({1}, cuda::DType::F32); d_loss.fill_zero(cuda::ctx.compute_stream);
+        auto logits = cuda::matmul_transb(x_final, params[0]);
+        cuda::CudaTensor d_logits({S, V}, cuda::kActDType);
+        launch_ce_fwd_bwd_scaled((const act_t*)logits.data, (const int*)d_tgt.data, (const float*)d_msk.data,
+                                 ce_scale, nullptr, nullptr, (float*)d_loss.data, (act_t*)d_logits.data,
+                                 S, V, cuda::ctx.compute_stream);
+        auto dx_final = cuda::matmul(d_logits, params[0]);
+        cuda::matmul_into(g_accum.embed_accum, d_logits, x_final, true, false, (micro == 0) ? 0.0f : 1.0f);
+        ts::backward(params, d_tok, x_final, dx_final, m, d_cos, d_sin, cache, g_accum,
+                     /*accum_grads=*/(micro > 0), /*finalize_embed=*/(micro == K - 1));
+    }
+    CUDA_OK(cudaStreamSynchronize(cuda::ctx.compute_stream));
+
+    std::vector<cuda::CudaTensor*> gt_full, gt_acc;
+    std::vector<float> wd_tmp;
+    ts::build_param_grad_table(L, g_full,  gt_full, wd_tmp);
+    ts::build_param_grad_table(L, g_accum, gt_acc,  wd_tmp);
+
+    // Check 2D weights & embed separately from 1D RMSNorm/QK-Norm gradients (explicitly tests accum_dgamma!)
+    std::vector<float> w_full, w_acc, norm_full, norm_acc;
+    for (size_t i = 0; i < gt_full.size(); i++) {
+        auto a = host_f16((const act_t*)gt_full[i]->data, gt_full[i]->numel());
+        auto b = host_f16((const act_t*)gt_acc[i]->data,  gt_acc[i]->numel());
+        if (gt_full[i]->ndim == 1) {
+            norm_full.insert(norm_full.end(), a.begin(), a.end());
+            norm_acc.insert(norm_acc.end(),   b.begin(), b.end());
+        } else {
+            w_full.insert(w_full.end(), a.begin(), a.end());
+            w_acc.insert(w_acc.end(),   b.begin(), b.end());
+        }
+    }
+    check_vec("grad_accum K=4 2D+embed grads", w_acc,    w_full,
+              ACT_IS_BF16 ? 0.998 : 0.9995, ACT_IS_BF16 ? 0.035 : 0.01);
+    check_vec("grad_accum K=4 1D RMS/QKNorm",  norm_acc, norm_full,
+              ACT_IS_BF16 ? 0.998 : 0.9995, ACT_IS_BF16 ? 0.035 : 0.01);
+
+    cudaFree(d_cos); cudaFree(d_sin);
+}
+
+// =============================================================================
+// TEST 20 — Opt Phase 2: Hybrid SWA (window=32) + Intra-Document Masking (doc_ids)
+//           + Per-Token RoPE (pos_ids) — WMMA vs Ref Parity + Zero Cross-Doc Leak
+// =============================================================================
+static void test_opt2_swa_docmask_posrope() {
+    printf("[TEST 20] Opt P2 — SWA(W=32) + Intra-Doc Mask (WMMA vs Ref + 0-leak) + pos_ids RoPE\n");
+    cuda::ctx.init(0);
+
+    const int B = 2, S = 140, HQ = 20, HKV = 5, DH = 64, WIN = 32;
+    const float scale = 1.0f / std::sqrt((float)DH);
+    const size_t n_q = (size_t)B * S * HQ * DH;
+    const size_t n_kv = (size_t)B * S * HKV * DH;
+    const size_t n_lse = (size_t)B * HQ * S;
+
+    std::mt19937 rng(20020);
+    std::normal_distribution<float> nrm(0.0f, 0.5f);
+
+    auto make_rand = [&](size_t n, float mul) {
+        cuda::CudaTensor t({(int64_t)n}, cuda::kActDType);
+        std::vector<act_t> h(n);
+        for (size_t i = 0; i < n; i++) h[i] = float2act(nrm(rng) * mul);
+        cuda::ctx.copy_h2d_async(t.data, h.data(), t.nbytes);
+        return t;
+    };
+
+    auto d_Q  = make_rand(n_q,  1.0f);
+    auto d_K  = make_rand(n_kv, 1.0f);
+    auto d_V  = make_rand(n_kv, 1.0f);
+    auto d_dO = make_rand(n_q,  0.5f);
+
+    // Non-tile-aligned multi-document boundaries at s = 19, 53, 97 (4 docs per seq!)
+    std::vector<int> h_doc(B * S), h_pos(B * S);
+    const int bounds[4] = {0, 19, 53, 97};
+    for (int b = 0; b < B; b++) {
+        for (int s = 0; s < S; s++) {
+            int doc = 0;
+            for (int k = 1; k < 4; k++) if (s >= bounds[k]) doc = k;
+            h_doc[b * S + s] = doc;
+            h_pos[b * S + s] = s - bounds[doc];
+        }
+    }
+    auto d_doc = cuda::CudaTensor::from_host(h_doc.data(), {B, S});
+    auto d_pos = cuda::CudaTensor::from_host(h_pos.data(), {B, S});
+
+    // 1. WMMA vs Ref with SWA(W=32) + doc_ids
+    cuda::CudaTensor O_wmma({(int64_t)n_q}, cuda::kActDType), LSE_wmma({(int64_t)n_lse}, cuda::DType::F32);
+    cuda::CudaTensor dQ_wmma({(int64_t)n_q}, cuda::kActDType), dK_wmma({(int64_t)n_kv}, cuda::kActDType), dV_wmma({(int64_t)n_kv}, cuda::kActDType);
+    launch_gqa_attn_fwd((const act_t*)d_Q.data, (const act_t*)d_K.data, (const act_t*)d_V.data,
+                        (act_t*)O_wmma.data, (float*)LSE_wmma.data,
+                        B, S, HQ, HKV, DH, scale, cuda::ctx.compute_stream, WIN, (const int*)d_doc.data);
+    launch_gqa_attn_bwd_fp16((const act_t*)d_Q.data, (const act_t*)d_K.data, (const act_t*)d_V.data,
+                             (const act_t*)O_wmma.data, (const act_t*)d_dO.data, (const float*)LSE_wmma.data,
+                             (act_t*)dQ_wmma.data, (act_t*)dK_wmma.data, (act_t*)dV_wmma.data,
+                             B, S, HQ, HKV, DH, scale, cuda::ctx.compute_stream, WIN, (const int*)d_doc.data);
+
+    cuda::CudaTensor O_ref({(int64_t)n_q}, cuda::kActDType), LSE_ref({(int64_t)n_lse}, cuda::DType::F32);
+    cuda::CudaTensor dQf_ref({(int64_t)n_q}, cuda::DType::F32), dKf_ref({(int64_t)n_kv}, cuda::DType::F32), dVf_ref({(int64_t)n_kv}, cuda::DType::F32);
+    dQf_ref.fill_zero(cuda::ctx.compute_stream);
+    dKf_ref.fill_zero(cuda::ctx.compute_stream);
+    dVf_ref.fill_zero(cuda::ctx.compute_stream);
+    launch_gqa_attn_fwd_ref((const act_t*)d_Q.data, (const act_t*)d_K.data, (const act_t*)d_V.data,
+                            (act_t*)O_ref.data, (float*)LSE_ref.data,
+                            B, S, HQ, HKV, DH, scale, cuda::ctx.compute_stream, WIN, (const int*)d_doc.data);
+    launch_gqa_attn_bwd_ref((const act_t*)d_Q.data, (const act_t*)d_K.data, (const act_t*)d_V.data,
+                            (const act_t*)d_dO.data, (const float*)LSE_ref.data,
+                            (float*)dQf_ref.data, (float*)dKf_ref.data, (float*)dVf_ref.data,
+                            B, S, HQ, HKV, DH, scale, cuda::ctx.compute_stream, WIN, (const int*)d_doc.data);
+    CUDA_OK(cudaStreamSynchronize(cuda::ctx.compute_stream));
+
+    std::vector<float> lse_w, lse_r, dqr, dkr, dvr;
+    LSE_wmma.copy_to_host(lse_w); LSE_ref.copy_to_host(lse_r);
+    dQf_ref.copy_to_host(dqr); dKf_ref.copy_to_host(dkr); dVf_ref.copy_to_host(dvr);
+
+    const double g_cos = ACT_IS_BF16 ? 0.998 : 0.9995;
+    const double g_rel = ACT_IS_BF16 ? 0.035 : 0.010;
+    auto hO_wmma = host_f16((const act_t*)O_wmma.data, n_q);
+    check_vec("SWA(32)+docMask WMMA vs Ref O",   hO_wmma, host_f16((const act_t*)O_ref.data, n_q),
+              ACT_IS_BF16 ? 0.9995 : 0.9999, ACT_IS_BF16 ? 0.015 : 0.004);
+    check_vec("SWA(32)+docMask WMMA vs Ref LSE", lse_w, lse_r,
+              ACT_IS_BF16 ? 0.9999 : 0.99999, ACT_IS_BF16 ? 0.005 : 0.002);
+    check_vec("SWA(32)+docMask WMMA vs Ref dQ",  host_f16((const act_t*)dQ_wmma.data, n_q),  dqr, g_cos, g_rel);
+    check_vec("SWA(32)+docMask WMMA vs Ref dK",  host_f16((const act_t*)dK_wmma.data, n_kv), dkr, g_cos, g_rel);
+    check_vec("SWA(32)+docMask WMMA vs Ref dV",  host_f16((const act_t*)dV_wmma.data, n_kv), dvr, g_cos, g_rel);
+
+    // 2. Strict zero-leakage test: corrupt doc 0 (s=0..18) & early doc 3 (s=97..100) in V;
+    //    verify O in doc 1 (s=19..52), doc 2 (s=53..96), and far-window doc 3 (s >= 133, since 133-100 > 32)
+    //    are BIT-IDENTICAL!
+    std::vector<act_t> hV_pert(n_kv);
+    cudaMemcpy(hV_pert.data(), d_V.data, n_kv * sizeof(act_t), cudaMemcpyDeviceToHost);
+    for (int b = 0; b < B; b++) {
+        for (int s = 0; s < S; s++) {
+            if (s < 19 || (s >= 97 && s <= 100)) {
+                size_t off = ((size_t)b * S + s) * HKV * DH;
+                for (int i = 0; i < HKV * DH; i++) hV_pert[off + i] = float2act(10.0f);
+            }
+        }
+    }
+    cuda::CudaTensor d_V2({(int64_t)n_kv}, cuda::kActDType);
+    cuda::ctx.copy_h2d_async(d_V2.data, hV_pert.data(), d_V2.nbytes);
+    cuda::CudaTensor O_pert({(int64_t)n_q}, cuda::kActDType), LSE_pert({(int64_t)n_lse}, cuda::DType::F32);
+    launch_gqa_attn_fwd((const act_t*)d_Q.data, (const act_t*)d_K.data, (const act_t*)d_V2.data,
+                        (act_t*)O_pert.data, (float*)LSE_pert.data,
+                        B, S, HQ, HKV, DH, scale, cuda::ctx.compute_stream, WIN, (const int*)d_doc.data);
+    CUDA_OK(cudaStreamSynchronize(cuda::ctx.compute_stream));
+    auto hO_pert = host_f16((const act_t*)O_pert.data, n_q);
+
+    double max_cross_doc_leak = 0.0, max_swa_leak = 0.0;
+    for (int b = 0; b < B; b++) {
+        for (int s = 19; s < 97; s++) { // docs 1 & 2 must see ZERO change from doc 0
+            size_t off = ((size_t)b * S + s) * HQ * DH;
+            for (int i = 0; i < HQ * DH; i++)
+                max_cross_doc_leak = std::max(max_cross_doc_leak, (double)std::abs(hO_wmma[off + i] - hO_pert[off + i]));
+        }
+        for (int s = 133; s < S; s++) { // doc 3 tokens with s - 100 >= 33 > WIN=32 must see ZERO change!
+            size_t off = ((size_t)b * S + s) * HQ * DH;
+            for (int i = 0; i < HQ * DH; i++)
+                max_swa_leak = std::max(max_swa_leak, (double)std::abs(hO_wmma[off + i] - hO_pert[off + i]));
+        }
+    }
+    bool zero_leak = (max_cross_doc_leak == 0.0) && (max_swa_leak == 0.0);
+    printf("  %-34s doc_leak=%.1e swa_leak=%.1e  %s\n",
+           "zero cross-doc & SWA window leak", max_cross_doc_leak, max_swa_leak,
+           zero_leak ? "PASS" : "*** FAIL ***");
+    if (!zero_leak) g_failures++;
+
+    // 3. Per-token pos_ids RoPE check (matches independent per-doc positions + exact R^T(R(x)) == x)
+    {
+        const int half = DH / 2;
+        std::vector<float> h_cos(S * half), h_sin(S * half);
+        for (int p = 0; p < S; p++)
+            for (int j = 0; j < half; j++) {
+                float freq = (float)p / std::pow(10000.0f, (2.0f * j) / DH);
+                h_cos[p * half + j] = std::cos(freq);
+                h_sin[p * half + j] = std::sin(freq);
+            }
+        float *d_cos = dev_f32(h_cos), *d_sin = dev_f32(h_sin);
+        std::vector<float> x0 = host_f16((const act_t*)d_Q.data, n_q);
+        std::vector<float> x_ref(n_q);
+        for (int b = 0; b < B; b++)
+            for (int s = 0; s < S; s++) {
+                int pos = h_pos[b * S + s];
+                for (int h = 0; h < HQ; h++) {
+                    size_t base = (((size_t)b * S + s) * HQ + h) * DH;
+                    for (int j = 0; j < half; j++) {
+                        float c = h_cos[pos * half + j], sn = h_sin[pos * half + j];
+                        x_ref[base + 2*j]     = act2float(float2act(x0[base + 2*j] * c - x0[base + 2*j + 1] * sn));
+                        x_ref[base + 2*j + 1] = act2float(float2act(x0[base + 2*j] * sn + x0[base + 2*j + 1] * c));
+                    }
+                }
+            }
+        act_t* d_x = dev_f16(x0);
+        rope_fused_forward(d_x, d_cos, d_sin, B, S, HQ, DH, 0, cuda::ctx.compute_stream, (const int*)d_pos.data);
+        CUDA_OK(cudaStreamSynchronize(cuda::ctx.compute_stream));
+        check_vec("pos_ids RoPE fwd vs per-doc ref", host_f16(d_x, n_q), x_ref,
+                  ACT_IS_BF16 ? 0.9999 : 0.999999, ACT_IS_BF16 ? 0.005 : 1e-5);
+        rope_fused_backward(d_x, d_cos, d_sin, B, S, HQ, DH, 0, cuda::ctx.compute_stream, (const int*)d_pos.data);
+        CUDA_OK(cudaStreamSynchronize(cuda::ctx.compute_stream));
+        check_vec("pos_ids RoPE bwd(fwd(x)) == x", host_f16(d_x, n_q), x0,
+                  ACT_IS_BF16 ? 0.9995 : 0.9999, ACT_IS_BF16 ? 0.015 : 0.003);
+        cudaFree(d_cos); cudaFree(d_sin); cudaFree(d_x);
+    }
+}
+
+// =============================================================================
+// TEST 21 — Opt Phase 3: Hybrid Muon (2D) + AdamW (1D/Embed) Optimizer
+//           Verifies:
+//             1) Partitioning: 7 internal 2D matrices -> Muon (empty v!), 6 -> AdamW
+//             2) Newton-Schulz semi-orthogonality on square (64x64), wide (64x128),
+//                AND tall (128x64, fused transpose R>C) matrices + Moonlight RMS scale
+//             3) Strict descent (<delta_W, grad> > 0) & GPU Inf-injection auto-skip
+// =============================================================================
+static void test_opt3_muon_hybrid_optimizer() {
+    printf("[TEST 21] Opt P3 — Hybrid Muon (2D Newton-Schulz, square/wide/tall) + AdamW + Inf skip\n");
+    cuda::ctx.init(0);
+    cuda::arena.destroy();
+
+    const int L = 1, D = 64, KVD = 32, FFN = 128, DH = 16, V = 128;
+    const std::vector<std::vector<int64_t>> shapes = {
+        {V, D},    // [0]  embed (AdamW)
+        {D, D},    // [1]  wq    (Muon square)
+        {D, KVD},  // [2]  wk    (Muon tall 64x32)
+        {D, KVD},  // [3]  wv    (Muon tall 64x32)
+        {D, D},    // [4]  wo    (Muon square)
+        {D, FFN},  // [5]  w1    (Muon wide 64x128)
+        {FFN, D},  // [6]  w2    (Muon tall 128x64)
+        {D, FFN},  // [7]  w3    (Muon wide 64x128)
+        {D},       // [8]  rms_attn (AdamW)
+        {D},       // [9]  rms_ffn  (AdamW)
+        {DH},      // [10] q_norm   (AdamW)
+        {DH},      // [11] k_norm   (AdamW)
+        {D},       // [12] final_rms (AdamW)
+    };
+    const std::vector<float> wd_mults = {1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0};
+    const size_t NT = shapes.size();
+
+    std::mt19937 rng(21021);
+    std::normal_distribution<float> wdist(0.0f, 0.05f);
+    std::normal_distribution<float> gdist(0.0f, 0.02f);
+
+    std::vector<cuda::CudaTensor> params, master, opt_m, opt_v, grads;
+    std::vector<cuda::CudaTensor*> grad_ptrs;
+    std::vector<std::vector<float>> init_w(NT), init_g(NT);
+    int muon_cnt = 0;
+
+    for (size_t i = 0; i < NT; i++) {
+        params.emplace_back(shapes[i], cuda::kActDType);
+        master.emplace_back(shapes[i], cuda::DType::F32);
+        opt_m.emplace_back(shapes[i],  cuda::DType::F32);
+        const bool is_m = cuda::MultiTensorMuonAdamW::is_muon_param(i, params[i], L);
+        if (is_m) {
+            opt_v.emplace_back(); // empty v buffer!
+            muon_cnt++;
+        } else {
+            opt_v.emplace_back(shapes[i], cuda::DType::F32);
+            opt_v.back().fill_zero(cuda::ctx.compute_stream);
+        }
+        grads.emplace_back(shapes[i], cuda::kActDType);
+
+        size_t n = params[i].numel();
+        init_w[i].resize(n); init_g[i].resize(n);
+        std::vector<act_t> hp(n), hg(n);
+        for (size_t j = 0; j < n; j++) {
+            hp[j] = float2act(wdist(rng));
+            hg[j] = float2act(gdist(rng));
+            init_w[i][j] = act2float(hp[j]);
+            init_g[i][j] = act2float(hg[j]);
+        }
+        cudaMemcpy(params[i].data, hp.data(), n * sizeof(act_t), cudaMemcpyHostToDevice);
+        cudaMemcpy(master[i].data, init_w[i].data(), n * sizeof(float), cudaMemcpyHostToDevice);
+        opt_m[i].fill_zero(cuda::ctx.compute_stream);
+        cudaMemcpy(grads[i].data,  hg.data(), n * sizeof(act_t), cudaMemcpyHostToDevice);
+    }
+    for (size_t i = 0; i < NT; i++) grad_ptrs.push_back(&grads[i]);
+
+    bool part_ok = (muon_cnt == 7);
+    printf("  %-34s muon=%d/7 adamw=%zu/6  %s\n",
+           "Muon 2D partition (empty v)", muon_cnt, NT - muon_cnt, part_ok ? "PASS" : "*** FAIL ***");
+    if (!part_ok) g_failures++;
+
+    cuda::MultiTensorMuonAdamW opt;
+    opt.init(params, master, opt_m, opt_v, grad_ptrs, wd_mults, L);
+
+    // Run 1 step with wd=0.0f so delta_W = lr_muon * rms_scale * NS5(grad)
+    const float lr = 1e-2f;
+    opt.launch_grad_norm_and_check(1.0f, true);
+    opt.launch_step(lr, lr, 0.9f, 0.95f, 1e-8f, /*wd=*/0.0f,
+                    /*muon_beta=*/0.95f, /*muon_ns_steps=*/5,
+                    /*step=*/1, /*loss_scale=*/1.0f, /*max_grad_norm=*/100.0f);
+    float gn1 = 0.0f; unsigned int nan1 = 0, inf1 = 0;
+    opt.wait_and_read_stats(gn1, nan1, inf1);
+    CUDA_OK(cudaStreamSynchronize(cuda::ctx.compute_stream));
+
+    // Verify semi-orthogonality & descent on square wq[1], wide w1[5], and tall w2[6]
+    const int check_ids[3] = {1, 5, 6};
+    const char* check_lbls[3] = {"NS5 ortho wq (64x64 square)", "NS5 ortho w1 (64x128 wide)", "NS5 ortho w2 (128x64 tall)"};
+    for (int ci = 0; ci < 3; ci++) {
+        int idx = check_ids[ci];
+        int R = (int)shapes[idx][0], C = (int)shapes[idx][1];
+        std::vector<float> new_w;
+        master[idx].copy_to_host(new_w);
+
+        const double rms_scale = 0.2 * std::sqrt((double)std::max(R, C));
+        std::vector<double> U((size_t)R * C);
+        double dot_desc = 0.0;
+        bool all_fin = true;
+        for (size_t j = 0; j < U.size(); j++) {
+            double dw = (double)init_w[idx][j] - (double)new_w[j];
+            if (!std::isfinite(dw)) all_fin = false;
+            dot_desc += dw * (double)init_g[idx][j];
+            U[j] = dw / ((double)lr * rms_scale);
+        }
+
+        // Compute Gram matrix G (min(R,C) x min(R,C)) and check diagonal ~ 1.0 & off-diagonal small
+        // Note: 5-step quintic NS maps singular values to ~[0.7, 1.25], so diag(G) ~ [0.5, 1.55], mean ~ 0.9-1.05
+        int M = std::min(R, C), N = std::max(R, C);
+        double diag_sum = 0.0, off_sq = 0.0, diag_err_sq = 0.0;
+        for (int i = 0; i < M; i++) {
+            for (int j = 0; j < M; j++) {
+                double gij = 0.0;
+                if (R <= C) {
+                    for (int k = 0; k < N; k++) gij += U[(size_t)i * C + k] * U[(size_t)j * C + k];
+                } else {
+                    for (int k = 0; k < N; k++) gij += U[(size_t)k * C + i] * U[(size_t)k * C + j];
+                }
+                if (i == j) {
+                    diag_sum += gij;
+                    diag_err_sq += (gij - 1.0) * (gij - 1.0);
+                } else {
+                    off_sq += gij * gij;
+                }
+            }
+        }
+        double mean_diag = diag_sum / M;
+        double rms_off   = std::sqrt(off_sq / std::max(1, M * (M - 1)));
+        bool ortho_ok = all_fin && (nan1 == 0) && (inf1 == 0) &&
+                        (dot_desc > 0.0) &&
+                        (mean_diag > 0.70 && mean_diag < 1.25) &&
+                        (rms_off < 0.08);
+        printf("  %-34s diag=%.3f off=%.4f desc=%d  %s\n",
+               check_lbls[ci], mean_diag, rms_off, (int)(dot_desc > 0.0),
+               ortho_ok ? "PASS" : "*** FAIL ***");
+        if (!ortho_ok) g_failures++;
+    }
+
+    // Inf-injection auto-skip check
+    std::vector<std::vector<float>> snap_mp(NT);
+    for (size_t i = 0; i < NT; i++) master[i].copy_to_host(snap_mp[i]);
+    act_t inf_v = float2act(INFINITY);
+    cudaMemcpy((act_t*)grads[6].data + 17, &inf_v, sizeof(act_t), cudaMemcpyHostToDevice);
+
+    opt.launch_grad_norm_and_check(1.0f, true);
+    opt.launch_step(lr, lr, 0.9f, 0.95f, 1e-8f, 0.1f, 0.95f, 5, 2, 1.0f, 1.0f);
+    float gn2 = 0.0f; unsigned int nan2 = 0, inf2 = 0;
+    opt.wait_and_read_stats(gn2, nan2, inf2);
+    CUDA_OK(cudaStreamSynchronize(cuda::ctx.compute_stream));
+
+    bool skip_ok = (inf2 == 1u && nan2 == 0u);
+    for (size_t i = 0; i < NT && skip_ok; i++) {
+        std::vector<float> cur_mp;
+        master[i].copy_to_host(cur_mp);
+        if (cur_mp != snap_mp[i]) skip_ok = false;
+    }
+    printf("  %-34s inf=%u  %s\n", "Muon+AdamW Inf GPU auto-skip",
+           inf2, skip_ok ? "PASS" : "*** FAIL ***");
+    if (!skip_ok) g_failures++;
+}
+
+// =============================================================================
+// TEST 22 — Opt Phase 5: FP8 Linear GEMM Acceleration (`cuda::matmul_fp8_into`)
+//           Tests all 4 TN modes (E4M3xE4M3 fwd, E5M2xE4M3 dX, E4M3xE5M2 dW, TT),
+//           beta=0/1, zero-tensor, unaligned fallback, & 2-layer end-to-end FP8!
+// =============================================================================
+static void test_opt5_fp8_cublaslt_gemm() {
+    printf("[TEST 22] Opt P5 — FP8 cuBLASLt matmul_fp8_into (NN/NT/TN/TT, beta=1, fallback, 2L E2E)\n");
+    cuda::ctx.init(0);
+    cuda::arena.destroy();
+    if (!cuda::arena.init(32ULL * 1024 * 1024)) {
+        printf("  [FAIL] arena.init failed\n"); g_failures++; return;
+    }
+
+#ifdef USE_FP8
+    const bool hw_fp8 = cuda::ctx.supports_fp8 && (cuda::ctx.cublaslt_handle != nullptr);
+#else
+    const bool hw_fp8 = false;
+#endif
+    printf("    mode: %s (sm_%d%d)\n",
+           hw_fp8 ? "native FP8 Tensor Core (cuBLASLt)" : "pre-Ada fallback to cuBLAS BF16/FP16",
+           cuda::ctx.compute_cap_major, cuda::ctx.compute_cap_minor);
+
+    std::mt19937 rng(22022);
+    std::normal_distribution<float> nrm(0.0f, 0.35f);
+
+    auto make_t = [&](int r, int c, float mul) {
+        cuda::CudaTensor t({r, c}, cuda::kActDType);
+        std::vector<act_t> h((size_t)r * c);
+        for (size_t i = 0; i < h.size(); i++) h[i] = float2act(nrm(rng) * mul);
+        cuda::ctx.copy_h2d_async(t.data, h.data(), t.nbytes);
+        return t;
+    };
+
+    struct GemmCase {
+        const char* label;
+        int ra, ca, rb, cb;
+        bool ta, tb;
+        float beta;
+        bool ag, bg;
+    };
+    const GemmCase cases[] = {
+        {"FP8 NN fwd  (E4M3xE4M3, b=0)", 128, 192, 192, 256, false, false, 0.0f, false, false},
+        {"FP8 NT dX   (E5M2xE4M3, b=0)", 128, 256, 192, 256, false, true,  0.0f, true,  false},
+        {"FP8 NT dX   (E5M2xE4M3, b=1)", 128, 256, 192, 256, false, true,  1.0f, true,  false},
+        {"FP8 TN dW   (E4M3xE5M2, b=0)", 128, 192, 128, 256, true,  false, 0.0f, false, true},
+        {"FP8 TN dW   (E4M3xE5M2, b=1)", 128, 192, 128, 256, true,  false, 1.0f, false, true},
+        {"FP8 TT gen  (E4M3xE4M3, b=0)", 192, 128, 256, 192, true,  true,  0.0f, false, false},
+        {"FP8 unaligned fallback (17x33)", 17,  19,  19,  33, false, false, 0.0f, false, false},
+    };
+
+    for (const auto& tc : cases) {
+        cuda::arena.reset();
+        auto A = make_t(tc.ra, tc.ca, tc.ag ? 1e-4f : 1.0f);
+        auto B = make_t(tc.rb, tc.cb, tc.bg ? 1e-4f : 1.0f);
+        const int m = tc.ta ? tc.ca : tc.ra;
+        const int n = tc.tb ? tc.rb : tc.cb;
+
+        auto C_ref = make_t(m, n, (tc.ag || tc.bg) ? 1e-3f : 0.5f);
+        cuda::CudaTensor C_fp8({m, n}, cuda::kActDType);
+        cudaMemcpyAsync(C_fp8.data, C_ref.data, C_ref.nbytes, cudaMemcpyDeviceToDevice, cuda::ctx.compute_stream);
+
+        size_t mark_before = cuda::arena.mark();
+        cuda::matmul_fp8_into(C_fp8, A, B, tc.ta, tc.tb, tc.beta, tc.ag, tc.bg, false);
+        bool scope_ok = (cuda::arena.used() == mark_before);
+        cuda::matmul_into(C_ref, A, B, tc.ta, tc.tb, tc.beta);
+        CUDA_OK(cudaStreamSynchronize(cuda::ctx.compute_stream));
+
+        const bool is_fallback = !hw_fp8 || ((m & 15) != 0);
+        check_vec(tc.label,
+                  host_f16((const act_t*)C_fp8.data, (size_t)m * n),
+                  host_f16((const act_t*)C_ref.data, (size_t)m * n),
+                  is_fallback ? 0.9999 : 0.992,
+                  is_fallback ? 0.005  : 0.10);
+        if (!scope_ok) {
+            printf("  %-34s *** FAIL (arena not rewound) ***\n", tc.label);
+            g_failures++;
+        }
+    }
+
+    // Zero-tensor edge case (must produce exact 0.0, no NaN from 0/0 scale!)
+    {
+        cuda::arena.reset();
+        cuda::CudaTensor Az({64, 64}, cuda::kActDType); Az.fill_zero(cuda::ctx.compute_stream);
+        auto Bz = make_t(64, 64, 1.0f);
+        cuda::CudaTensor Cz({64, 64}, cuda::kActDType);
+        cuda::matmul_fp8_into(Cz, Az, Bz, false, false, 0.0f, false, false, false);
+        CUDA_OK(cudaStreamSynchronize(cuda::ctx.compute_stream));
+        auto hCz = host_f16((const act_t*)Cz.data, 64 * 64);
+        bool z_ok = true;
+        for (float v : hCz) if (!std::isfinite(v) || v != 0.0f) { z_ok = false; break; }
+        printf("  %-34s %s\n", "FP8 zero-tensor exact 0 (no NaN)", z_ok ? "PASS" : "*** FAIL ***");
+        if (!z_ok) g_failures++;
+    }
+
+    // End-to-end 2-layer ts::forward + ts::backward with m.use_fp8=true vs false (all dims % 16 == 0)
+    {
+        cuda::arena.destroy(); // persistent params/grads outside arena
+        ts::ModelDims m{};
+        m.B = 2; m.S = 16; m.D = 64; m.L = 2; m.HQ = 4; m.HKV = 2; m.DH = 16; m.FFN = 128; m.V = 96;
+        m.qk_norm = true;
+        const int BS = m.B * m.S, half = m.DH / 2;
+        std::vector<float> h_cos(m.S * half), h_sin(m.S * half);
+        for (int p = 0; p < m.S; p++)
+            for (int j = 0; j < half; j++) {
+                float f = (float)p / std::pow(10000.0f, (2.0f * j) / m.DH);
+                h_cos[p * half + j] = std::cos(f); h_sin[p * half + j] = std::sin(f);
+            }
+        float *d_cos = dev_f32(h_cos), *d_sin = dev_f32(h_sin);
+
+        auto make_p = [&](std::initializer_list<int64_t> shp, bool rms) {
+            cuda::CudaTensor t(shp, cuda::kActDType);
+            std::vector<act_t> h(t.numel());
+            for (size_t i = 0; i < h.size(); i++) h[i] = float2act(rms ? 1.0f : (nrm(rng) * 0.3f));
+            cuda::ctx.copy_h2d_async(t.data, h.data(), t.nbytes);
+            return t;
+        };
+        std::vector<cuda::CudaTensor> params;
+        params.push_back(make_p({m.V, m.D}, false));
+        for (int l = 0; l < m.L; l++) {
+            params.push_back(make_p({m.D, m.HQ * m.DH}, false));
+            params.push_back(make_p({m.D, m.HKV * m.DH}, false));
+            params.push_back(make_p({m.D, m.HKV * m.DH}, false));
+            params.push_back(make_p({m.D, m.D}, false));
+            params.push_back(make_p({m.D, m.FFN}, false));
+            params.push_back(make_p({m.FFN, m.D}, false));
+            params.push_back(make_p({m.D, m.FFN}, false));
+            params.push_back(make_p({m.D}, true));
+            params.push_back(make_p({m.D}, true));
+            params.push_back(make_p({m.DH}, true));
+            params.push_back(make_p({m.DH}, true));
+        }
+        params.push_back(make_p({m.D}, true));
+
+        auto make_g = [&]() {
+            ts::Grads g;
+            g.d_embed = cuda::CudaTensor({m.V, m.D}, cuda::kActDType);
+            g.embed_accum = cuda::CudaTensor({m.V, m.D}, cuda::DType::F32);
+            g.d_final_rms = cuda::CudaTensor({m.D}, cuda::kActDType);
+            g.layers.resize(m.L);
+            for (int l = 0; l < m.L; l++) {
+                int base = ts::layer_base(l);
+                auto& lg = g.layers[l];
+                lg.dwq = cuda::CudaTensor(params[base+0].shape_vec(), cuda::kActDType);
+                lg.dwk = cuda::CudaTensor(params[base+1].shape_vec(), cuda::kActDType);
+                lg.dwv = cuda::CudaTensor(params[base+2].shape_vec(), cuda::kActDType);
+                lg.dwo = cuda::CudaTensor(params[base+3].shape_vec(), cuda::kActDType);
+                lg.dw1 = cuda::CudaTensor(params[base+4].shape_vec(), cuda::kActDType);
+                lg.dw2 = cuda::CudaTensor(params[base+5].shape_vec(), cuda::kActDType);
+                lg.dw3 = cuda::CudaTensor(params[base+6].shape_vec(), cuda::kActDType);
+                lg.drms_attn = cuda::CudaTensor(params[base+7].shape_vec(), cuda::kActDType);
+                lg.drms_ffn  = cuda::CudaTensor(params[base+8].shape_vec(), cuda::kActDType);
+                lg.dq_norm   = cuda::CudaTensor(params[base+9].shape_vec(), cuda::kActDType);
+                lg.dk_norm   = cuda::CudaTensor(params[base+10].shape_vec(), cuda::kActDType);
+            }
+            return g;
+        };
+
+        ts::Grads g_bf16 = make_g(), g_fp8 = make_g();
+        std::vector<int> h_tok(BS), h_tgt(BS); std::vector<float> h_msk(BS, 1.0f);
+        for (int i = 0; i < BS; i++) { h_tok[i] = (i * 7 + 1) % m.V; h_tgt[i] = (i * 11 + 3) % m.V; }
+        auto d_tok = cuda::CudaTensor::from_host(h_tok.data(), {m.B, m.S});
+        auto d_tgt = cuda::CudaTensor::from_host(h_tgt.data(), {m.B, m.S});
+        auto d_msk = cuda::CudaTensor::from_host(h_msk.data(), {m.B, m.S});
+
+        cuda::arena.init(32ULL * 1024 * 1024);
+        auto run_e2e = [&](bool use_fp8, ts::Grads& g, std::vector<float>& out_xf) {
+            cuda::arena.reset();
+            m.use_fp8 = use_fp8;
+            ts::FwdCache cache;
+            auto xf = ts::forward(params, d_tok, m, d_cos, d_sin, cache, false);
+            CUDA_OK(cudaStreamSynchronize(cuda::ctx.compute_stream));
+            out_xf = host_f16((const act_t*)xf.data, (size_t)BS * m.D);
+            cuda::CudaTensor d_ls({1}, cuda::DType::F32); d_ls.fill_zero(cuda::ctx.compute_stream);
+            auto lg = cuda::matmul_transb(xf, params[0]);
+            cuda::CudaTensor dlg({BS, m.V}, cuda::kActDType);
+            launch_ce_fwd_bwd_scaled((const act_t*)lg.data, (const int*)d_tgt.data, (const float*)d_msk.data,
+                                     1.0f / (float)BS, nullptr, nullptr, (float*)d_ls.data, (act_t*)dlg.data,
+                                     BS, m.V, cuda::ctx.compute_stream);
+            auto dxf = cuda::matmul(dlg, params[0]);
+            cuda::matmul_into(g.embed_accum, dlg, xf, true, false, 0.0f);
+            ts::backward(params, d_tok, xf, dxf, m, d_cos, d_sin, cache, g);
+            CUDA_OK(cudaStreamSynchronize(cuda::ctx.compute_stream));
+        };
+
+        std::vector<float> xf_bf16, xf_fp8;
+        run_e2e(false, g_bf16, xf_bf16);
+        run_e2e(true,  g_fp8,  xf_fp8);
+        check_vec("FP8 2-layer E2E x_final vs base", xf_fp8, xf_bf16,
+                  hw_fp8 ? 0.992 : 0.9999, hw_fp8 ? 0.12 : 0.005);
+
+        std::vector<cuda::CudaTensor*> tb, tf; std::vector<float> wd;
+        ts::build_param_grad_table(m.L, g_bf16, tb, wd);
+        ts::build_param_grad_table(m.L, g_fp8,  tf, wd);
+        std::vector<float> gb_all, gf_all;
+        for (size_t i = 0; i < tb.size(); i++) {
+            auto a = host_f16((const act_t*)tb[i]->data, tb[i]->numel());
+            auto b = host_f16((const act_t*)tf[i]->data, tf[i]->numel());
+            gb_all.insert(gb_all.end(), a.begin(), a.end());
+            gf_all.insert(gf_all.end(), b.begin(), b.end());
+        }
+        check_vec("FP8 2-layer E2E all 24 grads", gf_all, gb_all,
+                  hw_fp8 ? 0.985 : 0.9999, hw_fp8 ? 0.18 : 0.005);
+
+        cudaFree(d_cos); cudaFree(d_sin);
+    }
+
+    cuda::arena.destroy();
 }
 
 // =============================================================================
@@ -1826,8 +2880,16 @@ int main() {
     cudaGetDeviceProperties(&prop, 0);
 
     printf("==========================================================\n");
-    printf(" grad_check — kernel correctness harness\n");
-    printf(" device: %s (sm_%d%d)\n", prop.name, prop.major, prop.minor);
+    printf(" grad_check — kernel correctness harness (Tests 1-22)\n");
+    printf(" device   : %s (sm_%d%d)\n", prop.name, prop.major, prop.minor);
+    printf(" precision: %s | USE_FP8 compiled: %s\n",
+           ACT_DTYPE_NAME,
+#ifdef USE_FP8
+           "yes"
+#else
+           "no"
+#endif
+    );
     printf("==========================================================\n\n");
 
     test_reducer_exact();   printf("\n");
@@ -1846,9 +2908,15 @@ int main() {
     test_phase3_gemm_accum_and_batched();           printf("\n");
     test_phase3_end_to_end_gqa_step();              printf("\n");
     test_phase4_wmma_flash_attn_gqa();              printf("\n");
+    test_opt1_chunked_ce_and_zloss();               printf("\n");
+    test_opt1_activation_checkpointing_parity();    printf("\n");
+    test_opt1_grad_accum_parity();                  printf("\n");
+    test_opt2_swa_docmask_posrope();                printf("\n");
+    test_opt3_muon_hybrid_optimizer();              printf("\n");
+    test_opt5_fp8_cublaslt_gemm();                  printf("\n");
 
     printf("==========================================================\n");
-    if (g_failures == 0) printf(" ALL CHECKS PASSED\n");
+    if (g_failures == 0) printf(" ALL 22 TEST SUITES PASSED\n");
     else                 printf(" %d CHECK(S) FAILED\n", g_failures);
     printf("==========================================================\n");
     return g_failures == 0 ? 0 : 1;

@@ -20,7 +20,7 @@ struct ModelConfig {
     uint32_t n_kv_heads    = 7;      // GQA: key/value heads (4x KV-cache saving)
     uint32_t d_head        = 64;     // d_model / n_q_heads = 1792/28 (FlashAttn-2 WMMA fast path)
     uint32_t ffn_dim       = 4864;   // SwiGLU hidden dim ~= 2.71 * d_model (multiple of 256)
-    uint32_t max_seq_len   = 2048;   // max context window
+    uint32_t max_seq_len   = 32768;  // max context window (supports 4K -> 8K -> 16K -> 32K curriculum)
 
     // -------------------------------------------------------------------------
     // Derived dimensions (auto-computed)
@@ -29,11 +29,24 @@ struct ModelConfig {
     uint32_t q_dim()  const { return n_q_heads  * d_head; }   // 28*64 = 1792
 
     // -------------------------------------------------------------------------
-    // RoPE & Attention Stabilization
+    // RoPE, Hybrid Sliding Window Attention (SWA) & Stabilization
     // -------------------------------------------------------------------------
-    float rope_theta       = 500000.0f;  // high theta for long context
-    bool  rope_scale       = false;
-    bool  qk_norm          = true;       // per-head RMSNorm on Q & K before RoPE
+    float    rope_theta        = 500000.0f;  // legacy alias for rope_theta_global
+    float    rope_theta_global = 500000.0f;  // RoPE theta for global full-attention layers
+    float    rope_theta_local  = 10000.0f;   // RoPE theta for local SWA layers (Gemma 3 style)
+    uint32_t swa_window        = 2048;       // Local sliding-window size (0 = all full causal attention)
+    uint32_t global_attn_every = 4;          // Hybrid 3:1 (global every 4th + last layer; 0/1 = all global)
+    bool     rope_scale        = false;
+    bool     qk_norm           = true;       // per-head RMSNorm on Q & K before RoPE
+
+    bool is_global_layer(uint32_t layer_idx) const {
+        if (swa_window == 0 || global_attn_every <= 1) return true;
+        return ((layer_idx + 1) % global_attn_every == 0) || (layer_idx + 1 == n_layers);
+    }
+
+    uint32_t layer_window_size(uint32_t layer_idx) const {
+        return is_global_layer(layer_idx) ? 0u : swa_window;
+    }
 
     // -------------------------------------------------------------------------
     // Training hyperparameters

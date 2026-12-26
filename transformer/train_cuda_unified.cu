@@ -70,21 +70,29 @@ static int   N_KV_HEADS  = 7;
 static int   D_HEAD      = 64;
 static int   FFN_DIM     = 4864;
 static int   MODEL_VOCAB = 65536;
-static int   MAX_SEQ_LEN = 2048;
-static float ROPE_THETA  = 500000.0f;
-static bool  QK_NORM     = true;
+static int   MAX_SEQ_LEN       = 32768;
+static float ROPE_THETA        = 500000.0f;
+static float ROPE_THETA_GLOBAL = 500000.0f;
+static float ROPE_THETA_LOCAL  = 10000.0f;
+static int   SWA_WINDOW        = 2048;
+static int   GLOBAL_ATTN_EVERY = 4;
+static bool  QK_NORM           = true;
 
 static void sync_arch() {
-    D_MODEL     = (int)g_arch.d_model;
-    N_LAYERS    = (int)g_arch.n_layers;
-    N_Q_HEADS   = (int)g_arch.n_q_heads;
-    N_KV_HEADS  = (int)g_arch.n_kv_heads;
-    D_HEAD      = (int)g_arch.d_head;
-    FFN_DIM     = (int)g_arch.ffn_dim;
-    MODEL_VOCAB = (int)g_arch.vocab_size;
-    MAX_SEQ_LEN = (int)g_arch.max_seq_len;
-    ROPE_THETA  = g_arch.rope_theta;
-    QK_NORM     = g_arch.qk_norm;
+    D_MODEL           = (int)g_arch.d_model;
+    N_LAYERS          = (int)g_arch.n_layers;
+    N_Q_HEADS         = (int)g_arch.n_q_heads;
+    N_KV_HEADS        = (int)g_arch.n_kv_heads;
+    D_HEAD            = (int)g_arch.d_head;
+    FFN_DIM           = (int)g_arch.ffn_dim;
+    MODEL_VOCAB       = (int)g_arch.vocab_size;
+    MAX_SEQ_LEN       = (int)g_arch.max_seq_len;
+    ROPE_THETA_GLOBAL = g_arch.rope_theta_global;
+    ROPE_THETA        = ROPE_THETA_GLOBAL;
+    ROPE_THETA_LOCAL  = g_arch.rope_theta_local;
+    SWA_WINDOW        = (int)g_arch.swa_window;
+    GLOBAL_ATTN_EVERY = (int)g_arch.global_attn_every;
+    QK_NORM           = g_arch.qk_norm;
 }
 
 // ─── CLI config ────────────────────────────────────────────────────────────
@@ -139,9 +147,9 @@ std::vector<cuda::CudaTensor> load_model(const std::string& path) {
     SafeTensorsLoader loader(path);
 
     // Embedding
-    cuda::CudaTensor embed({MODEL_VOCAB, D_MODEL}, cuda::DType::FP16);
-    std::vector<__half> buf(MODEL_VOCAB * D_MODEL);
-    loader.read_into_fp16("embed.weight", buf.data());
+    cuda::CudaTensor embed({MODEL_VOCAB, D_MODEL}, cuda::kActDType);
+    std::vector<act_t> buf(MODEL_VOCAB * D_MODEL);
+    loader.read_into_act("embed.weight", buf.data());
     cudaMemcpy(embed.data, buf.data(), embed.nbytes, cudaMemcpyHostToDevice);
     params.push_back(std::move(embed));
 
@@ -169,15 +177,15 @@ std::vector<cuda::CudaTensor> load_model(const std::string& path) {
             std::string tname = prefix + names[n] + ".weight";
             cuda::CudaTensor t;
             if (n >= 7) {  // RMS norms are 1D
-                t = cuda::CudaTensor({shapes[n][0]}, cuda::DType::FP16);
+                t = cuda::CudaTensor({shapes[n][0]}, cuda::kActDType);
             } else {
-                t = cuda::CudaTensor({shapes[n][0], shapes[n][1]}, cuda::DType::FP16);
+                t = cuda::CudaTensor({shapes[n][0], shapes[n][1]}, cuda::kActDType);
             }
-            std::vector<__half> pbuf(t.numel());
+            std::vector<act_t> pbuf(t.numel());
             if (n >= 9 && !loader.has_tensor(tname)) {
-                for (auto& v : pbuf) v = __float2half(1.0f);
+                for (auto& v : pbuf) v = float2act(1.0f);
             } else {
-                loader.read_into_fp16(tname, pbuf.data());
+                loader.read_into_act(tname, pbuf.data());
             }
             cudaMemcpy(t.data, pbuf.data(), t.nbytes, cudaMemcpyHostToDevice);
             params.push_back(std::move(t));
@@ -185,9 +193,9 @@ std::vector<cuda::CudaTensor> load_model(const std::string& path) {
     }
 
     // Final RMS
-    cuda::CudaTensor frms({(int64_t)D_MODEL}, cuda::DType::FP16);
-    std::vector<__half> frms_buf(D_MODEL);
-    loader.read_into_fp16("final_rms.weight", frms_buf.data());
+    cuda::CudaTensor frms({(int64_t)D_MODEL}, cuda::kActDType);
+    std::vector<act_t> frms_buf(D_MODEL);
+    loader.read_into_act("final_rms.weight", frms_buf.data());
     cudaMemcpy(frms.data, frms_buf.data(), frms.nbytes, cudaMemcpyHostToDevice);
     params.push_back(std::move(frms));
 
@@ -1118,22 +1126,27 @@ int main(int argc, char** argv) {
                g_base_model.c_str(), g_stage, (int)g_resume);
     }
 
-    // RoPE tables
+    // Dual RoPE tables (global full-attn & local SWA)
     float *rope_cos = nullptr, *rope_sin = nullptr;
+    float *rope_cos_local = nullptr, *rope_sin_local = nullptr;
     {
-        int half_dim = D_HEAD / 2;
-        std::vector<float> cos_h((size_t)MAX_SEQ_LEN * half_dim),
-                           sin_h((size_t)MAX_SEQ_LEN * half_dim);
-        for (int pos = 0; pos < MAX_SEQ_LEN; pos++)
-            for (int j = 0; j < half_dim; j++) {
-                float freq = pos / powf(ROPE_THETA, 2.0f * j / D_HEAD);
-                cos_h[pos * half_dim + j] = cosf(freq);
-                sin_h[pos * half_dim + j] = sinf(freq);
-            }
-        cudaMalloc(&rope_cos, cos_h.size() * sizeof(float));
-        cudaMalloc(&rope_sin, sin_h.size() * sizeof(float));
-        cudaMemcpy(rope_cos, cos_h.data(), cos_h.size() * sizeof(float), cudaMemcpyHostToDevice);
-        cudaMemcpy(rope_sin, sin_h.data(), sin_h.size() * sizeof(float), cudaMemcpyHostToDevice);
+        auto build_rope_dev = [&](float theta, float*& d_cos, float*& d_sin) {
+            int half_dim = D_HEAD / 2;
+            std::vector<float> cos_h((size_t)MAX_SEQ_LEN * half_dim),
+                               sin_h((size_t)MAX_SEQ_LEN * half_dim);
+            for (int pos = 0; pos < MAX_SEQ_LEN; pos++)
+                for (int j = 0; j < half_dim; j++) {
+                    float freq = (float)pos / powf(theta, 2.0f * j / D_HEAD);
+                    cos_h[(size_t)pos * half_dim + j] = cosf(freq);
+                    sin_h[(size_t)pos * half_dim + j] = sinf(freq);
+                }
+            cudaMalloc(&d_cos, cos_h.size() * sizeof(float));
+            cudaMalloc(&d_sin, sin_h.size() * sizeof(float));
+            cudaMemcpy(d_cos, cos_h.data(), cos_h.size() * sizeof(float), cudaMemcpyHostToDevice);
+            cudaMemcpy(d_sin, sin_h.data(), sin_h.size() * sizeof(float), cudaMemcpyHostToDevice);
+        };
+        build_rope_dev(ROPE_THETA_GLOBAL, rope_cos, rope_sin);
+        build_rope_dev(ROPE_THETA_LOCAL,  rope_cos_local, rope_sin_local);
     }
 
     if (g_stage == 4) g_lr *= 0.3f;  // Conservative for phone adapter
@@ -1145,8 +1158,12 @@ int main(int argc, char** argv) {
     st.rope_cos = rope_cos; st.rope_sin = rope_sin;
     st.dims.D = D_MODEL; st.dims.L = N_LAYERS;
     st.dims.HQ = N_Q_HEADS; st.dims.HKV = N_KV_HEADS; st.dims.DH = D_HEAD;
-    st.dims.FFN = FFN_DIM; st.dims.V = MODEL_VOCAB; st.dims.rope_theta = ROPE_THETA;
+    st.dims.FFN = FFN_DIM; st.dims.V = MODEL_VOCAB; st.dims.rope_theta = ROPE_THETA_GLOBAL;
     st.dims.qk_norm = QK_NORM;
+    st.dims.swa_window = SWA_WINDOW;
+    st.dims.global_attn_every = GLOBAL_ATTN_EVERY;
+    st.dims.rope_cos_local = rope_cos_local;
+    st.dims.rope_sin_local = rope_sin_local;
     alloc_grads(st.grads, params);
     cudaMalloc(&st.d_norm_sq, sizeof(float));
     cuda::sync_compute();
@@ -2045,7 +2062,7 @@ int main(int argc, char** argv) {
                     auto d_sub_mask = cuda::CudaTensor::from_host(mask.data()    + (size_t)g0 * S, {mg, S});
                     auto ref_logits = forward_logits(ref_params, d_sub_tok, mg, S);
                     cuda::CudaTensor ref_loss({(int64_t)mBS}, cuda::DType::F32);
-                    launch_ce_fwd_only((const __half*)ref_logits.data, (const int*)d_sub_tgt.data,
+                    launch_ce_fwd_only((const act_t*)ref_logits.data, (const int*)d_sub_tgt.data,
                                        (const float*)d_sub_mask.data,
                                        (float*)ref_loss.data, nullptr,
                                        mBS, MODEL_VOCAB, cuda::ctx.compute_stream);
@@ -2077,12 +2094,12 @@ int main(int argc, char** argv) {
                     st.dims.B = mg; st.dims.S = S;
                     cuda::CudaTensor x_final = ts::forward(params, d_sub_tok, st.dims,
                                                            rope_cos, rope_sin, cache);
-                    cuda::CudaTensor d_logits({(int64_t)mBS, (int64_t)MODEL_VOCAB}, cuda::DType::FP16);
+                    cuda::CudaTensor d_logits({(int64_t)mBS, (int64_t)MODEL_VOCAB}, cuda::kActDType);
                     {
                         cuda::ArenaScope logits_scope;
                         auto pol_logits = cuda::matmul_transb(x_final, params[0]);
                         cuda::CudaTensor pol_loss({(int64_t)mBS}, cuda::DType::F32);
-                        launch_ce_fwd_only((const __half*)pol_logits.data, (const int*)d_sub_tgt.data,
+                        launch_ce_fwd_only((const act_t*)pol_logits.data, (const int*)d_sub_tgt.data,
                                            (const float*)d_sub_mask.data,
                                            (float*)pol_loss.data, nullptr,
                                            mBS, MODEL_VOCAB, cuda::ctx.compute_stream);
@@ -2114,10 +2131,10 @@ int main(int argc, char** argv) {
                         }
 
                         auto d_scale = cuda::CudaTensor::from_host(sub_scale.data(), {mBS});
-                        launch_ce_fwd_bwd_scaled((const __half*)pol_logits.data, (const int*)d_sub_tgt.data,
+                        launch_ce_fwd_bwd_scaled((const act_t*)pol_logits.data, (const int*)d_sub_tgt.data,
                                                  (const float*)d_sub_mask.data,
                                                  1.0f, (const float*)d_scale.data,
-                                                 nullptr, nullptr, (__half*)d_logits.data,
+                                                 nullptr, nullptr, (act_t*)d_logits.data,
                                                  mBS, MODEL_VOCAB, cuda::ctx.compute_stream);
                     }
 
@@ -2128,13 +2145,13 @@ int main(int argc, char** argv) {
                                  rope_cos, rope_sin, cache, dst_grads);
 
                     if (g0 > 0) {
-                        elementwise_add_fp16((__half*)st.grads.d_embed.data,
-                                             (__half*)chunk_grads.d_embed.data,
-                                             (__half*)st.grads.d_embed.data,
+                        elementwise_add_fp16((act_t*)st.grads.d_embed.data,
+                                             (act_t*)chunk_grads.d_embed.data,
+                                             (act_t*)st.grads.d_embed.data,
                                              st.grads.d_embed.numel(), cuda::ctx.compute_stream);
-                        elementwise_add_fp16((__half*)st.grads.d_final_rms.data,
-                                             (__half*)chunk_grads.d_final_rms.data,
-                                             (__half*)st.grads.d_final_rms.data,
+                        elementwise_add_fp16((act_t*)st.grads.d_final_rms.data,
+                                             (act_t*)chunk_grads.d_final_rms.data,
+                                             (act_t*)st.grads.d_final_rms.data,
                                              st.grads.d_final_rms.numel(), cuda::ctx.compute_stream);
                         launch_f32_add((const float*)chunk_grads.embed_accum.data,
                                        (float*)st.grads.embed_accum.data,
@@ -2145,8 +2162,8 @@ int main(int argc, char** argv) {
                             cuda::CudaTensor* lga[ts::kLayerParams] = {&lg.dwq,&lg.dwk,&lg.dwv,&lg.dwo,&lg.dw1,&lg.dw2,&lg.dw3,&lg.drms_attn,&lg.drms_ffn,&lg.dq_norm,&lg.dk_norm};
                             cuda::CudaTensor* cga[ts::kLayerParams] = {&cg.dwq,&cg.dwk,&cg.dwv,&cg.dwo,&cg.dw1,&cg.dw2,&cg.dw3,&cg.drms_attn,&cg.drms_ffn,&cg.dq_norm,&cg.dk_norm};
                             for (int i = 0; i < ts::kLayerParams; i++)
-                                elementwise_add_fp16((__half*)lga[i]->data, (__half*)cga[i]->data,
-                                                     (__half*)lga[i]->data, lga[i]->numel(),
+                                elementwise_add_fp16((act_t*)lga[i]->data, (act_t*)cga[i]->data,
+                                                     (act_t*)lga[i]->data, lga[i]->numel(),
                                                      cuda::ctx.compute_stream);
                         }
                     }
@@ -2194,6 +2211,8 @@ int main(int argc, char** argv) {
     if (st.d_norm_sq) cudaFree(st.d_norm_sq);
     cudaFree(rope_cos);
     cudaFree(rope_sin);
+    cudaFree(rope_cos_local);
+    cudaFree(rope_sin_local);
 #ifdef USE_DDP
     if (g_use_ddp) cuda::ddp::shutdown();
 #endif

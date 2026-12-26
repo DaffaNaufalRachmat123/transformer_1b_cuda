@@ -177,10 +177,10 @@ inline void shutdown() {
     s.initialized = false;
 }
 
-// ─── AllReduce FP16 (in-place, SUM) on the NCCL stream ────────────────────
+// ─── AllReduce active precision (BF16 or FP16, in-place SUM) on NCCL stream ─
 inline void allreduce_fp16(void* data, size_t count) {
     auto& s = state();
-    ncclAllReduce(data, data, count, ncclFloat16, ncclSum,
+    ncclAllReduce(data, data, count, ACT_NCCL_DTYPE, ncclSum,
                   s.comm, s.nccl_stream);
 }
 
@@ -197,7 +197,9 @@ inline void allreduce_grads(std::vector<CudaTensor*>& grad_tensors) {
     ncclGroupStart();
     for (auto* g : grad_tensors) {
         if (!g || !g->data || g->numel() == 0) continue;
-        ncclDataType_t dtype = (g->dtype == DType::FP16) ? ncclFloat16 : ncclFloat;
+        ncclDataType_t dtype = (g->dtype == DType::BF16) ? ncclBfloat16
+                             : (g->dtype == DType::FP16) ? ncclFloat16
+                             : ncclFloat;
         ncclAllReduce(g->data, g->data, g->numel(), dtype, ncclSum,
                       s.comm, s.nccl_stream);
     }
@@ -226,6 +228,23 @@ inline float allreduce_scalar_max(float v) {
     *hbuf = v;
     cudaMemcpyAsync(dbuf, hbuf, sizeof(float), cudaMemcpyHostToDevice, s.nccl_stream);
     ncclAllReduce(dbuf, dbuf, 1, ncclFloat, ncclMax, s.comm, s.nccl_stream);
+    cudaMemcpyAsync(hbuf, dbuf, sizeof(float), cudaMemcpyDeviceToHost, s.nccl_stream);
+    cudaStreamSynchronize(s.nccl_stream);
+    return *hbuf;
+}
+
+// ─── AllReduce one scalar with SUM (e.g. exact active token counts across ranks) ─
+inline float allreduce_scalar_sum(float v) {
+    auto& s = state();
+    static float* dbuf = nullptr;
+    static float* hbuf = nullptr;
+    if (!dbuf) {
+        cudaMalloc((void**)&dbuf, sizeof(float));
+        cudaMallocHost((void**)&hbuf, sizeof(float));
+    }
+    *hbuf = v;
+    cudaMemcpyAsync(dbuf, hbuf, sizeof(float), cudaMemcpyHostToDevice, s.nccl_stream);
+    ncclAllReduce(dbuf, dbuf, 1, ncclFloat, ncclSum, s.comm, s.nccl_stream);
     cudaMemcpyAsync(hbuf, dbuf, sizeof(float), cudaMemcpyDeviceToHost, s.nccl_stream);
     cudaStreamSynchronize(s.nccl_stream);
     return *hbuf;

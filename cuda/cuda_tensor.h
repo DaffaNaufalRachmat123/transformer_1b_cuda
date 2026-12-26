@@ -22,6 +22,7 @@
 #include <utility>
 #include "cuda_allocator.h"
 #include "cuda_context.h"
+#include "cuda_dtype.h"
 
 namespace cuda {
 
@@ -32,6 +33,12 @@ enum class DType : uint8_t {
     I32  = 3,
     U32  = 4,
 };
+
+#ifdef USE_BF16
+inline constexpr DType kActDType = DType::BF16;
+#else
+inline constexpr DType kActDType = DType::FP16;
+#endif
 
 inline constexpr size_t dtype_size(DType dt) {
     switch (dt) {
@@ -235,6 +242,24 @@ inline CudaTensor view(CudaTensor& src, const std::vector<int64_t>& new_shape) {
 
 inline CudaTensor reshape(CudaTensor& src, const std::vector<int64_t>& new_shape) {
     return view(src, new_shape);
+}
+
+// Zero-copy contiguous 2D row slice [row_off .. row_off + num_rows, cols]
+inline CudaTensor slice_rows_2d(const CudaTensor& src, int64_t row_off, int64_t num_rows) {
+    CudaTensor v;
+    const int64_t cols = src.shape[1];
+    const size_t elem_sz = dtype_size(src.dtype);
+    v.data      = static_cast<char*>(src.data) + (size_t)row_off * (size_t)cols * elem_sz;
+    v.ndim      = 2;
+    v.shape[0]  = num_rows;
+    v.shape[1]  = cols;
+    v.shape[2]  = 1;
+    v.shape[3]  = 1;
+    v.nbytes    = (size_t)num_rows * (size_t)cols * elem_sz;
+    v.dtype     = src.dtype;
+    v.owns      = false;
+    v.from_pool = false;
+    return v;
 }
 
 // =============================================================================

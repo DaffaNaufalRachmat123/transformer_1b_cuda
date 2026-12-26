@@ -25,14 +25,16 @@ void CudaContext::init(int device) {
     shared_mem_per_block_optin = prop.sharedMemPerBlockOptin;
     l2_cache_bytes             = (size_t)prop.l2CacheSize;
     supports_bf16              = (prop.major >= 8);
+    supports_fp8               = (prop.major > 8 || (prop.major == 8 && prop.minor >= 9));
     supports_cp_async          = (prop.major >= 8);
     std::snprintf(device_name, sizeof(device_name), "%s", prop.name);
 
     printf("[CUDA] Device %d: %s\n", device_id, device_name);
-    printf("[CUDA] Compute: sm_%d%d | SMs: %d | Shared/SM: %zu KB | BF16: %s | VRAM: %.1f GB\n",
+    printf("[CUDA] Compute: sm_%d%d | SMs: %d | Shared/SM: %zu KB | BF16: %s | FP8: %s | VRAM: %.1f GB\n",
            compute_cap_major, compute_cap_minor,
            sm_count, shared_mem_per_sm / 1024,
            supports_bf16 ? "yes" : "no",
+           supports_fp8 ? "yes" : "no",
            total_memory / (1024.0 * 1024.0 * 1024.0));
 
     cudaStreamCreate(&compute_stream);
@@ -66,6 +68,29 @@ void CudaContext::init(int device) {
     }
     printf("[CUDA] cuBLAS TensorOp enabled | workspace: %.0f MB\n",
            cublas_workspace_bytes / (1024.0 * 1024.0));
+
+#ifdef USE_FP8
+    if (supports_fp8) {
+        if (cublasLtCreate(&cublaslt_handle) != CUBLAS_STATUS_SUCCESS) {
+            cublaslt_handle = nullptr;
+            printf("[CUDA] WARN: cublasLtCreate failed — FP8 GEMMs disabled\n");
+        }
+        if (cublaslt_handle) {
+            if (cudaMalloc(&fp8_scratch_dev, 4 * sizeof(float)) != cudaSuccess) {
+                cudaGetLastError();
+                fp8_scratch_dev = nullptr;
+                cublasLtDestroy(cublaslt_handle);
+                cublaslt_handle = nullptr;
+                printf("[CUDA] WARN: fp8_scratch_dev alloc failed — FP8 GEMMs disabled\n");
+            } else {
+                cudaMemset(fp8_scratch_dev, 0, 4 * sizeof(float));
+                printf("[CUDA] cuBLASLt FP8 ready (sm_%d%d, shared %.0f MB workspace)\n",
+                       compute_cap_major, compute_cap_minor,
+                       cublas_workspace_bytes / (1024.0 * 1024.0));
+            }
+        }
+    }
+#endif
 
     cudnnCreate(&cudnn_handle);
     cudnnSetStream(cudnn_handle, compute_stream);
@@ -256,6 +281,16 @@ void CudaContext::destroy() {
         cublasDestroy(cublas_handle);
         cublas_handle = nullptr;
     }
+#ifdef USE_FP8
+    if (cublaslt_handle) {
+        cublasLtDestroy(cublaslt_handle);
+        cublaslt_handle = nullptr;
+    }
+    if (fp8_scratch_dev) {
+        cudaFree(fp8_scratch_dev);
+        fp8_scratch_dev = nullptr;
+    }
+#endif
     if (cublas_workspace) {
         cudaFree(cublas_workspace);
         cublas_workspace = nullptr;

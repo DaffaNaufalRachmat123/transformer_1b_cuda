@@ -31,6 +31,7 @@
 
 #include <cuda_runtime.h>
 #include <cuda_fp16.h>
+#include "cuda_dtype.h"
 #include <mma.h>
 #include <cmath>
 #include "cuda_allocator.h"
@@ -57,12 +58,14 @@ __device__ __forceinline__ float attn_warp_max(float v) {
 // Reference / Fallback Kernels (arbitrary DH, 1 warp per query)
 // =============================================================================
 __global__ void gqa_attn_fwd_ref_kernel(
-    const __half* __restrict__ Q,
-    const __half* __restrict__ K,
-    const __half* __restrict__ V,
-    __half* __restrict__ O,
+    const act_t* __restrict__ Q,
+    const act_t* __restrict__ K,
+    const act_t* __restrict__ V,
+    act_t* __restrict__ O,
     float* __restrict__ LSE,
-    int B, int S, int HQ, int HKV, int DH, float scale)
+    int B, int S, int HQ, int HKV, int DH, float scale,
+    int window_size = 0,
+    const int* __restrict__ doc_ids = nullptr)
 {
     int blk = blockIdx.x;
     int i   = blk % S;
@@ -72,23 +75,27 @@ __global__ void gqa_attn_fwd_ref_kernel(
 
     int hkv  = hq / (HQ / HKV);
     int lane = threadIdx.x;
+    const int* doc_b = doc_ids ? (doc_ids + (size_t)b * S) : nullptr;
+    const int  doc_i = doc_b ? doc_b[i] : 0;
+    const int  j_start = (window_size > 0 && i >= window_size) ? (i - window_size + 1) : 0;
 
     float m = -1e30f;
     float l = 0.0f;
 
-    const __half* q_ptr = Q + (((size_t)b * S + i) * HQ + hq) * DH;
-    __half*       o_ptr = O + (((size_t)b * S + i) * HQ + hq) * DH;
+    const act_t* q_ptr = Q + (((size_t)b * S + i) * HQ + hq) * DH;
+    act_t*       o_ptr = O + (((size_t)b * S + i) * HQ + hq) * DH;
 
     if (DH <= 64) {
         int half_dh = 32;
-        float q0 = (lane < DH) ? __half2float(q_ptr[lane]) : 0.0f;
-        float q1 = (lane + half_dh < DH) ? __half2float(q_ptr[lane + half_dh]) : 0.0f;
+        float q0 = (lane < DH) ? act2float(q_ptr[lane]) : 0.0f;
+        float q1 = (lane + half_dh < DH) ? act2float(q_ptr[lane + half_dh]) : 0.0f;
         float a0 = 0.0f, a1 = 0.0f;
 
-        for (int j = 0; j <= i; j++) {
-            const __half* k_ptr = K + (((size_t)b * S + j) * HKV + hkv) * DH;
-            float k0 = (lane < DH) ? __half2float(k_ptr[lane]) : 0.0f;
-            float k1 = (lane + half_dh < DH) ? __half2float(k_ptr[lane + half_dh]) : 0.0f;
+        for (int j = j_start; j <= i; j++) {
+            if (doc_b && doc_b[j] != doc_i) continue;
+            const act_t* k_ptr = K + (((size_t)b * S + j) * HKV + hkv) * DH;
+            float k0 = (lane < DH) ? act2float(k_ptr[lane]) : 0.0f;
+            float k1 = (lane + half_dh < DH) ? act2float(k_ptr[lane + half_dh]) : 0.0f;
             float score = attn_warp_sum(q0 * k0 + q1 * k1) * scale;
 
             float m_new = fmaxf(m, score);
@@ -96,23 +103,24 @@ __global__ void gqa_attn_fwd_ref_kernel(
             float p     = __expf(score - m_new);
             l = l * corr + p;
 
-            const __half* v_ptr = V + (((size_t)b * S + j) * HKV + hkv) * DH;
-            float v0 = (lane < DH) ? __half2float(v_ptr[lane]) : 0.0f;
-            float v1 = (lane + half_dh < DH) ? __half2float(v_ptr[lane + half_dh]) : 0.0f;
+            const act_t* v_ptr = V + (((size_t)b * S + j) * HKV + hkv) * DH;
+            float v0 = (lane < DH) ? act2float(v_ptr[lane]) : 0.0f;
+            float v1 = (lane + half_dh < DH) ? act2float(v_ptr[lane + half_dh]) : 0.0f;
             a0 = a0 * corr + p * v0;
             a1 = a1 * corr + p * v1;
             m = m_new;
         }
 
         float inv_l = (l > 0.0f) ? (1.0f / l) : 0.0f;
-        if (lane < DH)           o_ptr[lane]           = __float2half(a0 * inv_l);
-        if (lane + half_dh < DH) o_ptr[lane + half_dh] = __float2half(a1 * inv_l);
+        if (lane < DH)           o_ptr[lane]           = float2act(a0 * inv_l);
+        if (lane + half_dh < DH) o_ptr[lane + half_dh] = float2act(a1 * inv_l);
     } else {
-        for (int j = 0; j <= i; j++) {
-            const __half* k_ptr = K + (((size_t)b * S + j) * HKV + hkv) * DH;
+        for (int j = j_start; j <= i; j++) {
+            if (doc_b && doc_b[j] != doc_i) continue;
+            const act_t* k_ptr = K + (((size_t)b * S + j) * HKV + hkv) * DH;
             float dot = 0.0f;
             for (int d = lane; d < DH; d += 32)
-                dot += __half2float(q_ptr[d]) * __half2float(k_ptr[d]);
+                dot += act2float(q_ptr[d]) * act2float(k_ptr[d]);
             float score = attn_warp_sum(dot) * scale;
             float m_new = fmaxf(m, score);
             l = l * __expf(m - m_new) + __expf(score - m_new);
@@ -121,15 +129,16 @@ __global__ void gqa_attn_fwd_ref_kernel(
         float lse_val = m + __logf(l > 0.0f ? l : 1.0f);
         for (int d = lane; d < DH; d += 32) {
             float acc = 0.0f;
-            for (int j = 0; j <= i; j++) {
-                const __half* k_ptr = K + (((size_t)b * S + j) * HKV + hkv) * DH;
-                const __half* v_ptr = V + (((size_t)b * S + j) * HKV + hkv) * DH;
+            for (int j = j_start; j <= i; j++) {
+                if (doc_b && doc_b[j] != doc_i) continue;
+                const act_t* k_ptr = K + (((size_t)b * S + j) * HKV + hkv) * DH;
+                const act_t* v_ptr = V + (((size_t)b * S + j) * HKV + hkv) * DH;
                 float dot = 0.0f;
                 for (int e = 0; e < DH; e++)
-                    dot += __half2float(q_ptr[e]) * __half2float(k_ptr[e]);
-                acc += __expf(dot * scale - lse_val) * __half2float(v_ptr[d]);
+                    dot += act2float(q_ptr[e]) * act2float(k_ptr[e]);
+                acc += __expf(dot * scale - lse_val) * act2float(v_ptr[d]);
             }
-            o_ptr[d] = __float2half(acc);
+            o_ptr[d] = float2act(acc);
         }
     }
 
@@ -138,15 +147,17 @@ __global__ void gqa_attn_fwd_ref_kernel(
 }
 
 __global__ void gqa_attn_bwd_ref_kernel(
-    const __half* __restrict__ Q,
-    const __half* __restrict__ K,
-    const __half* __restrict__ V,
-    const __half* __restrict__ dO,
+    const act_t* __restrict__ Q,
+    const act_t* __restrict__ K,
+    const act_t* __restrict__ V,
+    const act_t* __restrict__ dO,
     const float*  __restrict__ LSE,
     float* __restrict__ dQ,
     float* __restrict__ dK,
     float* __restrict__ dV,
-    int B, int S, int HQ, int HKV, int DH, float scale)
+    int B, int S, int HQ, int HKV, int DH, float scale,
+    int window_size = 0,
+    const int* __restrict__ doc_ids = nullptr)
 {
     int blk = blockIdx.x;
     int i   = blk % S;
@@ -157,38 +168,43 @@ __global__ void gqa_attn_bwd_ref_kernel(
     int hkv     = hq / (HQ / HKV);
     int lane    = threadIdx.x;
     int half_dh = 32;
+    const int* doc_b = doc_ids ? (doc_ids + (size_t)b * S) : nullptr;
+    const int  doc_i = doc_b ? doc_b[i] : 0;
+    const int  j_start = (window_size > 0 && i >= window_size) ? (i - window_size + 1) : 0;
 
-    const __half* q_ptr  = Q  + (((size_t)b * S + i) * HQ + hq) * DH;
-    const __half* dO_ptr = dO + (((size_t)b * S + i) * HQ + hq) * DH;
+    const act_t* q_ptr  = Q  + (((size_t)b * S + i) * HQ + hq) * DH;
+    const act_t* dO_ptr = dO + (((size_t)b * S + i) * HQ + hq) * DH;
     float lse = LSE[((size_t)b * HQ + hq) * S + i];
 
-    float q0 = (lane < DH) ? __half2float(q_ptr[lane]) : 0.0f;
-    float q1 = (lane + half_dh < DH) ? __half2float(q_ptr[lane + half_dh]) : 0.0f;
-    float d0 = (lane < DH) ? __half2float(dO_ptr[lane]) : 0.0f;
-    float d1 = (lane + half_dh < DH) ? __half2float(dO_ptr[lane + half_dh]) : 0.0f;
+    float q0 = (lane < DH) ? act2float(q_ptr[lane]) : 0.0f;
+    float q1 = (lane + half_dh < DH) ? act2float(q_ptr[lane + half_dh]) : 0.0f;
+    float d0 = (lane < DH) ? act2float(dO_ptr[lane]) : 0.0f;
+    float d1 = (lane + half_dh < DH) ? act2float(dO_ptr[lane + half_dh]) : 0.0f;
 
     float Dacc = 0.0f;
-    for (int j = 0; j <= i; j++) {
-        const __half* k_ptr = K + (((size_t)b * S + j) * HKV + hkv) * DH;
-        const __half* v_ptr = V + (((size_t)b * S + j) * HKV + hkv) * DH;
-        float k0 = (lane < DH) ? __half2float(k_ptr[lane]) : 0.0f;
-        float k1 = (lane + half_dh < DH) ? __half2float(k_ptr[lane + half_dh]) : 0.0f;
+    for (int j = j_start; j <= i; j++) {
+        if (doc_b && doc_b[j] != doc_i) continue;
+        const act_t* k_ptr = K + (((size_t)b * S + j) * HKV + hkv) * DH;
+        const act_t* v_ptr = V + (((size_t)b * S + j) * HKV + hkv) * DH;
+        float k0 = (lane < DH) ? act2float(k_ptr[lane]) : 0.0f;
+        float k1 = (lane + half_dh < DH) ? act2float(k_ptr[lane + half_dh]) : 0.0f;
         float p  = __expf(attn_warp_sum(q0 * k0 + q1 * k1) * scale - lse);
-        float v0 = (lane < DH) ? __half2float(v_ptr[lane]) : 0.0f;
-        float v1 = (lane + half_dh < DH) ? __half2float(v_ptr[lane + half_dh]) : 0.0f;
+        float v0 = (lane < DH) ? act2float(v_ptr[lane]) : 0.0f;
+        float v1 = (lane + half_dh < DH) ? act2float(v_ptr[lane + half_dh]) : 0.0f;
         float dp = attn_warp_sum(d0 * v0 + d1 * v1);
         Dacc += p * dp;
     }
 
     float dq0 = 0.0f, dq1 = 0.0f;
-    for (int j = 0; j <= i; j++) {
-        const __half* k_ptr = K + (((size_t)b * S + j) * HKV + hkv) * DH;
-        const __half* v_ptr = V + (((size_t)b * S + j) * HKV + hkv) * DH;
-        float k0 = (lane < DH) ? __half2float(k_ptr[lane]) : 0.0f;
-        float k1 = (lane + half_dh < DH) ? __half2float(k_ptr[lane + half_dh]) : 0.0f;
+    for (int j = j_start; j <= i; j++) {
+        if (doc_b && doc_b[j] != doc_i) continue;
+        const act_t* k_ptr = K + (((size_t)b * S + j) * HKV + hkv) * DH;
+        const act_t* v_ptr = V + (((size_t)b * S + j) * HKV + hkv) * DH;
+        float k0 = (lane < DH) ? act2float(k_ptr[lane]) : 0.0f;
+        float k1 = (lane + half_dh < DH) ? act2float(k_ptr[lane + half_dh]) : 0.0f;
         float p  = __expf(attn_warp_sum(q0 * k0 + q1 * k1) * scale - lse);
-        float v0 = (lane < DH) ? __half2float(v_ptr[lane]) : 0.0f;
-        float v1 = (lane + half_dh < DH) ? __half2float(v_ptr[lane + half_dh]) : 0.0f;
+        float v0 = (lane < DH) ? act2float(v_ptr[lane]) : 0.0f;
+        float v1 = (lane + half_dh < DH) ? act2float(v_ptr[lane + half_dh]) : 0.0f;
         float dp = attn_warp_sum(d0 * v0 + d1 * v1);
         float dscore = p * (dp - Dacc) * scale;
 
@@ -208,23 +224,25 @@ __global__ void gqa_attn_bwd_ref_kernel(
 }
 
 static inline void launch_gqa_attn_fwd_ref(
-    const __half* Q, const __half* K, const __half* V,
-    __half* O, float* LSE,
-    int B, int S, int HQ, int HKV, int DH, float scale, cudaStream_t stream)
+    const act_t* Q, const act_t* K, const act_t* V,
+    act_t* O, float* LSE,
+    int B, int S, int HQ, int HKV, int DH, float scale, cudaStream_t stream,
+    int window_size = 0, const int* doc_ids = nullptr)
 {
     if (B <= 0 || S <= 0 || HQ <= 0) return;
     gqa_attn_fwd_ref_kernel<<<B * HQ * S, 32, 0, stream>>>(
-        Q, K, V, O, LSE, B, S, HQ, HKV, DH, scale);
+        Q, K, V, O, LSE, B, S, HQ, HKV, DH, scale, window_size, doc_ids);
 }
 
 static inline void launch_gqa_attn_bwd_ref(
-    const __half* Q, const __half* K, const __half* V, const __half* dO,
+    const act_t* Q, const act_t* K, const act_t* V, const act_t* dO,
     const float* LSE, float* dQ, float* dK, float* dV,
-    int B, int S, int HQ, int HKV, int DH, float scale, cudaStream_t stream)
+    int B, int S, int HQ, int HKV, int DH, float scale, cudaStream_t stream,
+    int window_size = 0, const int* doc_ids = nullptr)
 {
     if (B <= 0 || S <= 0 || HQ <= 0) return;
     gqa_attn_bwd_ref_kernel<<<B * HQ * S, 32, 0, stream>>>(
-        Q, K, V, dO, LSE, dQ, dK, dV, B, S, HQ, HKV, DH, scale);
+        Q, K, V, dO, LSE, dQ, dK, dV, B, S, HQ, HKV, DH, scale, window_size, doc_ids);
 }
 
 // =============================================================================
@@ -243,8 +261,8 @@ constexpr int kPadStride      = 72; // 64 + 8 -> 16-byte aligned for uint4 & ban
 // Vectorized cooperative load of [Rows, 64] FP16 tile with zero-fill beyond `max_seq`
 template <int Rows>
 __device__ __forceinline__ void load_tile_dh64_vec8(
-    __half dst[Rows][kPadStride],
-    const __half* __restrict__ base_ptr, // points to [b, 0, head, 0]
+    act_t dst[Rows][kPadStride],
+    const act_t* __restrict__ base_ptr, // points to [b, 0, head, 0]
     int row_start, int max_seq, int num_heads, int tid)
 {
     // 64 FP16 = 8 uint4 per row -> Rows * 8 uint4 total
@@ -254,7 +272,7 @@ __device__ __forceinline__ void load_tile_dh64_vec8(
         int seq = row_start + r;
         uint4 v = make_uint4(0u, 0u, 0u, 0u);
         if (seq < max_seq) {
-            const __half* src = base_ptr + ((size_t)seq * num_heads) * kDH + col;
+            const act_t* src = base_ptr + ((size_t)seq * num_heads) * kDH + col;
             v = __ldg(reinterpret_cast<const uint4*>(src));
         }
         *reinterpret_cast<uint4*>(&dst[r][col]) = v;
@@ -265,12 +283,14 @@ __device__ __forceinline__ void load_tile_dh64_vec8(
 
 __global__ __launch_bounds__(128)
 void gqa_wmma_fwd_dh64_kernel(
-    const __half* __restrict__ Q,
-    const __half* __restrict__ K,
-    const __half* __restrict__ V,
-    __half* __restrict__ O,
+    const act_t* __restrict__ Q,
+    const act_t* __restrict__ K,
+    const act_t* __restrict__ V,
+    act_t* __restrict__ O,
     float* __restrict__ LSE,
-    int B, int S, int HQ, int HKV, float scale)
+    int B, int S, int HQ, int HKV, float scale,
+    int window_size = 0,
+    const int* __restrict__ doc_ids = nullptr)
 {
     using namespace nvcuda;
     using namespace attn_tc;
@@ -288,18 +308,21 @@ void gqa_wmma_fwd_dh64_kernel(
     const int warp = tid >> 5;   // 0..3 -> each warp owns 16 Q rows
     const int lane = tid & 31;
 
-    alignas(16) __shared__ __half sQ[kFwdBr][kPadStride];   //  9,216 B
-    alignas(16) __shared__ __half sKV[kFwdBc][kPadStride];  //  4,608 B
+    alignas(16) __shared__ act_t sQ[kFwdBr][kPadStride];   //  9,216 B
+    alignas(16) __shared__ act_t sKV[kFwdBc][kPadStride];  //  4,608 B
     alignas(16) __shared__ float  sS[kFwdBr][kFwdBc];       //  8,192 B
-    alignas(16) __shared__ __half sP[kFwdBr][kFwdBc];       //  4,096 B
+    alignas(16) __shared__ act_t sP[kFwdBr][kFwdBc];       //  4,096 B
     alignas(16) __shared__ float  sO[kFwdBr][kDH];          // 16,384 B
     alignas(16) __shared__ float  sRowM[kFwdBr];            //    256 B
     alignas(16) __shared__ float  sRowL[kFwdBr];            //    256 B
+    alignas(16) __shared__ int    sQDoc[kFwdBr];            //    256 B
+    alignas(16) __shared__ int    sKVDoc[kFwdBc];           //    128 B
 
-    const __half* Q_bh  = Q + ((size_t)b * S * HQ  + hq)  * kDH;
-    const __half* K_bh  = K + ((size_t)b * S * HKV + hkv) * kDH;
-    const __half* V_bh  = V + ((size_t)b * S * HKV + hkv) * kDH;
-    __half*       O_bh  = O + ((size_t)b * S * HQ  + hq)  * kDH;
+    const act_t* Q_bh  = Q + ((size_t)b * S * HQ  + hq)  * kDH;
+    const act_t* K_bh  = K + ((size_t)b * S * HKV + hkv) * kDH;
+    const act_t* V_bh  = V + ((size_t)b * S * HKV + hkv) * kDH;
+    act_t*       O_bh  = O + ((size_t)b * S * HQ  + hq)  * kDH;
+    const int*    doc_b = doc_ids ? (doc_ids + (size_t)b * S) : nullptr;
 
     load_tile_dh64_vec8<kFwdBr>(sQ, Q_bh, q_start, S, HQ, tid);
     for (int idx = tid; idx < kFwdBr * kDH; idx += 128)
@@ -307,19 +330,40 @@ void gqa_wmma_fwd_dh64_kernel(
     if (tid < kFwdBr) {
         sRowM[tid] = -1e30f;
         sRowL[tid] = 0.0f;
+        int qp = q_start + tid;
+        sQDoc[tid] = (doc_b && qp < S) ? __ldg(&doc_b[qp]) : 0;
     }
     __syncthreads();
 
+    // Monotonic doc_ids range for tile-level skip
+    const int q_end_clamped = min(S - 1, q_start + kFwdBr - 1);
+    const int q_doc_min = doc_b ? __ldg(&doc_b[q_start]) : 0;
+    const int q_doc_max = doc_b ? __ldg(&doc_b[q_end_clamped]) : 0;
+
     // Preload this warp's 16x64 Q slice into registers (4 k-chunks of 16x16)
     const int w_row = warp * 16;
-    wmma::fragment<wmma::matrix_a, 16, 16, 16, __half, wmma::row_major> q_frag[4];
+    wmma::fragment<wmma::matrix_a, 16, 16, 16, act_t, wmma::row_major> q_frag[4];
     #pragma unroll
     for (int kd = 0; kd < 4; kd++) {
         wmma::load_matrix_sync(q_frag[kd], &sQ[w_row][kd * 16], kPadStride);
     }
 
+    const int min_kv = (window_size > 0 && q_start >= window_size)
+                     ? (((q_start - window_size + 1) / kFwdBc) * kFwdBc)
+                     : 0;
     const int max_kv = min(S, q_start + kFwdBr);
-    for (int kv_start = 0; kv_start < max_kv; kv_start += kFwdBc) {
+    for (int kv_start = min_kv; kv_start < max_kv; kv_start += kFwdBc) {
+        if (doc_b) {
+            const int kv_end_clamped = min(S - 1, kv_start + kFwdBc - 1);
+            const int kv_doc_min = __ldg(&doc_b[kv_start]);
+            const int kv_doc_max = __ldg(&doc_b[kv_end_clamped]);
+            if (kv_doc_max < q_doc_min) continue;
+            if (kv_doc_min > q_doc_max) break;
+            if (tid < kFwdBc) {
+                int kp = kv_start + tid;
+                sKVDoc[tid] = (kp < S) ? __ldg(&doc_b[kp]) : -1;
+            }
+        }
         // 1. Load K tile [32, 64]
         load_tile_dh64_vec8<kFwdBc>(sKV, K_bh, kv_start, S, HKV, tid);
         __syncthreads();
@@ -331,7 +375,7 @@ void gqa_wmma_fwd_dh64_kernel(
             wmma::fill_fragment(acc_s, 0.0f);
             #pragma unroll
             for (int kd = 0; kd < 4; kd++) {
-                wmma::fragment<wmma::matrix_b, 16, 16, 16, __half, wmma::col_major> k_frag;
+                wmma::fragment<wmma::matrix_b, 16, 16, 16, act_t, wmma::col_major> k_frag;
                 wmma::load_matrix_sync(k_frag, &sKV[nb * 16][kd * 16], kPadStride);
                 wmma::mma_sync(acc_s, q_frag[kd], k_frag, acc_s);
             }
@@ -339,7 +383,7 @@ void gqa_wmma_fwd_dh64_kernel(
         }
         __syncthreads();
 
-        // 3. Online softmax + causal mask + rescale sO
+        // 3. Online softmax + causal + SWA + intra-doc mask + rescale sO
         //    Each warp processes its 16 rows; 32 lanes cover all 32 KV columns in lockstep.
         //    Uses explicit boolean mask + finite sentinel (-1e30f) for -use_fast_math safety.
         for (int r = 0; r < 16; r++) {
@@ -347,7 +391,9 @@ void gqa_wmma_fwd_dh64_kernel(
             int q_pos = q_start + row;
             int k_pos = kv_start + lane;
 
-            bool  valid  = (q_pos < S && k_pos < S && k_pos <= q_pos);
+            bool  valid  = (q_pos < S && k_pos < S && k_pos <= q_pos)
+                        && (window_size <= 0 || (q_pos - k_pos) < window_size)
+                        && (!doc_b || sQDoc[row] == sKVDoc[lane]);
             float score  = valid ? (sS[row][lane] * scale) : -1e30f;
             float tile_m = attn_warp_max(score);
 
@@ -361,14 +407,14 @@ void gqa_wmma_fwd_dh64_kernel(
                 // Rescale existing 64 output columns in sO[row] (2 cols per lane)
                 sO[row][lane]      *= corr;
                 sO[row][lane + 32] *= corr;
-                sP[row][lane]       = __float2half(p);
+                sP[row][lane]       = float2act(p);
 
                 if (lane == 0) {
                     sRowM[row] = m_new;
                     sRowL[row] = sRowL[row] * corr + p_sum;
                 }
             } else {
-                sP[row][lane] = __float2half(0.0f);
+                sP[row][lane] = float2act(0.0f);
             }
         }
         __syncthreads();
@@ -378,7 +424,7 @@ void gqa_wmma_fwd_dh64_kernel(
         __syncthreads();
 
         // 5. sO_warp [16, 64] += sP_warp [16, 32] @ V_tile [32, 64] via Tensor Cores
-        wmma::fragment<wmma::matrix_a, 16, 16, 16, __half, wmma::row_major> p_frag[2];
+        wmma::fragment<wmma::matrix_a, 16, 16, 16, act_t, wmma::row_major> p_frag[2];
         wmma::load_matrix_sync(p_frag[0], &sP[w_row][0],  kFwdBc);
         wmma::load_matrix_sync(p_frag[1], &sP[w_row][16], kFwdBc);
 
@@ -388,7 +434,7 @@ void gqa_wmma_fwd_dh64_kernel(
             wmma::load_matrix_sync(acc_o, &sO[w_row][db * 16], kDH, wmma::mem_row_major);
             #pragma unroll
             for (int kb = 0; kb < 2; kb++) {
-                wmma::fragment<wmma::matrix_b, 16, 16, 16, __half, wmma::row_major> v_frag;
+                wmma::fragment<wmma::matrix_b, 16, 16, 16, act_t, wmma::row_major> v_frag;
                 wmma::load_matrix_sync(v_frag, &sKV[kb * 16][db * 16], kPadStride);
                 wmma::mma_sync(acc_o, p_frag[kb], v_frag, acc_o);
             }
@@ -405,9 +451,9 @@ void gqa_wmma_fwd_dh64_kernel(
 
         float l     = sRowL[row];
         float inv_l = (l > 0.0f) ? (1.0f / l) : 0.0f;
-        __half* o_row = O_bh + ((size_t)q_pos * HQ) * kDH;
-        o_row[lane]      = __float2half(sO[row][lane]      * inv_l);
-        o_row[lane + 32] = __float2half(sO[row][lane + 32] * inv_l);
+        act_t* o_row = O_bh + ((size_t)q_pos * HQ) * kDH;
+        o_row[lane]      = float2act(sO[row][lane]      * inv_l);
+        o_row[lane + 32] = float2act(sO[row][lane + 32] * inv_l);
 
         if (lane == 0) {
             LSE[((size_t)b * HQ + hq) * S + q_pos] =
@@ -422,8 +468,8 @@ void gqa_wmma_fwd_dh64_kernel(
 
 // Step 0: D[(b * HQ + hq) * S + i] = dot(dO[b, i, hq, :], O[b, i, hq, :])
 __global__ void gqa_bwd_preprocess_dh64_kernel(
-    const __half* __restrict__ dO,
-    const __half* __restrict__ O,
+    const act_t* __restrict__ dO,
+    const act_t* __restrict__ O,
     float* __restrict__ D_buf,
     int B, int S, int HQ)
 {
@@ -444,11 +490,11 @@ __global__ void gqa_bwd_preprocess_dh64_kernel(
     for (int k = 0; k < 8; k++) {
         uint4 du = __ldg(&do_v8[k]);
         uint4 ou = __ldg(&o_v8[k]);
-        const __half* dh = reinterpret_cast<const __half*>(&du);
-        const __half* oh = reinterpret_cast<const __half*>(&ou);
+        const act_t* dh = reinterpret_cast<const act_t*>(&du);
+        const act_t* oh = reinterpret_cast<const act_t*>(&ou);
         #pragma unroll
         for (int e = 0; e < 8; e++)
-            sum += __half2float(dh[e]) * __half2float(oh[e]);
+            sum += act2float(dh[e]) * act2float(oh[e]);
     }
     D_buf[idx] = sum;
 }
@@ -456,15 +502,17 @@ __global__ void gqa_bwd_preprocess_dh64_kernel(
 // Step 1: dKV Kernel — 1 CTA (4 warps) per (kv_tile, b * HKV). Zero atomicAdd!
 __global__ __launch_bounds__(128)
 void gqa_wmma_bwd_dkv_dh64_kernel(
-    const __half* __restrict__ Q,
-    const __half* __restrict__ K,
-    const __half* __restrict__ V,
-    const __half* __restrict__ dO,
+    const act_t* __restrict__ Q,
+    const act_t* __restrict__ K,
+    const act_t* __restrict__ V,
+    const act_t* __restrict__ dO,
     const float*  __restrict__ LSE,
     const float*  __restrict__ D_buf,
-    __half* __restrict__ dK_out,
-    __half* __restrict__ dV_out,
-    int B, int S, int HQ, int HKV, float scale)
+    act_t* __restrict__ dK_out,
+    act_t* __restrict__ dV_out,
+    int B, int S, int HQ, int HKV, float scale,
+    int window_size = 0,
+    const int* __restrict__ doc_ids = nullptr)
 {
     using namespace nvcuda;
     using namespace attn_tc;
@@ -484,41 +532,62 @@ void gqa_wmma_bwd_dkv_dh64_kernel(
     const int wm   = (warp >> 1) * 16;  // 0 or 16
     const int wn   = (warp &  1) * 16;  // 0 or 16
 
-    alignas(16) __shared__ __half sK[kBwdTile][kPadStride];          // 4,608 B
-    alignas(16) __shared__ __half sV[kBwdTile][kPadStride];          // 4,608 B
-    alignas(16) __shared__ __half sQdO[kBwdTile][kPadStride];        // 4,608 B (reused for Q and dO)
+    alignas(16) __shared__ act_t sK[kBwdTile][kPadStride];          // 4,608 B
+    alignas(16) __shared__ act_t sV[kBwdTile][kPadStride];          // 4,608 B
+    alignas(16) __shared__ act_t sQdO[kBwdTile][kPadStride];        // 4,608 B (reused for Q and dO)
     alignas(16) __shared__ float  sS[kBwdTile][kBwdTile];            // 4,096 B
     alignas(16) __shared__ float  sdP[kBwdTile][kBwdTile];           // 4,096 B
-    alignas(16) __shared__ __half sPt[kBwdTile][kBwdScoreStride];    // 2,560 B (P^T:  [kv, q])
-    alignas(16) __shared__ __half sdSt[kBwdTile][kBwdScoreStride];   // 2,560 B (dS^T: [kv, q], normalized)
+    alignas(16) __shared__ act_t sPt[kBwdTile][kBwdScoreStride];    // 2,560 B (P^T:  [kv, q])
+    alignas(16) __shared__ act_t sdSt[kBwdTile][kBwdScoreStride];   // 2,560 B (dS^T: [kv, q], normalized)
     alignas(16) __shared__ float  sdK[kBwdTile][kDH];                // 8,192 B (FP32 dK accumulator)
     alignas(16) __shared__ float  sTmp[kBwdTile][kDH];               // 8,192 B (WMMA staging)
     alignas(16) __shared__ float  sMaxWarp[4];                       //    16 B
+    alignas(16) __shared__ int    sKVDoc[kBwdTile];                  //   128 B
+    alignas(16) __shared__ int    sQDoc[kBwdTile];                   //   128 B
 
-    const __half* K_bh = K + ((size_t)b * S * HKV + hkv) * kDH;
-    const __half* V_bh = V + ((size_t)b * S * HKV + hkv) * kDH;
+    const act_t* K_bh = K + ((size_t)b * S * HKV + hkv) * kDH;
+    const act_t* V_bh = V + ((size_t)b * S * HKV + hkv) * kDH;
+    const int*    doc_b = doc_ids ? (doc_ids + (size_t)b * S) : nullptr;
 
     load_tile_dh64_vec8<kBwdTile>(sK, K_bh, kv_start, S, HKV, tid);
     load_tile_dh64_vec8<kBwdTile>(sV, V_bh, kv_start, S, HKV, tid);
     for (int idx = tid; idx < kBwdTile * kDH; idx += 128)
         (&sdK[0][0])[idx] = 0.0f;
+    if (tid < kBwdTile) {
+        int kp = kv_start + tid;
+        sKVDoc[tid] = (doc_b && kp < S) ? __ldg(&doc_b[kp]) : 0;
+    }
 
     // dV needs no dynamic rescaling (P in [0, 1]), so keep it directly in WMMA accumulators!
-    // Warp w owns rows [warp*8 .. warp*8+7]? No: 2 warps in M (0, 16) x 2 warps in N (0, 32):
-    // wm in {0, 16} (rows of [32, 64]), wn_d in {0, 32} (2 tiles of 16 cols each).
     wmma::fragment<wmma::accumulator, 16, 16, 16, float> acc_dv[2];
     wmma::fill_fragment(acc_dv[0], 0.0f);
     wmma::fill_fragment(acc_dv[1], 0.0f);
     __syncthreads();
 
+    const int kv_end_clamped = min(S - 1, kv_start + kBwdTile - 1);
+    const int kv_doc_min = doc_b ? __ldg(&doc_b[kv_start]) : 0;
+    const int kv_doc_max = doc_b ? __ldg(&doc_b[kv_end_clamped]) : 0;
+    const int max_q = (window_size > 0) ? min(S, kv_start + kBwdTile + window_size - 1) : S;
+
     for (int g = 0; g < group; g++) {
         const int hq = hkv * group + g;
-        const __half* Q_bh  = Q  + ((size_t)b * S * HQ + hq) * kDH;
-        const __half* dO_bh = dO + ((size_t)b * S * HQ + hq) * kDH;
+        const act_t* Q_bh  = Q  + ((size_t)b * S * HQ + hq) * kDH;
+        const act_t* dO_bh = dO + ((size_t)b * S * HQ + hq) * kDH;
         const float*  lse_h = LSE   + ((size_t)b * HQ + hq) * S;
         const float*  d_h   = D_buf + ((size_t)b * HQ + hq) * S;
 
-        for (int q_start = kv_start; q_start < S; q_start += kBwdTile) {
+        for (int q_start = kv_start; q_start < max_q; q_start += kBwdTile) {
+            if (doc_b) {
+                const int q_end_clamped = min(S - 1, q_start + kBwdTile - 1);
+                const int q_doc_min = __ldg(&doc_b[q_start]);
+                const int q_doc_max = __ldg(&doc_b[q_end_clamped]);
+                if (q_doc_min > kv_doc_max) break;
+                if (q_doc_max < kv_doc_min) continue;
+                if (tid < kBwdTile) {
+                    int qp = q_start + tid;
+                    sQDoc[tid] = (qp < S) ? __ldg(&doc_b[qp]) : -1;
+                }
+            }
             // 1. Load Q [32, 64] -> compute S = Q @ K^T [32, 32] (warp handles 16x16 quadrant [wm, wn])
             load_tile_dh64_vec8<kBwdTile>(sQdO, Q_bh, q_start, S, HQ, tid);
             __syncthreads();
@@ -528,8 +597,8 @@ void gqa_wmma_bwd_dkv_dh64_kernel(
                 wmma::fill_fragment(acc_s, 0.0f);
                 #pragma unroll
                 for (int kd = 0; kd < 4; kd++) {
-                    wmma::fragment<wmma::matrix_a, 16, 16, 16, __half, wmma::row_major> qa;
-                    wmma::fragment<wmma::matrix_b, 16, 16, 16, __half, wmma::col_major> kb;
+                    wmma::fragment<wmma::matrix_a, 16, 16, 16, act_t, wmma::row_major> qa;
+                    wmma::fragment<wmma::matrix_b, 16, 16, 16, act_t, wmma::col_major> kb;
                     wmma::load_matrix_sync(qa, &sQdO[wm][kd * 16], kPadStride);
                     wmma::load_matrix_sync(kb, &sK[wn][kd * 16],   kPadStride);
                     wmma::mma_sync(acc_s, qa, kb, acc_s);
@@ -547,8 +616,8 @@ void gqa_wmma_bwd_dkv_dh64_kernel(
                 wmma::fill_fragment(acc_dp, 0.0f);
                 #pragma unroll
                 for (int kd = 0; kd < 4; kd++) {
-                    wmma::fragment<wmma::matrix_a, 16, 16, 16, __half, wmma::row_major> doa;
-                    wmma::fragment<wmma::matrix_b, 16, 16, 16, __half, wmma::col_major> vb;
+                    wmma::fragment<wmma::matrix_a, 16, 16, 16, act_t, wmma::row_major> doa;
+                    wmma::fragment<wmma::matrix_b, 16, 16, 16, act_t, wmma::col_major> vb;
                     wmma::load_matrix_sync(doa, &sQdO[wm][kd * 16], kPadStride);
                     wmma::load_matrix_sync(vb,  &sV[wn][kd * 16],   kPadStride);
                     wmma::mma_sync(acc_dp, doa, vb, acc_dp);
@@ -567,11 +636,14 @@ void gqa_wmma_bwd_dkv_dh64_kernel(
                 int k_pos = kv_start + c;
                 float p  = 0.0f;
                 float ds = 0.0f;
-                if (q_pos < S && k_pos < S && k_pos <= q_pos) {
+                const bool valid = (q_pos < S && k_pos < S && k_pos <= q_pos)
+                                && (window_size <= 0 || (q_pos - k_pos) < window_size)
+                                && (!doc_b || sQDoc[r] == sKVDoc[c]);
+                if (valid) {
                     p  = __expf(sS[r][c] * scale - lse_h[q_pos]);
                     ds = p * (sdP[r][c] - d_h[q_pos]) * scale;
                 }
-                sPt[c][r] = __float2half(p);
+                sPt[c][r] = float2act(p);
                 sS[r][c]  = ds; // stash exact FP32 dS in sS
                 local_max = fmaxf(local_max, fabsf(ds));
             }
@@ -587,13 +659,13 @@ void gqa_wmma_bwd_dkv_dh64_kernel(
             for (int idx = tid; idx < kBwdTile * kBwdTile; idx += 128) {
                 int r = idx >> 5;
                 int c = idx & 31;
-                sdSt[c][r] = __float2half(sS[r][c] * inv_ds);
+                sdSt[c][r] = float2act(sS[r][c] * inv_ds);
             }
             __syncthreads();
 
             // 4. dV [32, 64] += P^T [32, 32] @ dO [32, 64] (sQdO currently holds dO!)
             {
-                wmma::fragment<wmma::matrix_a, 16, 16, 16, __half, wmma::row_major> pt_frag[2];
+                wmma::fragment<wmma::matrix_a, 16, 16, 16, act_t, wmma::row_major> pt_frag[2];
                 wmma::load_matrix_sync(pt_frag[0], &sPt[wm][0],  kBwdScoreStride);
                 wmma::load_matrix_sync(pt_frag[1], &sPt[wm][16], kBwdScoreStride);
                 #pragma unroll
@@ -601,7 +673,7 @@ void gqa_wmma_bwd_dkv_dh64_kernel(
                     int col = wn * 2 + sub * 16; // wn in {0,16} -> wn*2 in {0,32}
                     #pragma unroll
                     for (int kb = 0; kb < 2; kb++) {
-                        wmma::fragment<wmma::matrix_b, 16, 16, 16, __half, wmma::row_major> do_frag;
+                        wmma::fragment<wmma::matrix_b, 16, 16, 16, act_t, wmma::row_major> do_frag;
                         wmma::load_matrix_sync(do_frag, &sQdO[kb * 16][col], kPadStride);
                         wmma::mma_sync(acc_dv[sub], pt_frag[kb], do_frag, acc_dv[sub]);
                     }
@@ -614,7 +686,7 @@ void gqa_wmma_bwd_dkv_dh64_kernel(
                 load_tile_dh64_vec8<kBwdTile>(sQdO, Q_bh, q_start, S, HQ, tid);
                 __syncthreads();
 
-                wmma::fragment<wmma::matrix_a, 16, 16, 16, __half, wmma::row_major> dst_frag[2];
+                wmma::fragment<wmma::matrix_a, 16, 16, 16, act_t, wmma::row_major> dst_frag[2];
                 wmma::load_matrix_sync(dst_frag[0], &sdSt[wm][0],  kBwdScoreStride);
                 wmma::load_matrix_sync(dst_frag[1], &sdSt[wm][16], kBwdScoreStride);
                 #pragma unroll
@@ -624,7 +696,7 @@ void gqa_wmma_bwd_dkv_dh64_kernel(
                     wmma::fill_fragment(acc_dk, 0.0f);
                     #pragma unroll
                     for (int kb = 0; kb < 2; kb++) {
-                        wmma::fragment<wmma::matrix_b, 16, 16, 16, __half, wmma::row_major> q_frag;
+                        wmma::fragment<wmma::matrix_b, 16, 16, 16, act_t, wmma::row_major> q_frag;
                         wmma::load_matrix_sync(q_frag, &sQdO[kb * 16][col], kPadStride);
                         wmma::mma_sync(acc_dk, dst_frag[kb], q_frag, acc_dk);
                     }
@@ -644,16 +716,16 @@ void gqa_wmma_bwd_dkv_dh64_kernel(
     wmma::store_matrix_sync(&sTmp[wm][wn * 2 + 16], acc_dv[1], kDH, wmma::mem_row_major);
     __syncthreads();
 
-    __half* dK_bh = dK_out + ((size_t)b * S * HKV + hkv) * kDH;
-    __half* dV_bh = dV_out + ((size_t)b * S * HKV + hkv) * kDH;
+    act_t* dK_bh = dK_out + ((size_t)b * S * HKV + hkv) * kDH;
+    act_t* dV_bh = dV_out + ((size_t)b * S * HKV + hkv) * kDH;
     for (int idx = tid; idx < kBwdTile * kDH; idx += 128) {
         int r     = idx >> 6;
         int c     = idx & 63;
         int k_pos = kv_start + r;
         if (k_pos < S) {
             size_t off = ((size_t)k_pos * HKV) * kDH + c;
-            dK_bh[off] = __float2half(sdK[r][c]);
-            dV_bh[off] = __float2half(sTmp[r][c]);
+            dK_bh[off] = float2act(sdK[r][c]);
+            dV_bh[off] = float2act(sTmp[r][c]);
         }
     }
 }
@@ -661,14 +733,16 @@ void gqa_wmma_bwd_dkv_dh64_kernel(
 // Step 2: dQ Kernel — 1 CTA (4 warps) per (q_tile, b * HQ). Zero atomicAdd!
 __global__ __launch_bounds__(128)
 void gqa_wmma_bwd_dq_dh64_kernel(
-    const __half* __restrict__ Q,
-    const __half* __restrict__ K,
-    const __half* __restrict__ V,
-    const __half* __restrict__ dO,
+    const act_t* __restrict__ Q,
+    const act_t* __restrict__ K,
+    const act_t* __restrict__ V,
+    const act_t* __restrict__ dO,
     const float*  __restrict__ LSE,
     const float*  __restrict__ D_buf,
-    __half* __restrict__ dQ_out,
-    int B, int S, int HQ, int HKV, float scale)
+    act_t* __restrict__ dQ_out,
+    int B, int S, int HQ, int HKV, float scale,
+    int window_size = 0,
+    const int* __restrict__ doc_ids = nullptr)
 {
     using namespace nvcuda;
     using namespace attn_tc;
@@ -688,22 +762,25 @@ void gqa_wmma_bwd_dq_dh64_kernel(
     const int wm   = (warp >> 1) * 16;
     const int wn   = (warp &  1) * 16;
 
-    alignas(16) __shared__ __half sQ[kBwdTile][kPadStride];   // 4,608 B
-    alignas(16) __shared__ __half sdO[kBwdTile][kPadStride];  // 4,608 B
-    alignas(16) __shared__ __half sKV[kBwdTile][kPadStride];  // 4,608 B (reused for K and V)
+    alignas(16) __shared__ act_t sQ[kBwdTile][kPadStride];   // 4,608 B
+    alignas(16) __shared__ act_t sdO[kBwdTile][kPadStride];  // 4,608 B
+    alignas(16) __shared__ act_t sKV[kBwdTile][kPadStride];  // 4,608 B (reused for K and V)
     alignas(16) __shared__ float  sS[kBwdTile][kBwdTile];     // 4,096 B
     alignas(16) __shared__ float  sdP[kBwdTile][kBwdTile];    // 4,096 B
-    alignas(16) __shared__ __half sdS[kBwdTile][kBwdTile];    // 2,048 B (normalized dS [q, kv])
+    alignas(16) __shared__ act_t sdS[kBwdTile][kBwdTile];    // 2,048 B (normalized dS [q, kv])
     alignas(16) __shared__ float  sdQ[kBwdTile][kDH];         // 8,192 B (FP32 dQ accumulator)
     alignas(16) __shared__ float  sTmp[kBwdTile][kDH];        // 8,192 B (WMMA staging)
     alignas(16) __shared__ float  sLSE[kBwdTile];             //   128 B
     alignas(16) __shared__ float  sDi[kBwdTile];              //   128 B
     alignas(16) __shared__ float  sMaxWarp[4];                //    16 B
+    alignas(16) __shared__ int    sQDoc[kBwdTile];            //   128 B
+    alignas(16) __shared__ int    sKVDoc[kBwdTile];           //   128 B
 
-    const __half* Q_bh  = Q  + ((size_t)b * S * HQ  + hq)  * kDH;
-    const __half* dO_bh = dO + ((size_t)b * S * HQ  + hq)  * kDH;
-    const __half* K_bh  = K  + ((size_t)b * S * HKV + hkv) * kDH;
-    const __half* V_bh  = V  + ((size_t)b * S * HKV + hkv) * kDH;
+    const act_t* Q_bh  = Q  + ((size_t)b * S * HQ  + hq)  * kDH;
+    const act_t* dO_bh = dO + ((size_t)b * S * HQ  + hq)  * kDH;
+    const act_t* K_bh  = K  + ((size_t)b * S * HKV + hkv) * kDH;
+    const act_t* V_bh  = V  + ((size_t)b * S * HKV + hkv) * kDH;
+    const int*    doc_b = doc_ids ? (doc_ids + (size_t)b * S) : nullptr;
 
     load_tile_dh64_vec8<kBwdTile>(sQ,  Q_bh,  q_start, S, HQ, tid);
     load_tile_dh64_vec8<kBwdTile>(sdO, dO_bh, q_start, S, HQ, tid);
@@ -712,21 +789,40 @@ void gqa_wmma_bwd_dq_dh64_kernel(
     if (tid < kBwdTile) {
         int q_pos = q_start + tid;
         size_t l_idx = ((size_t)b * HQ + hq) * S + q_pos;
-        sLSE[tid] = (q_pos < S) ? LSE[l_idx]   : 0.0f;
-        sDi[tid]  = (q_pos < S) ? D_buf[l_idx] : 0.0f;
+        sLSE[tid]  = (q_pos < S) ? LSE[l_idx]   : 0.0f;
+        sDi[tid]   = (q_pos < S) ? D_buf[l_idx] : 0.0f;
+        sQDoc[tid] = (doc_b && q_pos < S) ? __ldg(&doc_b[q_pos]) : 0;
     }
     __syncthreads();
 
-    wmma::fragment<wmma::matrix_a, 16, 16, 16, __half, wmma::row_major> q_frag[4];
-    wmma::fragment<wmma::matrix_a, 16, 16, 16, __half, wmma::row_major> do_frag[4];
+    const int q_end_clamped = min(S - 1, q_start + kBwdTile - 1);
+    const int q_doc_min = doc_b ? __ldg(&doc_b[q_start]) : 0;
+    const int q_doc_max = doc_b ? __ldg(&doc_b[q_end_clamped]) : 0;
+
+    wmma::fragment<wmma::matrix_a, 16, 16, 16, act_t, wmma::row_major> q_frag[4];
+    wmma::fragment<wmma::matrix_a, 16, 16, 16, act_t, wmma::row_major> do_frag[4];
     #pragma unroll
     for (int kd = 0; kd < 4; kd++) {
         wmma::load_matrix_sync(q_frag[kd],  &sQ[wm][kd * 16],  kPadStride);
         wmma::load_matrix_sync(do_frag[kd], &sdO[wm][kd * 16], kPadStride);
     }
 
+    const int min_kv = (window_size > 0 && q_start >= window_size)
+                     ? (((q_start - window_size + 1) / kBwdTile) * kBwdTile)
+                     : 0;
     const int max_kv = min(S, q_start + kBwdTile);
-    for (int kv_start = 0; kv_start < max_kv; kv_start += kBwdTile) {
+    for (int kv_start = min_kv; kv_start < max_kv; kv_start += kBwdTile) {
+        if (doc_b) {
+            const int kv_end_clamped = min(S - 1, kv_start + kBwdTile - 1);
+            const int kv_doc_min = __ldg(&doc_b[kv_start]);
+            const int kv_doc_max = __ldg(&doc_b[kv_end_clamped]);
+            if (kv_doc_max < q_doc_min) continue;
+            if (kv_doc_min > q_doc_max) break;
+            if (tid < kBwdTile) {
+                int kp = kv_start + tid;
+                sKVDoc[tid] = (kp < S) ? __ldg(&doc_b[kp]) : -1;
+            }
+        }
         // 1. Load V [32, 64] -> dP = dO @ V^T [32, 32]
         load_tile_dh64_vec8<kBwdTile>(sKV, V_bh, kv_start, S, HKV, tid);
         __syncthreads();
@@ -736,7 +832,7 @@ void gqa_wmma_bwd_dq_dh64_kernel(
             wmma::fill_fragment(acc_dp, 0.0f);
             #pragma unroll
             for (int kd = 0; kd < 4; kd++) {
-                wmma::fragment<wmma::matrix_b, 16, 16, 16, __half, wmma::col_major> vb;
+                wmma::fragment<wmma::matrix_b, 16, 16, 16, act_t, wmma::col_major> vb;
                 wmma::load_matrix_sync(vb, &sKV[wn][kd * 16], kPadStride);
                 wmma::mma_sync(acc_dp, do_frag[kd], vb, acc_dp);
             }
@@ -753,7 +849,7 @@ void gqa_wmma_bwd_dq_dh64_kernel(
             wmma::fill_fragment(acc_s, 0.0f);
             #pragma unroll
             for (int kd = 0; kd < 4; kd++) {
-                wmma::fragment<wmma::matrix_b, 16, 16, 16, __half, wmma::col_major> kb;
+                wmma::fragment<wmma::matrix_b, 16, 16, 16, act_t, wmma::col_major> kb;
                 wmma::load_matrix_sync(kb, &sKV[wn][kd * 16], kPadStride);
                 wmma::mma_sync(acc_s, q_frag[kd], kb, acc_s);
             }
@@ -770,7 +866,10 @@ void gqa_wmma_bwd_dq_dh64_kernel(
             int q_pos = q_start  + r;
             int k_pos = kv_start + c;
             float ds = 0.0f;
-            if (q_pos < S && k_pos < S && k_pos <= q_pos) {
+            const bool valid = (q_pos < S && k_pos < S && k_pos <= q_pos)
+                            && (window_size <= 0 || (q_pos - k_pos) < window_size)
+                            && (!doc_b || sQDoc[r] == sKVDoc[c]);
+            if (valid) {
                 float p = __expf(sS[r][c] * scale - sLSE[r]);
                 ds = p * (sdP[r][c] - sDi[r]) * scale;
             }
@@ -789,12 +888,12 @@ void gqa_wmma_bwd_dq_dh64_kernel(
             for (int idx = tid; idx < kBwdTile * kBwdTile; idx += 128) {
                 int r = idx >> 5;
                 int c = idx & 31;
-                sdS[r][c] = __float2half(sS[r][c] * inv_ds);
+                sdS[r][c] = float2act(sS[r][c] * inv_ds);
             }
             __syncthreads();
 
             // 4. dQ += ds_max * (dS_norm [32, 32] @ K [32, 64]) (sKV still holds K!)
-            wmma::fragment<wmma::matrix_a, 16, 16, 16, __half, wmma::row_major> ds_frag[2];
+            wmma::fragment<wmma::matrix_a, 16, 16, 16, act_t, wmma::row_major> ds_frag[2];
             wmma::load_matrix_sync(ds_frag[0], &sdS[wm][0],  kBwdTile);
             wmma::load_matrix_sync(ds_frag[1], &sdS[wm][16], kBwdTile);
             #pragma unroll
@@ -804,7 +903,7 @@ void gqa_wmma_bwd_dq_dh64_kernel(
                 wmma::fill_fragment(acc_dq, 0.0f);
                 #pragma unroll
                 for (int kb = 0; kb < 2; kb++) {
-                    wmma::fragment<wmma::matrix_b, 16, 16, 16, __half, wmma::row_major> k_frag;
+                    wmma::fragment<wmma::matrix_b, 16, 16, 16, act_t, wmma::row_major> k_frag;
                     wmma::load_matrix_sync(k_frag, &sKV[kb * 16][col], kPadStride);
                     wmma::mma_sync(acc_dq, ds_frag[kb], k_frag, acc_dq);
                 }
@@ -818,13 +917,13 @@ void gqa_wmma_bwd_dq_dh64_kernel(
         }
     }
 
-    __half* dQ_bh = dQ_out + ((size_t)b * S * HQ + hq) * kDH;
+    act_t* dQ_bh = dQ_out + ((size_t)b * S * HQ + hq) * kDH;
     for (int idx = tid; idx < kBwdTile * kDH; idx += 128) {
         int r     = idx >> 6;
         int c     = idx & 63;
         int q_pos = q_start + r;
         if (q_pos < S)
-            dQ_bh[((size_t)q_pos * HQ) * kDH + c] = __float2half(sdQ[r][c]);
+            dQ_bh[((size_t)q_pos * HQ) * kDH + c] = float2act(sdQ[r][c]);
     }
 }
 
@@ -833,35 +932,37 @@ void gqa_wmma_bwd_dq_dh64_kernel(
 // =============================================================================
 
 static inline void launch_gqa_attn_fwd(
-    const __half* Q, const __half* K, const __half* V,
-    __half* O, float* LSE,
-    int B, int S, int HQ, int HKV, int DH, float scale, cudaStream_t stream)
+    const act_t* Q, const act_t* K, const act_t* V,
+    act_t* O, float* LSE,
+    int B, int S, int HQ, int HKV, int DH, float scale, cudaStream_t stream,
+    int window_size = 0, const int* doc_ids = nullptr)
 {
     if (B <= 0 || S <= 0 || HQ <= 0) return;
     if (DH == 64 && HKV > 0 && (HQ % HKV) == 0 &&
         ((((uintptr_t)Q | (uintptr_t)K | (uintptr_t)V) & 15u) == 0u)) {
         dim3 grid((S + attn_tc::kFwdBr - 1) / attn_tc::kFwdBr, B * HQ);
         gqa_wmma_fwd_dh64_kernel<<<grid, 128, 0, stream>>>(
-            Q, K, V, O, LSE, B, S, HQ, HKV, scale);
+            Q, K, V, O, LSE, B, S, HQ, HKV, scale, window_size, doc_ids);
     } else {
-        launch_gqa_attn_fwd_ref(Q, K, V, O, LSE, B, S, HQ, HKV, DH, scale, stream);
+        launch_gqa_attn_fwd_ref(Q, K, V, O, LSE, B, S, HQ, HKV, DH, scale, stream, window_size, doc_ids);
     }
 }
 
 __global__ void attn_cast_f32_f16_kernel(
-    const float* __restrict__ src, __half* __restrict__ dst, size_t n)
+    const float* __restrict__ src, act_t* __restrict__ dst, size_t n)
 {
     size_t i = (size_t)blockIdx.x * blockDim.x + threadIdx.x;
-    if (i < n) dst[i] = __float2half(src[i]);
+    if (i < n) dst[i] = float2act(src[i]);
 }
 
 // Direct FP16-grad backward launcher (used by ts::backward: eliminates 3 FP32
 // scratch tensors, 3 fill_zero calls, and 3 FP32->FP16 cast launches per layer!)
 static inline void launch_gqa_attn_bwd_fp16(
-    const __half* Q, const __half* K, const __half* V,
-    const __half* O, const __half* dO, const float* LSE,
-    __half* dQ, __half* dK, __half* dV,
-    int B, int S, int HQ, int HKV, int DH, float scale, cudaStream_t stream)
+    const act_t* Q, const act_t* K, const act_t* V,
+    const act_t* O, const act_t* dO, const float* LSE,
+    act_t* dQ, act_t* dK, act_t* dV,
+    int B, int S, int HQ, int HKV, int DH, float scale, cudaStream_t stream,
+    int window_size = 0, const int* doc_ids = nullptr)
 {
     if (B <= 0 || S <= 0 || HQ <= 0) return;
     if (DH == 64 && HKV > 0 && (HQ % HKV) == 0 &&
@@ -877,9 +978,9 @@ static inline void launch_gqa_attn_bwd_fp16(
 
         int n_tiles = (S + attn_tc::kBwdTile - 1) / attn_tc::kBwdTile;
         gqa_wmma_bwd_dkv_dh64_kernel<<<dim3(n_tiles, B * HKV), 128, 0, stream>>>(
-            Q, K, V, dO, LSE, d_D, dK, dV, B, S, HQ, HKV, scale);
+            Q, K, V, dO, LSE, d_D, dK, dV, B, S, HQ, HKV, scale, window_size, doc_ids);
         gqa_wmma_bwd_dq_dh64_kernel<<<dim3(n_tiles, B * HQ), 128, 0, stream>>>(
-            Q, K, V, dO, LSE, d_D, dQ, B, S, HQ, HKV, scale);
+            Q, K, V, dO, LSE, d_D, dQ, B, S, HQ, HKV, scale, window_size, doc_ids);
 
         if (!from_arena) cudaFreeAsync(d_D, stream);
     } else {
@@ -901,7 +1002,7 @@ static inline void launch_gqa_attn_bwd_fp16(
         cudaMemsetAsync(dKf, 0, n_kv * sizeof(float), stream);
         cudaMemsetAsync(dVf, 0, n_kv * sizeof(float), stream);
 
-        launch_gqa_attn_bwd_ref(Q, K, V, dO, LSE, dQf, dKf, dVf, B, S, HQ, HKV, DH, scale, stream);
+        launch_gqa_attn_bwd_ref(Q, K, V, dO, LSE, dQf, dKf, dVf, B, S, HQ, HKV, DH, scale, stream, window_size, doc_ids);
         attn_cast_f32_f16_kernel<<<(unsigned)((n_q  + 255) / 256), 256, 0, stream>>>(dQf, dQ, n_q);
         attn_cast_f32_f16_kernel<<<(unsigned)((n_kv + 255) / 256), 256, 0, stream>>>(dKf, dK, n_kv);
         attn_cast_f32_f16_kernel<<<(unsigned)((n_kv + 255) / 256), 256, 0, stream>>>(dVf, dV, n_kv);
@@ -916,9 +1017,10 @@ static inline void launch_gqa_attn_bwd_fp16(
 
 // Legacy FP32-grad signature kept for full backward compatibility
 static inline void launch_gqa_attn_bwd(
-    const __half* Q, const __half* K, const __half* V, const __half* dO,
+    const act_t* Q, const act_t* K, const act_t* V, const act_t* dO,
     const float* LSE, float* dQ, float* dK, float* dV,
-    int B, int S, int HQ, int HKV, int DH, float scale, cudaStream_t stream)
+    int B, int S, int HQ, int HKV, int DH, float scale, cudaStream_t stream,
+    int window_size = 0, const int* doc_ids = nullptr)
 {
-    launch_gqa_attn_bwd_ref(Q, K, V, dO, LSE, dQ, dK, dV, B, S, HQ, HKV, DH, scale, stream);
+    launch_gqa_attn_bwd_ref(Q, K, V, dO, LSE, dQ, dK, dV, B, S, HQ, HKV, DH, scale, stream, window_size, doc_ids);
 }

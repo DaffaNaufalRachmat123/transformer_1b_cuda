@@ -4,6 +4,7 @@
 #include "cuda_kernels.cuh"
 #include "cuda_context.h"
 #include <cuda_fp16.h>
+#include "cuda_dtype.h"
 #include <cuda_runtime.h>
 #include <cmath>
 #include <cstdint>
@@ -54,11 +55,11 @@ __device__ inline unsigned int block_reduce_sum_u32(unsigned int val, unsigned i
 // =============================================================================
 template<int MAX_VEC>
 __global__ void rms_norm_forward_vec8_kernel(
-    const __half* __restrict__ x,
-    const __half* __restrict__ gamma,
-    __half* __restrict__ y,
-    __half* __restrict__ saved_rsqrt,
-    __half* __restrict__ saved_normed,
+    const act_t* __restrict__ x,
+    const act_t* __restrict__ gamma,
+    act_t* __restrict__ y,
+    act_t* __restrict__ saved_rsqrt,
+    act_t* __restrict__ saved_normed,
     int N_rows, int D, float eps)
 {
     int row = blockIdx.x;
@@ -81,10 +82,10 @@ __global__ void rms_norm_forward_vec8_kernel(
         int vid = tid + m * 256;
         if (vid < vec_D) {
             uint4 pack = __ldg(&x_row_v8[vid]);
-            const __half* h = reinterpret_cast<const __half*>(&pack);
+            const act_t* h = reinterpret_cast<const act_t*>(&pack);
             #pragma unroll
             for (int k = 0; k < 8; k++) {
-                float v = __half2float(h[k]);
+                float v = act2float(h[k]);
                 x_reg[m][k] = v;
                 sum_sq += v * v;
             }
@@ -93,22 +94,22 @@ __global__ void rms_norm_forward_vec8_kernel(
 
     float total_sq = block_reduce_sum(sum_sq, smean, tid);
     float rsqrt    = rsqrtf(total_sq / (float)D + eps);
-    if (tid == 0) saved_rsqrt[row] = __float2half(rsqrt);
+    if (tid == 0) saved_rsqrt[row] = float2act(rsqrt);
 
     #pragma unroll
     for (int m = 0; m < MAX_VEC; m++) {
         int vid = tid + m * 256;
         if (vid < vec_D) {
             uint4 g_pack = __ldg(&g_v8[vid]);
-            const __half* gh = reinterpret_cast<const __half*>(&g_pack);
+            const act_t* gh = reinterpret_cast<const act_t*>(&g_pack);
             uint4 y_pack, n_pack;
-            __half* yh = reinterpret_cast<__half*>(&y_pack);
-            __half* nh = reinterpret_cast<__half*>(&n_pack);
+            act_t* yh = reinterpret_cast<act_t*>(&y_pack);
+            act_t* nh = reinterpret_cast<act_t*>(&n_pack);
             #pragma unroll
             for (int k = 0; k < 8; k++) {
                 float normed = x_reg[m][k] * rsqrt;
-                yh[k] = __float2half(normed * __half2float(gh[k]));
-                nh[k] = __float2half(normed);
+                yh[k] = float2act(normed * act2float(gh[k]));
+                nh[k] = float2act(normed);
             }
             y_row_v8[vid] = y_pack;
             n_row_v8[vid] = n_pack;
@@ -117,11 +118,11 @@ __global__ void rms_norm_forward_vec8_kernel(
 }
 
 __global__ void rms_norm_forward_kernel(
-    const __half* __restrict__ x,
-    const __half* __restrict__ gamma,
-    __half* __restrict__ y,
-    __half* __restrict__ saved_rsqrt,
-    __half* __restrict__ saved_normed,
+    const act_t* __restrict__ x,
+    const act_t* __restrict__ gamma,
+    act_t* __restrict__ y,
+    act_t* __restrict__ saved_rsqrt,
+    act_t* __restrict__ saved_normed,
     int B, int S, int D, float eps)
 {
     int row = blockIdx.x;
@@ -131,32 +132,32 @@ __global__ void rms_norm_forward_kernel(
     float* smean = sdata;
     int tid = threadIdx.x;
 
-    const __half* x_row = x + (size_t)row * D;
-    __half* y_row = y + (size_t)row * D;
-    __half* n_row = saved_normed + (size_t)row * D;
+    const act_t* x_row = x + (size_t)row * D;
+    act_t* y_row = y + (size_t)row * D;
+    act_t* n_row = saved_normed + (size_t)row * D;
 
     float sum_sq = 0.0f;
     for (int i = tid; i < D; i += blockDim.x) {
-        float v = __half2float(x_row[i]);
+        float v = act2float(x_row[i]);
         sum_sq += v * v;
     }
     float total_sq = block_reduce_sum(sum_sq, smean, tid);
     float rsqrt = rsqrtf(total_sq / (float)D + eps);
 
-    if (tid == 0) saved_rsqrt[row] = __float2half(rsqrt);
+    if (tid == 0) saved_rsqrt[row] = float2act(rsqrt);
 
     for (int i = tid; i < D; i += blockDim.x) {
-        float v = __half2float(x_row[i]);
-        float g = __half2float(__ldg(&gamma[i]));
+        float v = act2float(x_row[i]);
+        float g = act2float(__ldg(&gamma[i]));
         float normed = v * rsqrt;
-        y_row[i] = __float2half(normed * g);
-        n_row[i] = __float2half(normed);
+        y_row[i] = float2act(normed * g);
+        n_row[i] = float2act(normed);
     }
 }
 
 void rms_norm_fused_kernel_forward(
-    const __half* x, const __half* gamma,
-    __half* y, __half* saved_rsqrt, __half* saved_normed,
+    const act_t* x, const act_t* gamma,
+    act_t* y, act_t* saved_rsqrt, act_t* saved_normed,
     int B, int S, int D, float eps,
     cudaStream_t stream)
 {
@@ -187,12 +188,12 @@ void rms_norm_fused_kernel_forward(
 // =============================================================================
 template<int MAX_VEC>
 __global__ void fused_add_rms_norm_forward_vec8_kernel(
-    __half* __restrict__ x_inout,
-    const __half* __restrict__ residual_add,
-    const __half* __restrict__ gamma,
-    __half* __restrict__ y,
-    __half* __restrict__ saved_rsqrt,
-    __half* __restrict__ saved_normed,
+    act_t* __restrict__ x_inout,
+    const act_t* __restrict__ residual_add,
+    const act_t* __restrict__ gamma,
+    act_t* __restrict__ y,
+    act_t* __restrict__ saved_rsqrt,
+    act_t* __restrict__ saved_normed,
     int N_rows, int D, float eps)
 {
     int row = blockIdx.x;
@@ -217,13 +218,13 @@ __global__ void fused_add_rms_norm_forward_vec8_kernel(
         if (vid < vec_D) {
             uint4 x_pack = x_row_v8[vid];
             uint4 a_pack = __ldg(&add_row_v8[vid]);
-            __half*       xh = reinterpret_cast<__half*>(&x_pack);
-            const __half* ah = reinterpret_cast<const __half*>(&a_pack);
+            act_t*       xh = reinterpret_cast<act_t*>(&x_pack);
+            const act_t* ah = reinterpret_cast<const act_t*>(&a_pack);
             #pragma unroll
             for (int k = 0; k < 8; k++) {
-                __half hsum = __hadd(xh[k], ah[k]);
+                act_t hsum = act_add(xh[k], ah[k]);
                 xh[k] = hsum;
-                float v = __half2float(hsum);
+                float v = act2float(hsum);
                 x_reg[m][k] = v;
                 sum_sq += v * v;
             }
@@ -233,22 +234,22 @@ __global__ void fused_add_rms_norm_forward_vec8_kernel(
 
     float total_sq = block_reduce_sum(sum_sq, smean, tid);
     float rsqrt    = rsqrtf(total_sq / (float)D + eps);
-    if (tid == 0) saved_rsqrt[row] = __float2half(rsqrt);
+    if (tid == 0) saved_rsqrt[row] = float2act(rsqrt);
 
     #pragma unroll
     for (int m = 0; m < MAX_VEC; m++) {
         int vid = tid + m * 256;
         if (vid < vec_D) {
             uint4 g_pack = __ldg(&g_v8[vid]);
-            const __half* gh = reinterpret_cast<const __half*>(&g_pack);
+            const act_t* gh = reinterpret_cast<const act_t*>(&g_pack);
             uint4 y_pack, n_pack;
-            __half* yh = reinterpret_cast<__half*>(&y_pack);
-            __half* nh = reinterpret_cast<__half*>(&n_pack);
+            act_t* yh = reinterpret_cast<act_t*>(&y_pack);
+            act_t* nh = reinterpret_cast<act_t*>(&n_pack);
             #pragma unroll
             for (int k = 0; k < 8; k++) {
                 float normed = x_reg[m][k] * rsqrt;
-                yh[k] = __float2half(normed * __half2float(gh[k]));
-                nh[k] = __float2half(normed);
+                yh[k] = float2act(normed * act2float(gh[k]));
+                nh[k] = float2act(normed);
             }
             y_row_v8[vid] = y_pack;
             n_row_v8[vid] = n_pack;
@@ -257,12 +258,12 @@ __global__ void fused_add_rms_norm_forward_vec8_kernel(
 }
 
 __global__ void fused_add_rms_norm_forward_scalar_kernel(
-    __half* __restrict__ x_inout,
-    const __half* __restrict__ residual_add,
-    const __half* __restrict__ gamma,
-    __half* __restrict__ y,
-    __half* __restrict__ saved_rsqrt,
-    __half* __restrict__ saved_normed,
+    act_t* __restrict__ x_inout,
+    const act_t* __restrict__ residual_add,
+    const act_t* __restrict__ gamma,
+    act_t* __restrict__ y,
+    act_t* __restrict__ saved_rsqrt,
+    act_t* __restrict__ saved_normed,
     int N_rows, int D, float eps)
 {
     int row = blockIdx.x;
@@ -271,35 +272,35 @@ __global__ void fused_add_rms_norm_forward_scalar_kernel(
     extern __shared__ float smean[];
     int tid = threadIdx.x;
 
-    __half*       x_row   = x_inout + (size_t)row * D;
-    const __half* add_row = residual_add + (size_t)row * D;
-    __half*       y_row   = y + (size_t)row * D;
-    __half*       n_row   = saved_normed + (size_t)row * D;
+    act_t*       x_row   = x_inout + (size_t)row * D;
+    const act_t* add_row = residual_add + (size_t)row * D;
+    act_t*       y_row   = y + (size_t)row * D;
+    act_t*       n_row   = saved_normed + (size_t)row * D;
 
     float sum_sq = 0.0f;
     for (int i = tid; i < D; i += blockDim.x) {
-        __half hsum = __hadd(x_row[i], add_row[i]);
+        act_t hsum = act_add(x_row[i], add_row[i]);
         x_row[i] = hsum;
-        float v = __half2float(hsum);
+        float v = act2float(hsum);
         sum_sq += v * v;
     }
     float total_sq = block_reduce_sum(sum_sq, smean, tid);
     float rsqrt    = rsqrtf(total_sq / (float)D + eps);
 
-    if (tid == 0) saved_rsqrt[row] = __float2half(rsqrt);
+    if (tid == 0) saved_rsqrt[row] = float2act(rsqrt);
 
     for (int i = tid; i < D; i += blockDim.x) {
-        float v = __half2float(x_row[i]);
-        float g = __half2float(__ldg(&gamma[i]));
+        float v = act2float(x_row[i]);
+        float g = act2float(__ldg(&gamma[i]));
         float normed = v * rsqrt;
-        y_row[i] = __float2half(normed * g);
-        n_row[i] = __float2half(normed);
+        y_row[i] = float2act(normed * g);
+        n_row[i] = float2act(normed);
     }
 }
 
 void fused_add_rms_norm_kernel_forward(
-    __half* x_inout, const __half* residual_add, const __half* gamma,
-    __half* y, __half* saved_rsqrt, __half* saved_normed,
+    act_t* x_inout, const act_t* residual_add, const act_t* gamma,
+    act_t* y, act_t* saved_rsqrt, act_t* saved_normed,
     int B, int S, int D, float eps,
     cudaStream_t stream)
 {
@@ -326,14 +327,14 @@ void fused_add_rms_norm_kernel_forward(
 // RMSNorm Fused — Backward (Zero-Allocation Deterministic 2-Stage Reduction,
 //                           with optional Fused Residual Gradient Add)
 // =============================================================================
-template<bool ADD_RESIDUAL>
+template<bool ADD_RESIDUAL, bool ACCUM_DGAMMA>
 __global__ void rms_norm_backward_single_row_kernel(
-    const __half* __restrict__ dy,
-    const __half* __restrict__ gamma,
-    const __half* __restrict__ saved_rsqrt,
-    const __half* __restrict__ saved_normed,
-    __half* __restrict__ dx,
-    __half* __restrict__ dgamma,
+    const act_t* __restrict__ dy,
+    const act_t* __restrict__ gamma,
+    const act_t* __restrict__ saved_rsqrt,
+    const act_t* __restrict__ saved_normed,
+    act_t* __restrict__ dx,
+    act_t* __restrict__ dgamma,
     int D)
 {
     extern __shared__ float shared[];
@@ -341,30 +342,32 @@ __global__ void rms_norm_backward_single_row_kernel(
 
     float sum_dyn = 0.0f;
     for (int i = tid; i < D; i += blockDim.x) {
-        sum_dyn += __half2float(dy[i]) * __half2float(gamma[i])
-                 * __half2float(saved_normed[i]);
+        sum_dyn += act2float(dy[i]) * act2float(gamma[i])
+                 * act2float(saved_normed[i]);
     }
     float mean_dyn = block_reduce_sum(sum_dyn, shared, tid) / (float)D;
-    float rsqrt    = __half2float(saved_rsqrt[0]);
+    float rsqrt    = act2float(saved_rsqrt[0]);
 
     for (int i = tid; i < D; i += blockDim.x) {
-        float dy_v = __half2float(dy[i]);
-        float g_v  = __half2float(gamma[i]);
-        float n_v  = __half2float(saved_normed[i]);
-        __half dxh = __float2half((dy_v * g_v - n_v * mean_dyn) * rsqrt);
-        dx[i]      = ADD_RESIDUAL ? __hadd(dx[i], dxh) : dxh;
-        dgamma[i]  = __float2half(dy_v * n_v);
+        float dy_v = act2float(dy[i]);
+        float g_v  = act2float(gamma[i]);
+        float n_v  = act2float(saved_normed[i]);
+        act_t dxh = float2act((dy_v * g_v - n_v * mean_dyn) * rsqrt);
+        dx[i]      = ADD_RESIDUAL ? act_add(dx[i], dxh) : dxh;
+        float dg_v = dy_v * n_v;
+        dgamma[i]  = ACCUM_DGAMMA ? float2act(act2float(dgamma[i]) + dg_v)
+                                  : float2act(dg_v);
     }
 }
 
 // Vectorized 128-bit uint4 Stage 1 for D <= 2048 & D % 8 == 0 (covers D=1280 with 1 uint4/thread!)
 template<bool ADD_RESIDUAL>
 __global__ void rms_norm_backward_stage1_vec8_kernel(
-    const __half* __restrict__ dy,
-    const __half* __restrict__ gamma,
-    const __half* __restrict__ saved_rsqrt,
-    const __half* __restrict__ saved_normed,
-    __half* __restrict__ dx,
+    const act_t* __restrict__ dy,
+    const act_t* __restrict__ gamma,
+    const act_t* __restrict__ saved_rsqrt,
+    const act_t* __restrict__ saved_normed,
+    act_t* __restrict__ dx,
     float* __restrict__ partial_dgamma,
     int N_rows, int D)
 {
@@ -380,9 +383,9 @@ __global__ void rms_norm_backward_stage1_vec8_kernel(
 
     if (tid < vec_D) {
         uint4 gp = __ldg(&reinterpret_cast<const uint4*>(gamma)[tid]);
-        const __half* gh = reinterpret_cast<const __half*>(&gp);
+        const act_t* gh = reinterpret_cast<const act_t*>(&gp);
         #pragma unroll
-        for (int k = 0; k < 8; k++) g_reg[k] = __half2float(gh[k]);
+        for (int k = 0; k < 8; k++) g_reg[k] = act2float(gh[k]);
     }
 
     for (int row = bid; row < N_rows; row += gridDim.x) {
@@ -397,12 +400,12 @@ __global__ void rms_norm_backward_stage1_vec8_kernel(
         if (tid < vec_D) {
             uint4 dyp = __ldg(&dy_v8[tid]);
             uint4 np  = __ldg(&n_v8[tid]);
-            const __half* dyh = reinterpret_cast<const __half*>(&dyp);
-            const __half* nh  = reinterpret_cast<const __half*>(&np);
+            const act_t* dyh = reinterpret_cast<const act_t*>(&dyp);
+            const act_t* nh  = reinterpret_cast<const act_t*>(&np);
             #pragma unroll
             for (int k = 0; k < 8; k++) {
-                float dy_v = __half2float(dyh[k]);
-                float n_v  = __half2float(nh[k]);
+                float dy_v = act2float(dyh[k]);
+                float n_v  = act2float(nh[k]);
                 dy_reg[k]  = dy_v;
                 n_reg[k]   = n_v;
                 sum_dyn   += dy_v * g_reg[k] * n_v;
@@ -411,16 +414,16 @@ __global__ void rms_norm_backward_stage1_vec8_kernel(
         }
 
         float mean_dyn = block_reduce_sum(sum_dyn, shared, tid) / (float)D;
-        float rsqrt    = __half2float(saved_rsqrt[row]);
+        float rsqrt    = act2float(saved_rsqrt[row]);
 
         if (tid < vec_D) {
             uint4 out_p;
             if (ADD_RESIDUAL) out_p = dx_v8[tid];
-            __half* out_h = reinterpret_cast<__half*>(&out_p);
+            act_t* out_h = reinterpret_cast<act_t*>(&out_p);
             #pragma unroll
             for (int k = 0; k < 8; k++) {
-                __half dxh = __float2half((dy_reg[k] * g_reg[k] - n_reg[k] * mean_dyn) * rsqrt);
-                out_h[k] = ADD_RESIDUAL ? __hadd(out_h[k], dxh) : dxh;
+                act_t dxh = float2act((dy_reg[k] * g_reg[k] - n_reg[k] * mean_dyn) * rsqrt);
+                out_h[k] = ADD_RESIDUAL ? act_add(out_h[k], dxh) : dxh;
             }
             dx_v8[tid] = out_p;
         }
@@ -435,11 +438,11 @@ __global__ void rms_norm_backward_stage1_vec8_kernel(
 
 template<int MAX_COLS, bool ADD_RESIDUAL>
 __global__ void rms_norm_backward_stage1_reg_kernel(
-    const __half* __restrict__ dy,
-    const __half* __restrict__ gamma,
-    const __half* __restrict__ saved_rsqrt,
-    const __half* __restrict__ saved_normed,
-    __half* __restrict__ dx,
+    const act_t* __restrict__ dy,
+    const act_t* __restrict__ gamma,
+    const act_t* __restrict__ saved_rsqrt,
+    const act_t* __restrict__ saved_normed,
+    act_t* __restrict__ dx,
     float* __restrict__ partial_dgamma,
     int N_rows, int D)
 {
@@ -452,14 +455,14 @@ __global__ void rms_norm_backward_stage1_reg_kernel(
     #pragma unroll
     for (int k = 0; k < MAX_COLS; k++) {
         int col = tid + k * 256;
-        g_reg[k]  = (col < D) ? __half2float(gamma[col]) : 0.0f;
+        g_reg[k]  = (col < D) ? act2float(gamma[col]) : 0.0f;
         dg_acc[k] = 0.0f;
     }
 
     for (int row = bid; row < N_rows; row += gridDim.x) {
-        const __half* dy_row = dy + (size_t)row * D;
-        const __half* n_row  = saved_normed + (size_t)row * D;
-        __half* dx_row       = dx + (size_t)row * D;
+        const act_t* dy_row = dy + (size_t)row * D;
+        const act_t* n_row  = saved_normed + (size_t)row * D;
+        act_t* dx_row       = dx + (size_t)row * D;
 
         float dy_reg[MAX_COLS];
         float n_reg[MAX_COLS];
@@ -469,8 +472,8 @@ __global__ void rms_norm_backward_stage1_reg_kernel(
         for (int k = 0; k < MAX_COLS; k++) {
             int col = tid + k * 256;
             if (col < D) {
-                float dy_v = __half2float(dy_row[col]);
-                float n_v  = __half2float(n_row[col]);
+                float dy_v = act2float(dy_row[col]);
+                float n_v  = act2float(n_row[col]);
                 dy_reg[k]  = dy_v;
                 n_reg[k]   = n_v;
                 sum_dyn   += dy_v * g_reg[k] * n_v;
@@ -479,14 +482,14 @@ __global__ void rms_norm_backward_stage1_reg_kernel(
         }
 
         float mean_dyn = block_reduce_sum(sum_dyn, shared, tid) / (float)D;
-        float rsqrt    = __half2float(saved_rsqrt[row]);
+        float rsqrt    = act2float(saved_rsqrt[row]);
 
         #pragma unroll
         for (int k = 0; k < MAX_COLS; k++) {
             int col = tid + k * 256;
             if (col < D) {
-                __half dxh = __float2half((dy_reg[k] * g_reg[k] - n_reg[k] * mean_dyn) * rsqrt);
-                dx_row[col] = ADD_RESIDUAL ? __hadd(dx_row[col], dxh) : dxh;
+                act_t dxh = float2act((dy_reg[k] * g_reg[k] - n_reg[k] * mean_dyn) * rsqrt);
+                dx_row[col] = ADD_RESIDUAL ? act_add(dx_row[col], dxh) : dxh;
             }
         }
     }
@@ -503,11 +506,11 @@ __global__ void rms_norm_backward_stage1_reg_kernel(
 
 template<bool ADD_RESIDUAL>
 __global__ void rms_norm_backward_stage1_large_kernel(
-    const __half* __restrict__ dy,
-    const __half* __restrict__ gamma,
-    const __half* __restrict__ saved_rsqrt,
-    const __half* __restrict__ saved_normed,
-    __half* __restrict__ dx,
+    const act_t* __restrict__ dy,
+    const act_t* __restrict__ gamma,
+    const act_t* __restrict__ saved_rsqrt,
+    const act_t* __restrict__ saved_normed,
+    act_t* __restrict__ dx,
     float* __restrict__ partial_dgamma,
     int N_rows, int D)
 {
@@ -521,32 +524,33 @@ __global__ void rms_norm_backward_stage1_large_kernel(
     }
 
     for (int row = bid; row < N_rows; row += gridDim.x) {
-        const __half* dy_row = dy + (size_t)row * D;
-        const __half* n_row  = saved_normed + (size_t)row * D;
-        __half* dx_row       = dx + (size_t)row * D;
+        const act_t* dy_row = dy + (size_t)row * D;
+        const act_t* n_row  = saved_normed + (size_t)row * D;
+        act_t* dx_row       = dx + (size_t)row * D;
 
         float sum_dyn = 0.0f;
         for (int col = tid; col < D; col += blockDim.x) {
-            float dy_v = __half2float(dy_row[col]);
-            float g_v  = __half2float(gamma[col]);
-            float n_v  = __half2float(n_row[col]);
+            float dy_v = act2float(dy_row[col]);
+            float g_v  = act2float(gamma[col]);
+            float n_v  = act2float(n_row[col]);
             sum_dyn      += dy_v * g_v * n_v;
             out_row[col] += dy_v * n_v;
         }
         float mean_dyn = block_reduce_sum(sum_dyn, shared, tid) / (float)D;
-        float rsqrt    = __half2float(saved_rsqrt[row]);
+        float rsqrt    = act2float(saved_rsqrt[row]);
 
         for (int col = tid; col < D; col += blockDim.x) {
-            float dyg  = __half2float(dy_row[col]) * __half2float(gamma[col]);
-            __half dxh = __float2half((dyg - __half2float(n_row[col]) * mean_dyn) * rsqrt);
-            dx_row[col] = ADD_RESIDUAL ? __hadd(dx_row[col], dxh) : dxh;
+            float dyg  = act2float(dy_row[col]) * act2float(gamma[col]);
+            act_t dxh = float2act((dyg - act2float(n_row[col]) * mean_dyn) * rsqrt);
+            dx_row[col] = ADD_RESIDUAL ? act_add(dx_row[col], dxh) : dxh;
         }
     }
 }
 
+template<bool ACCUM_DGAMMA>
 __global__ void rms_norm_backward_stage2_kernel(
     const float* __restrict__ partial_dgamma,
-    __half* __restrict__ dgamma,
+    act_t* __restrict__ dgamma,
     int num_row_blocks, int D)
 {
     __shared__ float smem[8][33];
@@ -566,30 +570,38 @@ __global__ void rms_norm_backward_stage2_kernel(
     if (ty == 0 && col < D) {
         float total = smem[0][tx] + smem[1][tx] + smem[2][tx] + smem[3][tx]
                     + smem[4][tx] + smem[5][tx] + smem[6][tx] + smem[7][tx];
-        dgamma[col] = __float2half(total);
+        dgamma[col] = ACCUM_DGAMMA ? float2act(act2float(dgamma[col]) + total)
+                                   : float2act(total);
     }
 }
 
 template<bool ADD_RESIDUAL>
 static inline void launch_rms_norm_backward_impl(
-    const __half* dy, const __half* gamma,
-    const __half* saved_rsqrt, const __half* saved_normed,
-    __half* dx, __half* dgamma,
+    const act_t* dy, const act_t* gamma,
+    const act_t* saved_rsqrt, const act_t* saved_normed,
+    act_t* dx, act_t* dgamma,
     int B, int S, int D, float eps,
-    cudaStream_t stream)
+    cudaStream_t stream,
+    bool accum_dgamma)
 {
     (void)eps;
     if (D <= 0) return;
     const int N_rows = B * S;
     if (N_rows <= 0) {
-        cudaMemsetAsync(dgamma, 0, (size_t)D * sizeof(__half), stream);
+        if (!accum_dgamma)
+            cudaMemsetAsync(dgamma, 0, (size_t)D * sizeof(act_t), stream);
         return;
     }
 
     const size_t shared_bytes = 256 * sizeof(float);
     if (N_rows == 1) {
-        rms_norm_backward_single_row_kernel<ADD_RESIDUAL><<<1, 256, shared_bytes, stream>>>(
-            dy, gamma, saved_rsqrt, saved_normed, dx, dgamma, D);
+        if (accum_dgamma) {
+            rms_norm_backward_single_row_kernel<ADD_RESIDUAL, true><<<1, 256, shared_bytes, stream>>>(
+                dy, gamma, saved_rsqrt, saved_normed, dx, dgamma, D);
+        } else {
+            rms_norm_backward_single_row_kernel<ADD_RESIDUAL, false><<<1, 256, shared_bytes, stream>>>(
+                dy, gamma, saved_rsqrt, saved_normed, dx, dgamma, D);
+        }
         return;
     }
 
@@ -621,30 +633,37 @@ static inline void launch_rms_norm_backward_impl(
 
     const int reduce_grid = (D + 31) / 32;
     const dim3 reduce_block(32, 8);
-    rms_norm_backward_stage2_kernel<<<reduce_grid, reduce_block, 0, stream>>>(
-        partial_dgamma, dgamma, num_row_blocks, D);
+    if (accum_dgamma) {
+        rms_norm_backward_stage2_kernel<true><<<reduce_grid, reduce_block, 0, stream>>>(
+            partial_dgamma, dgamma, num_row_blocks, D);
+    } else {
+        rms_norm_backward_stage2_kernel<false><<<reduce_grid, reduce_block, 0, stream>>>(
+            partial_dgamma, dgamma, num_row_blocks, D);
+    }
 }
 
 void rms_norm_fused_kernel_backward(
-    const __half* dy, const __half* gamma,
-    const __half* saved_rsqrt, const __half* saved_normed,
-    __half* dx, __half* dgamma,
+    const act_t* dy, const act_t* gamma,
+    const act_t* saved_rsqrt, const act_t* saved_normed,
+    act_t* dx, act_t* dgamma,
     int B, int S, int D, float eps,
-    cudaStream_t stream)
+    cudaStream_t stream,
+    bool accum_dgamma)
 {
     launch_rms_norm_backward_impl<false>(
-        dy, gamma, saved_rsqrt, saved_normed, dx, dgamma, B, S, D, eps, stream);
+        dy, gamma, saved_rsqrt, saved_normed, dx, dgamma, B, S, D, eps, stream, accum_dgamma);
 }
 
 void rms_norm_fused_kernel_backward_add(
-    const __half* dy, const __half* gamma,
-    const __half* saved_rsqrt, const __half* saved_normed,
-    __half* dx_inout, __half* dgamma,
+    const act_t* dy, const act_t* gamma,
+    const act_t* saved_rsqrt, const act_t* saved_normed,
+    act_t* dx_inout, act_t* dgamma,
     int B, int S, int D, float eps,
-    cudaStream_t stream)
+    cudaStream_t stream,
+    bool accum_dgamma)
 {
     launch_rms_norm_backward_impl<true>(
-        dy, gamma, saved_rsqrt, saved_normed, dx_inout, dgamma, B, S, D, eps, stream);
+        dy, gamma, saved_rsqrt, saved_normed, dx_inout, dgamma, B, S, D, eps, stream, accum_dgamma);
 }
 
 // =============================================================================
@@ -652,9 +671,10 @@ void rms_norm_fused_kernel_backward_add(
 // =============================================================================
 template<bool BACKWARD>
 __global__ void rope_vec8_kernel(
-    __half* __restrict__ x,
+    act_t* __restrict__ x,
     const float* __restrict__ cos_table,
     const float* __restrict__ sin_table,
+    const int*   __restrict__ pos_ids,
     int total_vec8, int S, int num_heads, int vec8_per_head, int half_dim, int offset)
 {
     int vid = blockIdx.x * blockDim.x + threadIdx.x;
@@ -666,7 +686,7 @@ __global__ void rope_vec8_kernel(
     // head index = tmp % num_heads (not needed separately for cos/sin table!)
     int bs    = tmp / num_heads;
     int s     = bs % S;
-    int pos   = s + offset;
+    int pos   = pos_ids ? __ldg(&pos_ids[bs]) : (s + offset);
 
     const int table_idx4 = (pos * half_dim >> 2) + pair4;
     float4 c4 = __ldg(&reinterpret_cast<const float4*>(cos_table)[table_idx4]);
@@ -676,25 +696,26 @@ __global__ void rope_vec8_kernel(
     }
 
     uint4 pack = reinterpret_cast<const uint4*>(x)[vid];
-    __half* h  = reinterpret_cast<__half*>(&pack);
+    act_t* h  = reinterpret_cast<act_t*>(&pack);
 
     const float c_arr[4] = {c4.x, c4.y, c4.z, c4.w};
     const float s_arr[4] = {s4.x, s4.y, s4.z, s4.w};
     #pragma unroll
     for (int p = 0; p < 4; p++) {
-        float x0 = __half2float(h[p * 2]);
-        float x1 = __half2float(h[p * 2 + 1]);
-        h[p * 2]     = __float2half(x0 * c_arr[p] - x1 * s_arr[p]);
-        h[p * 2 + 1] = __float2half(x0 * s_arr[p] + x1 * c_arr[p]);
+        float x0 = act2float(h[p * 2]);
+        float x1 = act2float(h[p * 2 + 1]);
+        h[p * 2]     = float2act(x0 * c_arr[p] - x1 * s_arr[p]);
+        h[p * 2 + 1] = float2act(x0 * s_arr[p] + x1 * c_arr[p]);
     }
     reinterpret_cast<uint4*>(x)[vid] = pack;
 }
 
 template<bool BACKWARD>
 __global__ void rope_scalar_kernel(
-    __half* __restrict__ x,
+    act_t* __restrict__ x,
     const float* __restrict__ cos_table,
     const float* __restrict__ sin_table,
+    const int*   __restrict__ pos_ids,
     int B, int S, int num_heads, int d_head, int offset)
 {
     int idx = blockIdx.x * blockDim.x + threadIdx.x;
@@ -709,23 +730,24 @@ __global__ void rope_scalar_kernel(
     int s   = bs % S;
     int b   = bs / S;
 
-    int pos = s + offset;
+    int pos = pos_ids ? __ldg(&pos_ids[bs]) : (s + offset);
     float cos_val = __ldg(&cos_table[pos * half_dim + j]);
     float sin_val = __ldg(&sin_table[pos * half_dim + j]);
     if (BACKWARD) sin_val = -sin_val;
 
     size_t base = ((size_t)b * S * num_heads + (size_t)s * num_heads + h) * d_head;
-    float x0 = __half2float(x[base + j * 2]);
-    float x1 = __half2float(x[base + j * 2 + 1]);
+    float x0 = act2float(x[base + j * 2]);
+    float x1 = act2float(x[base + j * 2 + 1]);
 
-    x[base + j * 2]     = __float2half(x0 * cos_val - x1 * sin_val);
-    x[base + j * 2 + 1] = __float2half(x0 * sin_val + x1 * cos_val);
+    x[base + j * 2]     = float2act(x0 * cos_val - x1 * sin_val);
+    x[base + j * 2 + 1] = float2act(x0 * sin_val + x1 * cos_val);
 }
 
 void rope_fused_forward(
-    __half* x, const float* cos_table, const float* sin_table,
+    act_t* x, const float* cos_table, const float* sin_table,
     int B, int S, int num_heads, int d_head, int offset,
-    cudaStream_t stream)
+    cudaStream_t stream,
+    const int* pos_ids)
 {
     if (B <= 0 || S <= 0 || num_heads <= 0 || d_head <= 0) return;
     int half_dim = d_head / 2;
@@ -736,19 +758,20 @@ void rope_fused_forward(
         int total_vec8    = B * S * num_heads * vec8_per_head;
         int grid          = (total_vec8 + block - 1) / block;
         rope_vec8_kernel<false><<<grid, block, 0, stream>>>(
-            x, cos_table, sin_table, total_vec8, S, num_heads, vec8_per_head, half_dim, offset);
+            x, cos_table, sin_table, pos_ids, total_vec8, S, num_heads, vec8_per_head, half_dim, offset);
     } else {
         int total = B * S * num_heads * half_dim;
         int grid  = (total + block - 1) / block;
         rope_scalar_kernel<false><<<grid, block, 0, stream>>>(
-            x, cos_table, sin_table, B, S, num_heads, d_head, offset);
+            x, cos_table, sin_table, pos_ids, B, S, num_heads, d_head, offset);
     }
 }
 
 void rope_fused_backward(
-    __half* dx, const float* cos_table, const float* sin_table,
+    act_t* dx, const float* cos_table, const float* sin_table,
     int B, int S, int num_heads, int d_head, int offset,
-    cudaStream_t stream)
+    cudaStream_t stream,
+    const int* pos_ids)
 {
     if (B <= 0 || S <= 0 || num_heads <= 0 || d_head <= 0) return;
     int half_dim = d_head / 2;
@@ -759,12 +782,12 @@ void rope_fused_backward(
         int total_vec8    = B * S * num_heads * vec8_per_head;
         int grid          = (total_vec8 + block - 1) / block;
         rope_vec8_kernel<true><<<grid, block, 0, stream>>>(
-            dx, cos_table, sin_table, total_vec8, S, num_heads, vec8_per_head, half_dim, offset);
+            dx, cos_table, sin_table, pos_ids, total_vec8, S, num_heads, vec8_per_head, half_dim, offset);
     } else {
         int total = B * S * num_heads * half_dim;
         int grid  = (total + block - 1) / block;
         rope_scalar_kernel<true><<<grid, block, 0, stream>>>(
-            dx, cos_table, sin_table, B, S, num_heads, d_head, offset);
+            dx, cos_table, sin_table, pos_ids, B, S, num_heads, d_head, offset);
     }
 }
 
@@ -792,8 +815,8 @@ __global__ void transpose_0213_vec8_kernel(
 }
 
 __global__ void transpose_0213_scalar_kernel(
-    const __half* __restrict__ src,
-    __half*       __restrict__ dst,
+    const act_t* __restrict__ src,
+    act_t*       __restrict__ dst,
     size_t total, int d1, int d2, int d3)
 {
     size_t idx = (size_t)blockIdx.x * blockDim.x + threadIdx.x;
@@ -811,7 +834,7 @@ __global__ void transpose_0213_scalar_kernel(
 }
 
 void transpose_0213_fp16(
-    const __half* src, __half* dst,
+    const act_t* src, act_t* dst,
     int d0, int d1, int d2, int d3,
     cudaStream_t stream)
 {
@@ -841,10 +864,10 @@ __device__ inline float silu(float x) {
 }
 
 __global__ void swiglu_forward_vec8_kernel(
-    const __half* __restrict__ gate,
-    const __half* __restrict__ up,
-    __half* __restrict__ y,
-    __half* __restrict__ saved_silu,
+    const act_t* __restrict__ gate,
+    const act_t* __restrict__ up,
+    act_t* __restrict__ y,
+    act_t* __restrict__ saved_silu,
     size_t N)
 {
     size_t vec_N = N >> 3;
@@ -852,19 +875,19 @@ __global__ void swiglu_forward_vec8_kernel(
     if (vid < vec_N) {
         uint4 gp = __ldg(&reinterpret_cast<const uint4*>(gate)[vid]);
         uint4 up_p = __ldg(&reinterpret_cast<const uint4*>(up)[vid]);
-        const __half* gh = reinterpret_cast<const __half*>(&gp);
-        const __half* uh = reinterpret_cast<const __half*>(&up_p);
+        const act_t* gh = reinterpret_cast<const act_t*>(&gp);
+        const act_t* uh = reinterpret_cast<const act_t*>(&up_p);
 
         uint4 yp, sp;
-        __half* yh = reinterpret_cast<__half*>(&yp);
-        __half* sh = reinterpret_cast<__half*>(&sp);
+        act_t* yh = reinterpret_cast<act_t*>(&yp);
+        act_t* sh = reinterpret_cast<act_t*>(&sp);
         #pragma unroll
         for (int k = 0; k < 8; k++) {
-            float gv = __half2float(gh[k]);
-            float uv = __half2float(uh[k]);
+            float gv = act2float(gh[k]);
+            float uv = act2float(uh[k]);
             float su = silu(uv);
-            yh[k] = __float2half(gv * su);
-            sh[k] = __float2half(su);
+            yh[k] = float2act(gv * su);
+            sh[k] = float2act(su);
         }
         reinterpret_cast<uint4*>(y)[vid]          = yp;
         reinterpret_cast<uint4*>(saved_silu)[vid] = sp;
@@ -872,36 +895,36 @@ __global__ void swiglu_forward_vec8_kernel(
     if (blockIdx.x == 0 && threadIdx.x < 8) {
         size_t tail = (vec_N << 3) + threadIdx.x;
         if (tail < N) {
-            float gv = __half2float(gate[tail]);
-            float uv = __half2float(up[tail]);
+            float gv = act2float(gate[tail]);
+            float uv = act2float(up[tail]);
             float su = silu(uv);
-            y[tail]          = __float2half(gv * su);
-            saved_silu[tail] = __float2half(su);
+            y[tail]          = float2act(gv * su);
+            saved_silu[tail] = float2act(su);
         }
     }
 }
 
 __global__ void swiglu_forward_kernel(
-    const __half* __restrict__ gate,
-    const __half* __restrict__ up,
-    __half* __restrict__ y,
-    __half* __restrict__ saved_silu,
+    const act_t* __restrict__ gate,
+    const act_t* __restrict__ up,
+    act_t* __restrict__ y,
+    act_t* __restrict__ saved_silu,
     size_t N)
 {
     size_t idx = (size_t)blockIdx.x * blockDim.x + threadIdx.x;
     if (idx >= N) return;
 
-    float gv = __half2float(gate[idx]);
-    float uv = __half2float(up[idx]);
+    float gv = act2float(gate[idx]);
+    float uv = act2float(up[idx]);
     float su = silu(uv);
 
-    y[idx] = __float2half(gv * su);
-    saved_silu[idx] = __float2half(su);
+    y[idx] = float2act(gv * su);
+    saved_silu[idx] = float2act(su);
 }
 
 void swiglu_fused_forward(
-    const __half* gate, const __half* up,
-    __half* y, __half* saved_silu,
+    const act_t* gate, const act_t* up,
+    act_t* y, act_t* saved_silu,
     int B, int S, int FD,
     cudaStream_t stream)
 {
@@ -920,12 +943,12 @@ void swiglu_fused_forward(
 }
 
 __global__ void swiglu_backward_vec8_kernel(
-    const __half* __restrict__ dy,
-    const __half* __restrict__ gate,
-    const __half* __restrict__ up,
-    const __half* __restrict__ saved_silu,
-    __half* __restrict__ dgate,
-    __half* __restrict__ dup,
+    const act_t* __restrict__ dy,
+    const act_t* __restrict__ gate,
+    const act_t* __restrict__ up,
+    const act_t* __restrict__ saved_silu,
+    act_t* __restrict__ dgate,
+    act_t* __restrict__ dup,
     size_t N)
 {
     size_t vec_N = N >> 3;
@@ -936,25 +959,25 @@ __global__ void swiglu_backward_vec8_kernel(
         uint4 upp = __ldg(&reinterpret_cast<const uint4*>(up)[vid]);
         uint4 sp  = __ldg(&reinterpret_cast<const uint4*>(saved_silu)[vid]);
 
-        const __half* dyh = reinterpret_cast<const __half*>(&dyp);
-        const __half* gh  = reinterpret_cast<const __half*>(&gp);
-        const __half* uh  = reinterpret_cast<const __half*>(&upp);
-        const __half* sh  = reinterpret_cast<const __half*>(&sp);
+        const act_t* dyh = reinterpret_cast<const act_t*>(&dyp);
+        const act_t* gh  = reinterpret_cast<const act_t*>(&gp);
+        const act_t* uh  = reinterpret_cast<const act_t*>(&upp);
+        const act_t* sh  = reinterpret_cast<const act_t*>(&sp);
 
         uint4 dgp, dup_p;
-        __half* dgh  = reinterpret_cast<__half*>(&dgp);
-        __half* duph = reinterpret_cast<__half*>(&dup_p);
+        act_t* dgh  = reinterpret_cast<act_t*>(&dgp);
+        act_t* duph = reinterpret_cast<act_t*>(&dup_p);
         #pragma unroll
         for (int k = 0; k < 8; k++) {
-            float dy_v = __half2float(dyh[k]);
-            float gv   = __half2float(gh[k]);
-            float uv   = __half2float(uh[k]);
-            float su   = __half2float(sh[k]);
+            float dy_v = act2float(dyh[k]);
+            float gv   = act2float(gh[k]);
+            float uv   = act2float(uh[k]);
+            float su   = act2float(sh[k]);
 
-            dgh[k] = __float2half(dy_v * su);
+            dgh[k] = float2act(dy_v * su);
             float sig    = 1.0f / (1.0f + expf(-uv));
             float d_silu = su + sig * (1.0f - su);
-            duph[k] = __float2half(dy_v * gv * d_silu);
+            duph[k] = float2act(dy_v * gv * d_silu);
         }
         reinterpret_cast<uint4*>(dgate)[vid] = dgp;
         reinterpret_cast<uint4*>(dup)[vid]   = dup_p;
@@ -962,45 +985,45 @@ __global__ void swiglu_backward_vec8_kernel(
     if (blockIdx.x == 0 && threadIdx.x < 8) {
         size_t tail = (vec_N << 3) + threadIdx.x;
         if (tail < N) {
-            float dy_v   = __half2float(dy[tail]);
-            float gv     = __half2float(gate[tail]);
-            float uv     = __half2float(up[tail]);
-            float su     = __half2float(saved_silu[tail]);
-            dgate[tail]  = __float2half(dy_v * su);
+            float dy_v   = act2float(dy[tail]);
+            float gv     = act2float(gate[tail]);
+            float uv     = act2float(up[tail]);
+            float su     = act2float(saved_silu[tail]);
+            dgate[tail]  = float2act(dy_v * su);
             float sig    = 1.0f / (1.0f + expf(-uv));
             float d_silu = su + sig * (1.0f - su);
-            dup[tail]    = __float2half(dy_v * gv * d_silu);
+            dup[tail]    = float2act(dy_v * gv * d_silu);
         }
     }
 }
 
 __global__ void swiglu_backward_kernel(
-    const __half* __restrict__ dy,
-    const __half* __restrict__ gate,
-    const __half* __restrict__ up,
-    const __half* __restrict__ saved_silu,
-    __half* __restrict__ dgate,
-    __half* __restrict__ dup,
+    const act_t* __restrict__ dy,
+    const act_t* __restrict__ gate,
+    const act_t* __restrict__ up,
+    const act_t* __restrict__ saved_silu,
+    act_t* __restrict__ dgate,
+    act_t* __restrict__ dup,
     size_t N)
 {
     size_t idx = (size_t)blockIdx.x * blockDim.x + threadIdx.x;
     if (idx >= N) return;
 
-    float dy_v = __half2float(dy[idx]);
-    float gv = __half2float(gate[idx]);
-    float uv = __half2float(up[idx]);
-    float su = __half2float(saved_silu[idx]);
+    float dy_v = act2float(dy[idx]);
+    float gv = act2float(gate[idx]);
+    float uv = act2float(up[idx]);
+    float su = act2float(saved_silu[idx]);
 
-    dgate[idx] = __float2half(dy_v * su);
+    dgate[idx] = float2act(dy_v * su);
     float sig = 1.0f / (1.0f + expf(-uv));
     float d_silu = su + sig * (1.0f - su);
-    dup[idx] = __float2half(dy_v * gv * d_silu);
+    dup[idx] = float2act(dy_v * gv * d_silu);
 }
 
 void swiglu_fused_backward(
-    const __half* dy, const __half* gate, const __half* up,
-    const __half* saved_silu,
-    __half* dgate, __half* dup,
+    const act_t* dy, const act_t* gate, const act_t* up,
+    const act_t* saved_silu,
+    act_t* dgate, act_t* dup,
     int B, int S, int FD,
     cudaStream_t stream)
 {
@@ -1025,7 +1048,7 @@ void swiglu_fused_backward(
 // Cross-Entropy Fused — Legacy Separate Forward & Backward (kept for API compat)
 // =============================================================================
 __global__ void cross_entropy_forward_kernel(
-    const __half* __restrict__ logits,
+    const act_t* __restrict__ logits,
     const int* __restrict__ targets,
     const float* __restrict__ mask,
     float* __restrict__ loss_out,
@@ -1039,13 +1062,13 @@ __global__ void cross_entropy_forward_kernel(
     float* ssum = shared + blockDim.x;
     int tid = threadIdx.x;
 
-    const __half* row = logits + (size_t)bid * V;
+    const act_t* row = logits + (size_t)bid * V;
     int tgt = targets[bid];
     float m = mask[bid];
 
     float max_val = -1e30f;
     for (int i = tid; i < V; i += blockDim.x) {
-        float v = __half2float(row[i]);
+        float v = act2float(row[i]);
         if (v > max_val) max_val = v;
     }
     smax[tid] = max_val;
@@ -1059,7 +1082,7 @@ __global__ void cross_entropy_forward_kernel(
 
     float sum_exp = 0.0f;
     for (int i = tid; i < V; i += blockDim.x) {
-        sum_exp += expf(__half2float(row[i]) - max_val);
+        sum_exp += expf(act2float(row[i]) - max_val);
     }
     ssum[tid] = sum_exp;
     __syncthreads();
@@ -1071,7 +1094,7 @@ __global__ void cross_entropy_forward_kernel(
 
     if (tid == 0) {
         if (m > 0.0f && tgt >= 0 && tgt < V) {
-            float target_logit = __half2float(row[tgt]);
+            float target_logit = act2float(row[tgt]);
             loss_out[bid] = -(target_logit - max_val - log_sum) * m;
         } else {
             loss_out[bid] = 0.0f;
@@ -1080,7 +1103,7 @@ __global__ void cross_entropy_forward_kernel(
 }
 
 void cross_entropy_fused_forward(
-    const __half* logits, const int* targets, const float* mask,
+    const act_t* logits, const int* targets, const float* mask,
     float* loss_out, int B, int S, int V,
     cudaStream_t stream)
 {
@@ -1091,10 +1114,10 @@ void cross_entropy_fused_forward(
 }
 
 __global__ void cross_entropy_backward_kernel(
-    const __half* __restrict__ logits,
+    const act_t* __restrict__ logits,
     const int* __restrict__ targets,
     const float* __restrict__ mask,
-    __half* __restrict__ d_logits,
+    act_t* __restrict__ d_logits,
     int B, int S, int V, float inv_n)
 {
     int bid = blockIdx.x;
@@ -1103,14 +1126,14 @@ __global__ void cross_entropy_backward_kernel(
     extern __shared__ float sm[];
     int tid = threadIdx.x;
 
-    const __half* row  = logits   + (size_t)bid * V;
-    __half*       drow = d_logits + (size_t)bid * V;
+    const act_t* row  = logits   + (size_t)bid * V;
+    act_t*       drow = d_logits + (size_t)bid * V;
     int   tgt = targets[bid];
     float m   = mask[bid];
 
     float local_max = -1e30f;
     for (int j = tid; j < V; j += blockDim.x) {
-        float v = __half2float(row[j]);
+        float v = act2float(row[j]);
         if (v > local_max) local_max = v;
     }
     sm[tid] = local_max; __syncthreads();
@@ -1122,7 +1145,7 @@ __global__ void cross_entropy_backward_kernel(
 
     float local_sum = 0.0f;
     for (int j = tid; j < V; j += blockDim.x)
-        local_sum += expf(__half2float(row[j]) - max_val);
+        local_sum += expf(act2float(row[j]) - max_val);
     sm[tid] = local_sum; __syncthreads();
     for (int s = blockDim.x/2; s > 0; s >>= 1) {
         if (tid < s) sm[tid] += sm[tid+s];
@@ -1131,15 +1154,15 @@ __global__ void cross_entropy_backward_kernel(
     float sum_exp = sm[0];
 
     for (int j = tid; j < V; j += blockDim.x) {
-        float prob = expf(__half2float(row[j]) - max_val) / sum_exp;
+        float prob = expf(act2float(row[j]) - max_val) / sum_exp;
         float grad = (prob - (j == tgt ? 1.0f : 0.0f)) * m * inv_n;
-        drow[j] = __float2half(grad);
+        drow[j] = float2act(grad);
     }
 }
 
 void cross_entropy_fused_backward(
-    const __half* logits, const int* targets, const float* mask,
-    __half* d_logits, int B, int S, int V,
+    const act_t* logits, const int* targets, const float* mask,
+    act_t* d_logits, int B, int S, int V,
     cudaStream_t stream)
 {
     int N = B * S;
@@ -1154,11 +1177,11 @@ void cross_entropy_fused_backward(
 //                     Vectorized float4 + uint2)
 // =============================================================================
 __global__ void adamw_fused_vec4_kernel(
-    __half* __restrict__ param,
+    act_t* __restrict__ param,
     float*  __restrict__ master_param,
     float*  __restrict__ m,
     float*  __restrict__ v,
-    const __half* __restrict__ grad,
+    const act_t* __restrict__ grad,
     size_t n, float lr, float beta1, float beta2,
     float inv_bc1, float inv_bc2, float eps, float wd_decay)
 {
@@ -1174,15 +1197,15 @@ __global__ void adamw_fused_vec4_kernel(
         float4 m_pack  = reinterpret_cast<const float4*>(m)[vid];
         float4 v_pack  = reinterpret_cast<const float4*>(v)[vid];
 
-        const __half* gh = reinterpret_cast<const __half*>(&g_pack);
-        __half*       ph = reinterpret_cast<__half*>(&p_pack);
+        const act_t* gh = reinterpret_cast<const act_t*>(&g_pack);
+        act_t*       ph = reinterpret_cast<act_t*>(&p_pack);
         float* mp_a = reinterpret_cast<float*>(&mp_pack);
         float* m_a  = reinterpret_cast<float*>(&m_pack);
         float* v_a  = reinterpret_cast<float*>(&v_pack);
 
         #pragma unroll
         for (int k = 0; k < 4; k++) {
-            float g = __half2float(gh[k]);
+            float g = act2float(gh[k]);
             if (isfinite(g)) {
                 float mv = m_a[k] * beta1 + g * one_minus_b1;
                 float vv = v_a[k] * beta2 + g * g * one_minus_b2;
@@ -1193,7 +1216,7 @@ __global__ void adamw_fused_vec4_kernel(
                 float mp    = mp_a[k];
                 mp = mp - lr * m_hat / (sqrtf(v_hat) + eps) - wd_decay * mp;
                 mp_a[k] = mp;
-                ph[k]   = __float2half(mp);
+                ph[k]   = float2act(mp);
             }
         }
         reinterpret_cast<float4*>(m)[vid]            = m_pack;
@@ -1205,7 +1228,7 @@ __global__ void adamw_fused_vec4_kernel(
     if (blockIdx.x == 0 && threadIdx.x < 4) {
         size_t tail = (vec_n << 2) + threadIdx.x;
         if (tail < n) {
-            float g = __half2float(grad[tail]);
+            float g = act2float(grad[tail]);
             if (isfinite(g)) {
                 float mv = m[tail] * beta1 + g * one_minus_b1;
                 float vv = v[tail] * beta2 + g * g * one_minus_b2;
@@ -1216,25 +1239,25 @@ __global__ void adamw_fused_vec4_kernel(
                 float mp    = master_param[tail];
                 mp = mp - lr * m_hat / (sqrtf(v_hat) + eps) - wd_decay * mp;
                 master_param[tail] = mp;
-                param[tail]        = __float2half(mp);
+                param[tail]        = float2act(mp);
             }
         }
     }
 }
 
 __global__ void adamw_fused_scalar_kernel(
-    __half* __restrict__ param,
+    act_t* __restrict__ param,
     float* __restrict__ master_param,
     float* __restrict__ m,
     float* __restrict__ v,
-    const __half* __restrict__ grad,
+    const act_t* __restrict__ grad,
     size_t n, float lr, float beta1, float beta2,
     float inv_bc1, float inv_bc2, float eps, float wd_decay)
 {
     size_t idx = (size_t)blockIdx.x * blockDim.x + threadIdx.x;
     if (idx >= n) return;
 
-    float g = __half2float(grad[idx]);
+    float g = act2float(grad[idx]);
     if (!isfinite(g)) return;
     float m_val = m[idx] * beta1 + g * (1.0f - beta1);
     float v_val = v[idx] * beta2 + g * g * (1.0f - beta2);
@@ -1249,13 +1272,13 @@ __global__ void adamw_fused_scalar_kernel(
     mp = mp - lr * m_hat / (sqrtf(v_hat) + eps) - wd_decay * mp;
 
     master_param[idx] = mp;
-    param[idx] = __float2half(mp);
+    param[idx] = float2act(mp);
 }
 
 void adamw_fused_update(
-    __half* param, float* master_param,
+    act_t* param, float* master_param,
     float* m, float* v,
-    const __half* grad,
+    const act_t* grad,
     size_t numel, float lr, float beta1, float beta2,
     float eps, float wd, int step,
     cudaStream_t stream)
@@ -1306,7 +1329,7 @@ __global__ void multi_tensor_grad_norm_nan_kernel(
 
     for (int cid = blockIdx.x; cid < num_chunks; cid += gridDim.x) {
         MultiTensorChunk ch = chunks[cid];
-        const __half* g_base = metas[ch.tensor_idx].grad + ch.elem_offset;
+        const act_t* g_base = metas[ch.tensor_idx].grad + ch.elem_offset;
         const uint32_t count = ch.elem_count;
 
         if ((((uintptr_t)g_base & 15) == 0) && count >= 8) {
@@ -1314,10 +1337,10 @@ __global__ void multi_tensor_grad_norm_nan_kernel(
             const uint4* g_v8 = reinterpret_cast<const uint4*>(g_base);
             for (uint32_t i = tid; i < vec_cnt; i += blockDim.x) {
                 uint4 pack = __ldg(&g_v8[i]);
-                const __half* h = reinterpret_cast<const __half*>(&pack);
+                const act_t* h = reinterpret_cast<const act_t*>(&pack);
                 #pragma unroll
                 for (int k = 0; k < 8; k++) {
-                    float v = __half2float(h[k]);
+                    float v = act2float(h[k]);
                     if (isnan(v))      local_nan++;
                     else if (isinf(v)) local_inf++;
                     else {
@@ -1328,7 +1351,7 @@ __global__ void multi_tensor_grad_norm_nan_kernel(
             }
             uint32_t tail = (vec_cnt << 3) + tid;
             if (tail < count) {
-                float v = __half2float(g_base[tail]);
+                float v = act2float(g_base[tail]);
                 if (isnan(v))      local_nan++;
                 else if (isinf(v)) local_inf++;
                 else {
@@ -1338,7 +1361,7 @@ __global__ void multi_tensor_grad_norm_nan_kernel(
             }
         } else {
             for (uint32_t i = tid; i < count; i += blockDim.x) {
-                float v = __half2float(g_base[i]);
+                float v = act2float(g_base[i]);
                 if (isnan(v))      local_nan++;
                 else if (isinf(v)) local_inf++;
                 else {
@@ -1436,11 +1459,11 @@ __global__ void multi_tensor_adamw_kernel(
     MultiTensorParamMeta meta = metas[ch.tensor_idx];
     const float wd_decay      = lr * wd * meta.wd_mult;
 
-    __half*       p_base  = meta.param        + ch.elem_offset;
+    act_t*       p_base  = meta.param        + ch.elem_offset;
     float*        mp_base = meta.master_param + ch.elem_offset;
     float*        m_base  = meta.m            + ch.elem_offset;
     float*        v_base  = meta.v            + ch.elem_offset;
-    const __half* g_base  = meta.grad         + ch.elem_offset;
+    const act_t* g_base  = meta.grad         + ch.elem_offset;
     const uint32_t count  = ch.elem_count;
 
     const bool aligned =
@@ -1456,15 +1479,15 @@ __global__ void multi_tensor_adamw_kernel(
             float4 v_pack  = reinterpret_cast<const float4*>(v_base)[i];
             uint2  p_pack;
 
-            const __half* gh = reinterpret_cast<const __half*>(&g_pack);
-            __half*       ph = reinterpret_cast<__half*>(&p_pack);
+            const act_t* gh = reinterpret_cast<const act_t*>(&g_pack);
+            act_t*       ph = reinterpret_cast<act_t*>(&p_pack);
             float* mp_a = reinterpret_cast<float*>(&mp_pack);
             float* m_a  = reinterpret_cast<float*>(&m_pack);
             float* v_a  = reinterpret_cast<float*>(&v_pack);
 
             #pragma unroll
             for (int k = 0; k < 4; k++) {
-                float g = __half2float(gh[k]) * grad_scale;
+                float g = act2float(gh[k]) * grad_scale;
                 float mv = m_a[k] * beta1 + g * one_minus_b1;
                 float vv = v_a[k] * beta2 + (g * g) * one_minus_b2;
                 m_a[k] = mv;
@@ -1474,7 +1497,7 @@ __global__ void multi_tensor_adamw_kernel(
                 float mp    = mp_a[k];
                 mp = mp - lr * m_hat / (sqrtf(v_hat) + eps) - wd_decay * mp;
                 mp_a[k] = mp;
-                ph[k]   = __float2half(mp);
+                ph[k]   = float2act(mp);
             }
             reinterpret_cast<float4*>(m_base)[i]  = m_pack;
             reinterpret_cast<float4*>(v_base)[i]  = v_pack;
@@ -1483,7 +1506,7 @@ __global__ void multi_tensor_adamw_kernel(
         }
         uint32_t tail = (vec_cnt << 2) + threadIdx.x;
         if (tail < count) {
-            float g  = __half2float(g_base[tail]) * grad_scale;
+            float g  = act2float(g_base[tail]) * grad_scale;
             float mv = m_base[tail] * beta1 + g * one_minus_b1;
             float vv = v_base[tail] * beta2 + (g * g) * one_minus_b2;
             m_base[tail] = mv;
@@ -1493,11 +1516,11 @@ __global__ void multi_tensor_adamw_kernel(
             float mp    = mp_base[tail];
             mp = mp - lr * m_hat / (sqrtf(v_hat) + eps) - wd_decay * mp;
             mp_base[tail] = mp;
-            p_base[tail]  = __float2half(mp);
+            p_base[tail]  = float2act(mp);
         }
     } else {
         for (uint32_t i = threadIdx.x; i < count; i += blockDim.x) {
-            float g  = __half2float(g_base[i]) * grad_scale;
+            float g  = act2float(g_base[i]) * grad_scale;
             float mv = m_base[i] * beta1 + g * one_minus_b1;
             float vv = v_base[i] * beta2 + (g * g) * one_minus_b2;
             m_base[i] = mv;
@@ -1507,7 +1530,7 @@ __global__ void multi_tensor_adamw_kernel(
             float mp    = mp_base[i];
             mp = mp - lr * m_hat / (sqrtf(v_hat) + eps) - wd_decay * mp;
             mp_base[i] = mp;
-            p_base[i]  = __float2half(mp);
+            p_base[i]  = float2act(mp);
         }
     }
 }
@@ -1542,27 +1565,27 @@ void multi_tensor_adamw_launch(
 // =============================================================================
 // Type Conversion Kernels (Vectorized uint2 <-> float4 + tail)
 // =============================================================================
-__global__ void fp16_to_fp32_vec4_kernel(const __half* __restrict__ in, float* __restrict__ out, size_t n) {
+__global__ void fp16_to_fp32_vec4_kernel(const act_t* __restrict__ in, float* __restrict__ out, size_t n) {
     size_t vec_n = n >> 2;
     size_t idx = (size_t)blockIdx.x * blockDim.x + threadIdx.x;
     if (idx < vec_n) {
         uint2 p = __ldg(&reinterpret_cast<const uint2*>(in)[idx]);
-        const __half* h = reinterpret_cast<const __half*>(&p);
-        float4 f = {__half2float(h[0]), __half2float(h[1]), __half2float(h[2]), __half2float(h[3])};
+        const act_t* h = reinterpret_cast<const act_t*>(&p);
+        float4 f = {act2float(h[0]), act2float(h[1]), act2float(h[2]), act2float(h[3])};
         reinterpret_cast<float4*>(out)[idx] = f;
     }
     if (blockIdx.x == 0 && threadIdx.x < 4) {
         size_t tail = (vec_n << 2) + threadIdx.x;
-        if (tail < n) out[tail] = __half2float(in[tail]);
+        if (tail < n) out[tail] = act2float(in[tail]);
     }
 }
 
-__global__ void fp16_to_fp32(const __half* in, float* out, size_t n) {
+__global__ void fp16_to_fp32(const act_t* in, float* out, size_t n) {
     size_t i = (size_t)blockIdx.x * blockDim.x + threadIdx.x;
-    if (i < n) out[i] = __half2float(in[i]);
+    if (i < n) out[i] = act2float(in[i]);
 }
 
-void fp16_to_fp32_kernel(const __half* in, float* out, size_t n, cudaStream_t stream) {
+void fp16_to_fp32_kernel(const act_t* in, float* out, size_t n, cudaStream_t stream) {
     if (n == 0) return;
     int block = 256;
     if ((((uintptr_t)in & 7) == 0) && (((uintptr_t)out & 15) == 0) && n >= 4) {
@@ -1576,31 +1599,31 @@ void fp16_to_fp32_kernel(const __half* in, float* out, size_t n, cudaStream_t st
     }
 }
 
-__global__ void fp32_to_fp16_vec4_kernel(const float* __restrict__ in, __half* __restrict__ out, size_t n) {
+__global__ void fp32_to_fp16_vec4_kernel(const float* __restrict__ in, act_t* __restrict__ out, size_t n) {
     size_t vec_n = n >> 2;
     size_t idx = (size_t)blockIdx.x * blockDim.x + threadIdx.x;
     if (idx < vec_n) {
         float4 f = __ldg(&reinterpret_cast<const float4*>(in)[idx]);
         uint2 p;
-        __half* h = reinterpret_cast<__half*>(&p);
-        h[0] = __float2half(f.x);
-        h[1] = __float2half(f.y);
-        h[2] = __float2half(f.z);
-        h[3] = __float2half(f.w);
+        act_t* h = reinterpret_cast<act_t*>(&p);
+        h[0] = float2act(f.x);
+        h[1] = float2act(f.y);
+        h[2] = float2act(f.z);
+        h[3] = float2act(f.w);
         reinterpret_cast<uint2*>(out)[idx] = p;
     }
     if (blockIdx.x == 0 && threadIdx.x < 4) {
         size_t tail = (vec_n << 2) + threadIdx.x;
-        if (tail < n) out[tail] = __float2half(in[tail]);
+        if (tail < n) out[tail] = float2act(in[tail]);
     }
 }
 
-__global__ void fp32_to_fp16(const float* in, __half* out, size_t n) {
+__global__ void fp32_to_fp16(const float* in, act_t* out, size_t n) {
     size_t i = (size_t)blockIdx.x * blockDim.x + threadIdx.x;
-    if (i < n) out[i] = __float2half(in[i]);
+    if (i < n) out[i] = float2act(in[i]);
 }
 
-void fp32_to_fp16_kernel(const float* in, __half* out, size_t n, cudaStream_t stream) {
+void fp32_to_fp16_kernel(const float* in, act_t* out, size_t n, cudaStream_t stream) {
     if (n == 0) return;
     int block = 256;
     if ((((uintptr_t)in & 15) == 0) && (((uintptr_t)out & 7) == 0) && n >= 4) {
@@ -1617,33 +1640,33 @@ void fp32_to_fp16_kernel(const float* in, __half* out, size_t n, cudaStream_t st
 // =============================================================================
 // Element-wise kernels (Vectorized uint4 + tail)
 // =============================================================================
-__global__ void add_fp16_vec8_kernel(const __half* __restrict__ a, const __half* __restrict__ b,
-                                     __half* __restrict__ out, size_t n) {
+__global__ void add_fp16_vec8_kernel(const act_t* __restrict__ a, const act_t* __restrict__ b,
+                                     act_t* __restrict__ out, size_t n) {
     size_t vec_n = n >> 3;
     size_t idx = (size_t)blockIdx.x * blockDim.x + threadIdx.x;
     if (idx < vec_n) {
         uint4 ap = __ldg(&reinterpret_cast<const uint4*>(a)[idx]);
         uint4 bp = __ldg(&reinterpret_cast<const uint4*>(b)[idx]);
         uint4 op;
-        const __half* ah = reinterpret_cast<const __half*>(&ap);
-        const __half* bh = reinterpret_cast<const __half*>(&bp);
-        __half*       oh = reinterpret_cast<__half*>(&op);
+        const act_t* ah = reinterpret_cast<const act_t*>(&ap);
+        const act_t* bh = reinterpret_cast<const act_t*>(&bp);
+        act_t*       oh = reinterpret_cast<act_t*>(&op);
         #pragma unroll
-        for (int k = 0; k < 8; k++) oh[k] = __hadd(ah[k], bh[k]);
+        for (int k = 0; k < 8; k++) oh[k] = act_add(ah[k], bh[k]);
         reinterpret_cast<uint4*>(out)[idx] = op;
     }
     if (blockIdx.x == 0 && threadIdx.x < 8) {
         size_t tail = (vec_n << 3) + threadIdx.x;
-        if (tail < n) out[tail] = __hadd(a[tail], b[tail]);
+        if (tail < n) out[tail] = act_add(a[tail], b[tail]);
     }
 }
 
-__global__ void add_fp16(const __half* a, const __half* b, __half* out, size_t n) {
+__global__ void add_fp16(const act_t* a, const act_t* b, act_t* out, size_t n) {
     size_t i = (size_t)blockIdx.x * blockDim.x + threadIdx.x;
-    if (i < n) out[i] = __hadd(a[i], b[i]);
+    if (i < n) out[i] = act_add(a[i], b[i]);
 }
 
-void elementwise_add_fp16(const __half* a, const __half* b, __half* out, size_t n, cudaStream_t stream) {
+void elementwise_add_fp16(const act_t* a, const act_t* b, act_t* out, size_t n, cudaStream_t stream) {
     if (n == 0) return;
     int block = 256;
     if (((((uintptr_t)a | (uintptr_t)b | (uintptr_t)out) & 15) == 0) && n >= 8) {
@@ -1657,33 +1680,33 @@ void elementwise_add_fp16(const __half* a, const __half* b, __half* out, size_t 
     }
 }
 
-__global__ void mul_fp16_vec8_kernel(const __half* __restrict__ a, const __half* __restrict__ b,
-                                     __half* __restrict__ out, size_t n) {
+__global__ void mul_fp16_vec8_kernel(const act_t* __restrict__ a, const act_t* __restrict__ b,
+                                     act_t* __restrict__ out, size_t n) {
     size_t vec_n = n >> 3;
     size_t idx = (size_t)blockIdx.x * blockDim.x + threadIdx.x;
     if (idx < vec_n) {
         uint4 ap = __ldg(&reinterpret_cast<const uint4*>(a)[idx]);
         uint4 bp = __ldg(&reinterpret_cast<const uint4*>(b)[idx]);
         uint4 op;
-        const __half* ah = reinterpret_cast<const __half*>(&ap);
-        const __half* bh = reinterpret_cast<const __half*>(&bp);
-        __half*       oh = reinterpret_cast<__half*>(&op);
+        const act_t* ah = reinterpret_cast<const act_t*>(&ap);
+        const act_t* bh = reinterpret_cast<const act_t*>(&bp);
+        act_t*       oh = reinterpret_cast<act_t*>(&op);
         #pragma unroll
-        for (int k = 0; k < 8; k++) oh[k] = __hmul(ah[k], bh[k]);
+        for (int k = 0; k < 8; k++) oh[k] = act_mul(ah[k], bh[k]);
         reinterpret_cast<uint4*>(out)[idx] = op;
     }
     if (blockIdx.x == 0 && threadIdx.x < 8) {
         size_t tail = (vec_n << 3) + threadIdx.x;
-        if (tail < n) out[tail] = __hmul(a[tail], b[tail]);
+        if (tail < n) out[tail] = act_mul(a[tail], b[tail]);
     }
 }
 
-__global__ void mul_fp16(const __half* a, const __half* b, __half* out, size_t n) {
+__global__ void mul_fp16(const act_t* a, const act_t* b, act_t* out, size_t n) {
     size_t i = (size_t)blockIdx.x * blockDim.x + threadIdx.x;
-    if (i < n) out[i] = __hmul(a[i], b[i]);
+    if (i < n) out[i] = act_mul(a[i], b[i]);
 }
 
-void elementwise_mul_fp16(const __half* a, const __half* b, __half* out, size_t n, cudaStream_t stream) {
+void elementwise_mul_fp16(const act_t* a, const act_t* b, act_t* out, size_t n, cudaStream_t stream) {
     if (n == 0) return;
     int block = 256;
     if (((((uintptr_t)a | (uintptr_t)b | (uintptr_t)out) & 15) == 0) && n >= 8) {
@@ -1697,12 +1720,12 @@ void elementwise_mul_fp16(const __half* a, const __half* b, __half* out, size_t 
     }
 }
 
-__global__ void sqrt_fp16(const __half* in, __half* out, size_t n) {
+__global__ void sqrt_fp16(const act_t* in, act_t* out, size_t n) {
     size_t i = (size_t)blockIdx.x * blockDim.x + threadIdx.x;
-    if (i < n) out[i] = hsqrt(in[i]);
+    if (i < n) out[i] = act_sqrt(in[i]);
 }
 
-void elementwise_sqrt_fp16(const __half* in, __half* out, size_t n, cudaStream_t stream) {
+void elementwise_sqrt_fp16(const act_t* in, act_t* out, size_t n, cudaStream_t stream) {
     if (n == 0) return;
     int block = 256;
     int grid = (int)((n + block - 1) / block);
@@ -1713,9 +1736,9 @@ void elementwise_sqrt_fp16(const __half* in, __half* out, size_t n, cudaStream_t
 // Embedding gather (Warp-per-token vectorized uint4 coalesced loads/stores)
 // =============================================================================
 __global__ void embedding_gather_vec8_kernel(
-    const __half* __restrict__ embed,
+    const act_t* __restrict__ embed,
     const int*    __restrict__ ids,
-    __half*       __restrict__ out,
+    act_t*       __restrict__ out,
     int N, int D, int V)
 {
     const int tok_idx = (blockIdx.x * blockDim.x + threadIdx.x) >> 5;
@@ -1735,9 +1758,9 @@ __global__ void embedding_gather_vec8_kernel(
 }
 
 __global__ void embedding_gather_warp_scalar_kernel(
-    const __half* __restrict__ embed,
+    const act_t* __restrict__ embed,
     const int*    __restrict__ ids,
-    __half*       __restrict__ out,
+    act_t*       __restrict__ out,
     int N, int D, int V)
 {
     const int tok_idx = (blockIdx.x * blockDim.x + threadIdx.x) >> 5;
@@ -1747,16 +1770,16 @@ __global__ void embedding_gather_warp_scalar_kernel(
     int token_id = __ldg(&ids[tok_idx]);
     if (token_id < 0 || token_id >= V) token_id = 0;
 
-    const __half* row     = embed + (size_t)token_id * D;
-    __half*       out_row = out   + (size_t)tok_idx  * D;
+    const act_t* row     = embed + (size_t)token_id * D;
+    act_t*       out_row = out   + (size_t)tok_idx  * D;
     for (int d = lane; d < D; d += 32) {
         out_row[d] = __ldg(&row[d]);
     }
 }
 
 void embedding_gather_forward(
-    const __half* embed, const int* token_ids,
-    __half* out, int B, int S, int D, int V,
+    const act_t* embed, const int* token_ids,
+    act_t* out, int B, int S, int D, int V,
     cudaStream_t stream)
 {
     int N = B * S;

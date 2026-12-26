@@ -37,6 +37,7 @@ add_library(cuda_backend STATIC
     cuda_context.cu
     cuda_kernels.cu
     cuda_ops.cu
+    cuda_fp8.cu
     cuda_monitor.cu
     cuda_autograd.cu
 )
@@ -56,6 +57,15 @@ target_link_libraries(cuda_backend PUBLIC
     CUDA::cublas
     ${CUDNN_LIB}
 )
+
+if(TARGET CUDA::cublasLt)
+    target_link_libraries(cuda_backend PUBLIC CUDA::cublasLt)
+else()
+    find_library(CUBLASLT_LIB cublasLt HINTS ${CUDAToolkit_LIBRARY_DIR})
+    if(CUBLASLT_LIB)
+        target_link_libraries(cuda_backend PUBLIC ${CUBLASLT_LIB})
+    endif()
+endif()
 
 if(NVML_LIB)
     target_link_libraries(cuda_backend PUBLIC ${NVML_LIB})

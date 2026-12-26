@@ -41,6 +41,7 @@
 #include "transformer/safetensors.h"
 #include "transformer/train_step.cuh"
 #include "transformer/adamw_cuda.cuh"
+#include "transformer/muon_cuda.cuh"
 #include "cuda/ce_embed_kernels.cuh"
 
 #ifdef USE_DDP
@@ -66,21 +67,29 @@ static int   N_KV_HEADS  = 7;
 static int   D_HEAD      = 64;
 static int   FFN_DIM     = 4864;
 static int   MODEL_VOCAB = 65536;
-static int   MAX_SEQ_LEN = 2048;
-static float ROPE_THETA  = 500000.0f;
-static bool  QK_NORM     = true;
+static int   MAX_SEQ_LEN       = 32768;
+static float ROPE_THETA        = 500000.0f;
+static float ROPE_THETA_GLOBAL = 500000.0f;
+static float ROPE_THETA_LOCAL  = 10000.0f;
+static int   SWA_WINDOW        = 2048;
+static int   GLOBAL_ATTN_EVERY = 4;
+static bool  QK_NORM           = true;
 
 static void sync_arch() {
-    D_MODEL     = (int)g_arch.d_model;
-    N_LAYERS    = (int)g_arch.n_layers;
-    N_Q_HEADS   = (int)g_arch.n_q_heads;
-    N_KV_HEADS  = (int)g_arch.n_kv_heads;
-    D_HEAD      = (int)g_arch.d_head;
-    FFN_DIM     = (int)g_arch.ffn_dim;
-    MODEL_VOCAB = (int)g_arch.vocab_size;
-    MAX_SEQ_LEN = (int)g_arch.max_seq_len;
-    ROPE_THETA  = g_arch.rope_theta;
-    QK_NORM     = g_arch.qk_norm;
+    D_MODEL           = (int)g_arch.d_model;
+    N_LAYERS          = (int)g_arch.n_layers;
+    N_Q_HEADS         = (int)g_arch.n_q_heads;
+    N_KV_HEADS        = (int)g_arch.n_kv_heads;
+    D_HEAD            = (int)g_arch.d_head;
+    FFN_DIM           = (int)g_arch.ffn_dim;
+    MODEL_VOCAB       = (int)g_arch.vocab_size;
+    MAX_SEQ_LEN       = (int)g_arch.max_seq_len;
+    ROPE_THETA_GLOBAL = g_arch.rope_theta_global;
+    ROPE_THETA        = ROPE_THETA_GLOBAL;
+    ROPE_THETA_LOCAL  = g_arch.rope_theta_local;
+    SWA_WINDOW        = (int)g_arch.swa_window;
+    GLOBAL_ATTN_EVERY = (int)g_arch.global_attn_every;
+    QK_NORM           = g_arch.qk_norm;
 }
 
 // ─── CLI config ────────────────────────────────────────────────────────────
@@ -88,13 +97,37 @@ static std::string g_data_dir       = "data/corpus_pretrain_v8";
 static std::string g_checkpoint_dir = "checkpoints";
 static std::string g_vocab_dir      = "vocab_9";
 static std::string g_bpe_path       = "";  // empty = use vocab_dir text format
-static std::string g_optimizer      = "adamw";
+static std::string g_optimizer      = "adamw"; // "adamw" or "muon" (Muon 2D + AdamW 1D/embed)
+static float g_muon_beta            = 0.95f;   // Muon Nesterov momentum beta
+static float g_muon_lr_mult         = 1.0f;    // Muon LR multiplier vs --lr (Moonlight scaling aligns at 1.0)
+static int   g_muon_ns_steps        = 5;       // Quintic Newton-Schulz iterations
+static std::string g_lr_schedule    = "cosine";// "cosine" or "wsd" (Warmup-Stable-Decay)
+static std::string g_wsd_decay_shape = "sqrt"; // "sqrt" (1-sqrt(p)), "cosine", or "linear"
+static uint64_t g_wsd_warmup_tokens = 0;       // 0 = auto (min(2%, 1.5B) for WSD; min(1%, 20M) for cosine)
+static uint64_t g_wsd_decay_tokens  = 0;       // 0 = auto (10% of total for WSD)
+static float g_min_lr_override      = -1.0f;   // <0 = auto (0.0 for WSD, 0.1*g_lr for cosine)
+static std::string g_curriculum_spec = "";     // "" = legacy single/2-phase; "100b" preset; or "seq:toks[@theta],..."
 static uint64_t g_max_tokens        = 2'000'000'000ULL;
+static bool g_max_tokens_explicit   = false;
 // Preserve the old cosine phase when extending the 10B run. Persist the
 // first extension point so subsequent resumes follow the same curve.
 static uint64_t g_extension_anchor = 0;
 static int g_batch_size             = 8;   // T4 16GB fits 8 easily for 100M
 static int g_max_seq                = 2048;  // constant 2048 (no curriculum)
+static int g_grad_accum             = 1;     // micro-batches per optimizer step (overridden if g_global_batch_tokens > 0)
+static uint64_t g_global_batch_tokens = 0;   // 0 = use --grad_accum; >0 = auto-compute grad_accum to hold global batch constant
+static int g_ce_chunk_size          = 2048;  // chunk size for LM-head + fused CE (0 = unchunked)
+static float g_z_loss_coeff         = 1e-4f; // PaLM/Gemma Z-loss coeff (0.0f = disabled)
+static bool g_doc_mask              = true;  // intra-document attention mask + RoPE position reset at doc boundaries
+static bool g_use_fp8               = false; // enable FP8 cuBLASLt GEMM on the 7 hidden linear projections/layer (sm_89+)
+static bool g_fp8_fast_accum        = false; // optional CUBLASLT_MATMUL_DESC_FAST_ACCUM (false = full FP32 accum)
+enum class GradCkptMode { Off, On, Auto };
+static GradCkptMode g_grad_ckpt     = GradCkptMode::Auto;
+static const char* grad_ckpt_mode_name(GradCkptMode m) {
+    if (m == GradCkptMode::On)  return "on";
+    if (m == GradCkptMode::Off) return "off";
+    return "auto";
+}
 static bool g_resume                = false;
 static bool g_use_ddp               = false;
 static int  g_num_gpus              = 0;    // 0 = auto-detect
@@ -139,7 +172,11 @@ static float g_grad_clip   = 0.5f;
 // ~4.5e-6 — i.e. ~99.6% of the gradient silently flushes to zero. Default is
 // therefore 4096, which puts the threshold at ~1.3e-7 and preserves the signal.
 // Do not lower this without re-deriving the bound above.
-static float g_loss_scale  = 4096.0f;
+#ifdef USE_BF16
+static float g_loss_scale  = 1.0f;    // BF16 has full FP32 exponent range -> loss scaling unnecessary
+#else
+static float g_loss_scale  = 4096.0f; // FP16 dynamic loss scaling (keeps softmax grads > subnormal floor)
+#endif
 // Identifies which tokenizer produced the ids a checkpoint was trained on.
 static uint64_t g_tok_fingerprint = 0;
 
@@ -240,17 +277,87 @@ static std::string fmt_bar(double frac, int width = 20) {
     return b;
 }
 
+// ─── Parse human-readable token counts (e.g. 100B, 1.5B, 250M, 500K) ───────
+static uint64_t parse_token_count(const std::string& raw) {
+    if (raw.empty()) return 0;
+    std::string s = raw;
+    double mult = 1.0;
+    char last = s.back();
+    if (last == 'k' || last == 'K')      { mult = 1e3;  s.pop_back(); }
+    else if (last == 'm' || last == 'M') { mult = 1e6;  s.pop_back(); }
+    else if (last == 'b' || last == 'B') { mult = 1e9;  s.pop_back(); }
+    else if (last == 't' || last == 'T') { mult = 1e12; s.pop_back(); }
+    double val = std::stod(s);
+    if (val <= 0.0) return 0;
+    return (uint64_t)(val * mult + 0.5);
+}
+
 // ─── Phase configuration (curriculum learning) ─────────────────────────────
 struct PhaseConfig {
     int seq_len;
     uint64_t tokens;
+    float rope_theta_global = 0.0f; // 0 = keep current ROPE_THETA_GLOBAL
+    std::string label;
 };
 
 static std::vector<PhaseConfig> compute_phases(uint64_t total_tokens) {
-    // Automatic long-context extension trigger:
-    // By default, when total_tokens > 9B and --seq < 2048, train at --seq up to
-    // 9.0B tokens, then seamlessly switch to seq=2048 for the remainder (9B -> end).
-    // Override via TW_SEQ_SWITCH_TOKENS (0 = disable) and TW_SEQ_SWITCH_LEN.
+    if (!g_curriculum_spec.empty()) {
+        std::vector<PhaseConfig> out;
+        if (g_curriculum_spec == "100b" || g_curriculum_spec == "100B") {
+            // Approved 100B Muon+WSD curriculum (quality equiv ~150B AdamW):
+            //   72B@4K -> 10B@8K -> 6B@16K -> 4B@32K (theta->1M) -> 6B@4K anneal -> 2B@32K anneal
+            out = {
+                { 4096, 72'000'000'000ULL,  500000.0f, "base_4k"   },
+                { 8192, 10'000'000'000ULL,  500000.0f, "mid_8k"    },
+                {16384,  6'000'000'000ULL,  750000.0f, "long_16k"  },
+                {32768,  4'000'000'000ULL, 1000000.0f, "long_32k"  },
+                { 4096,  6'000'000'000ULL, 1000000.0f, "anneal_4k" },
+                {32768,  2'000'000'000ULL, 1000000.0f, "anneal_32k"},
+            };
+        } else {
+            // Parse comma-separated "seq:tokens[@theta]" entries
+            size_t start = 0;
+            int idx = 0;
+            while (start < g_curriculum_spec.size()) {
+                size_t comma = g_curriculum_spec.find(',', start);
+                std::string tok = (comma == std::string::npos)
+                                ? g_curriculum_spec.substr(start)
+                                : g_curriculum_spec.substr(start, comma - start);
+                start = (comma == std::string::npos) ? g_curriculum_spec.size() : (comma + 1);
+                if (tok.empty()) continue;
+                size_t colon = tok.find(':');
+                if (colon == std::string::npos) {
+                    fprintf(stderr, "[ERR] Invalid --curriculum entry '%s' (expected seq:tokens[@theta])\n",
+                            tok.c_str());
+                    std::exit(1);
+                }
+                int seq_val = std::stoi(tok.substr(0, colon));
+                std::string rest = tok.substr(colon + 1);
+                float theta_val = 0.0f;
+                size_t at_pos = rest.find('@');
+                if (at_pos != std::string::npos) {
+                    theta_val = std::stof(rest.substr(at_pos + 1));
+                    rest = rest.substr(0, at_pos);
+                }
+                uint64_t tok_val = parse_token_count(rest);
+                if (seq_val <= 0 || tok_val == 0) {
+                    fprintf(stderr, "[ERR] Invalid --curriculum values in '%s'\n", tok.c_str());
+                    std::exit(1);
+                }
+                out.push_back({seq_val, tok_val, theta_val, "p" + std::to_string(++idx)});
+            }
+        }
+        for (auto& p : out) {
+            if (p.seq_len > MAX_SEQ_LEN) {
+                fprintf(stderr, "[ERR] Curriculum seq_len=%d exceeds max_seq_len=%d in arch config\n",
+                        p.seq_len, MAX_SEQ_LEN);
+                std::exit(1);
+            }
+        }
+        if (!out.empty()) return out;
+    }
+
+    // Automatic long-context extension trigger (legacy fallback when --curriculum is not set):
     uint64_t switch_tokens = 9'000'000'000ULL;
     if (const char* env_tok = std::getenv("TW_SEQ_SWITCH_TOKENS"); env_tok && *env_tok) {
         switch_tokens = std::strtoull(env_tok, nullptr, 10);
@@ -263,21 +370,25 @@ static std::vector<PhaseConfig> compute_phases(uint64_t total_tokens) {
 
     if (switch_tokens > 0 && total_tokens > switch_tokens && g_max_seq < switch_seq) {
         return {
-            {g_max_seq, switch_tokens},
-            {switch_seq, total_tokens - switch_tokens}
+            {g_max_seq, switch_tokens, 0.0f, "p1"},
+            {switch_seq, total_tokens - switch_tokens, 0.0f, "p2"}
         };
     }
-    return {{g_max_seq, total_tokens}};
+    return {{g_max_seq, total_tokens, 0.0f, "p1"}};
+}
+
+const PhaseConfig& get_phase_for_tokens(uint64_t processed, const std::vector<PhaseConfig>& phases) {
+    uint64_t cum = 0;
+    for (const auto& p : phases) {
+        cum += p.tokens;
+        if (processed < cum) return p;
+    }
+    return phases.back();
 }
 
 uint64_t get_seq_len_for_tokens(uint64_t processed, const std::vector<PhaseConfig>& phases) {
     if (phases.empty()) return 256;
-    uint64_t cum = 0;
-    for (auto& p : phases) {
-        cum += p.tokens;
-        if (processed < cum) return p.seq_len;
-    }
-    return phases.back().seq_len;
+    return (uint64_t)get_phase_for_tokens(processed, phases).seq_len;
 }
 
 size_t get_phase_idx_for_tokens(uint64_t processed, const std::vector<PhaseConfig>& phases) {
@@ -288,6 +399,33 @@ size_t get_phase_idx_for_tokens(uint64_t processed, const std::vector<PhaseConfi
         if (processed < cum) return i;
     }
     return phases.size() - 1;
+}
+
+// ─── WSD (Warmup-Stable-Decay) LR schedule (TOKEN-based, hardware-invariant) ─
+//   [0, W)         : linear warmup 0 -> max_lr
+//   [W, T - D)     : constant plateau at max_lr (branch/eval/anneal at any milestone!)
+//   [T - D, T]     : rapid decay max_lr -> min_lr (1 - sqrt(p), cosine, or linear)
+static float wsd_lr_tokens(uint64_t tokens_done, uint64_t warmup_tokens,
+                           uint64_t decay_tokens, float max_lr, float min_lr,
+                           uint64_t total_tokens, const std::string& decay_shape)
+{
+    if (warmup_tokens > 0 && tokens_done < warmup_tokens)
+        return max_lr * (float)tokens_done / (float)warmup_tokens;
+    if (total_tokens <= warmup_tokens) return min_lr;
+    uint64_t decay_start = (decay_tokens < total_tokens) ? (total_tokens - decay_tokens) : warmup_tokens;
+    if (decay_start < warmup_tokens) decay_start = warmup_tokens;
+    if (tokens_done < decay_start) return max_lr;
+    if (decay_tokens == 0 || tokens_done >= total_tokens) return min_lr;
+
+    float p = (float)(tokens_done - decay_start) / (float)(total_tokens - decay_start);
+    if (p < 0.0f) p = 0.0f;
+    if (p > 1.0f) p = 1.0f;
+
+    float factor = 0.0f;
+    if (decay_shape == "cosine")      factor = 0.5f * (1.0f + cosf((float)M_PI * p));
+    else if (decay_shape == "linear") factor = 1.0f - p;
+    else                              factor = 1.0f - sqrtf(p); // default: 1 - sqrt(p)
+    return min_lr + (max_lr - min_lr) * factor;
 }
 
 // ─── Cosine LR schedule with warmup (TOKEN-based) ─────────────────────────
@@ -365,27 +503,9 @@ void run_eval(const std::string& ckpt_dir,
                     tokens_done, step, ema_loss_val, ema_local_min_val, lr_decay_val,
                     "");  // no suffix → saves as ckpt_pretrain.safetensors in tmp_dir
 
-    // Write a temp config.json for the infer binary
+    // Write a temp config.json for the infer binary (includes SWA, dual-RoPE, QK-Norm)
     std::string cfg_path = tmp_dir + "/config_eval.json";
-    {
-        std::ofstream cf(cfg_path);
-        cf << "{\n";
-        cf << "  \"vocab_size\": " << MODEL_VOCAB << ",\n";
-        cf << "  \"d_model\": " << D_MODEL << ",\n";
-        cf << "  \"n_layers\": " << N_LAYERS << ",\n";
-        cf << "  \"n_q_heads\": " << N_Q_HEADS << ",\n";
-        cf << "  \"n_kv_heads\": " << N_KV_HEADS << ",\n";
-        cf << "  \"d_head\": " << D_HEAD << ",\n";
-        cf << "  \"ffn_dim\": " << FFN_DIM << ",\n";
-        cf << "  \"max_seq_len\": " << MAX_SEQ_LEN << ",\n";
-        cf << "  \"rope_theta\": " << ROPE_THETA << ",\n";
-        cf << "  \"weight_tying\": true,\n";
-        cf << "  \"pad_token_id\": " << g_arch.pad_token_id << ",\n";
-        cf << "  \"eos_token_id\": " << g_arch.eos_token_id << ",\n";
-        cf << "  \"bos_token_id\": " << g_arch.bos_token_id << "\n";
-        cf << "}\n";
-        cf.close();
-    }
+    g_arch.save(cfg_path);
 
     std::string model_path = tmp_dir + "/ckpt_pretrain.safetensors";
     std::string vocab_path = g_vocab_dir;
@@ -562,7 +682,7 @@ void save_checkpoint(const std::string& dir,
     // IMPORTANT: SafeTensorsWriter stores only POINTERS to the tensor data and
     // writes them lazily in finalize(). So every host buffer must stay alive
     // until finalize() is called. We keep them all in this persistent vector.
-    std::vector<std::vector<__half>> host_bufs;
+    std::vector<std::vector<act_t>> host_bufs;
     host_bufs.reserve(1 + N_LAYERS * ts::kLayerParams + 1);
 
     // Embedding [V, D]
@@ -570,7 +690,7 @@ void save_checkpoint(const std::string& dir,
         host_bufs.emplace_back(params[0].numel());
         auto& host = host_bufs.back();
         cudaMemcpy(host.data(), params[0].data, params[0].nbytes, cudaMemcpyDeviceToHost);
-        w.add_tensor("embed.weight", STDtype::F16,
+        w.add_tensor("embed.weight", kActSTDtype,
                      {(uint32_t)params[0].shape[0], (uint32_t)params[0].shape[1]}, host.data());
     }
 
@@ -587,9 +707,9 @@ void save_checkpoint(const std::string& dir,
             cudaMemcpy(host.data(), p.data, p.nbytes, cudaMemcpyDeviceToHost);
             std::string tname = "layer." + std::to_string(l) + "." + layer_param_names[i] + ".weight";
             if (p.ndim == 1)
-                w.add_tensor(tname, STDtype::F16, {(uint32_t)p.numel()}, host.data());
+                w.add_tensor(tname, kActSTDtype, {(uint32_t)p.numel()}, host.data());
             else
-                w.add_tensor(tname, STDtype::F16,
+                w.add_tensor(tname, kActSTDtype,
                              {(uint32_t)p.shape[0], (uint32_t)p.shape[1]}, host.data());
         }
     }
@@ -600,7 +720,7 @@ void save_checkpoint(const std::string& dir,
         host_bufs.emplace_back(p.numel());
         auto& host = host_bufs.back();
         cudaMemcpy(host.data(), p.data, p.nbytes, cudaMemcpyDeviceToHost);
-        w.add_tensor("final_rms.weight", STDtype::F16, {(uint32_t)p.numel()}, host.data());
+        w.add_tensor("final_rms.weight", kActSTDtype, {(uint32_t)p.numel()}, host.data());
     }
     w.finalize(model_path);
 
@@ -611,6 +731,7 @@ void save_checkpoint(const std::string& dir,
         optim_bufs.reserve(params.size() * 3);
 
         auto save_f32_tensor = [&](const cuda::CudaTensor& t, const std::string& name) {
+            if (!t.data || t.numel() == 0) return; // Muon 2D params have no `v` buffer
             optim_bufs.emplace_back(t.numel());
             auto& hbuf = optim_bufs.back();
             cudaMemcpy(hbuf.data(), t.data, t.numel() * sizeof(float), cudaMemcpyDeviceToHost);
@@ -671,6 +792,8 @@ void save_checkpoint(const std::string& dir,
         // The scaler adjusts this at runtime, so the CLI value is only a seed.
         ss << "loss_scale=" << g_loss_scale << "\n";
         ss << "tok_fingerprint=" << g_tok_fingerprint << "\n";
+        ss << "optimizer=" << g_optimizer << "\n";
+        ss << "rope_theta_global=" << ROPE_THETA_GLOBAL << "\n";
 
         const std::string state_tmp = state_path + ".tmp";
         bool committed = false;
@@ -705,16 +828,18 @@ struct RoPETables {
     int max_seq, half_dim;
 
     void init(int max_seq_len, int d_head, float theta) {
+        if (cos_dev) { cudaFree(cos_dev); cos_dev = nullptr; }
+        if (sin_dev) { cudaFree(sin_dev); sin_dev = nullptr; }
         max_seq = max_seq_len;
         half_dim = d_head / 2;
-        cos_host.resize(max_seq * half_dim);
-        sin_host.resize(max_seq * half_dim);
+        cos_host.resize((size_t)max_seq * half_dim);
+        sin_host.resize((size_t)max_seq * half_dim);
 
         for (int pos = 0; pos < max_seq; pos++) {
             for (int j = 0; j < half_dim; j++) {
-                float freq = pos / powf(theta, 2.0f * j / d_head);
-                cos_host[pos * half_dim + j] = cosf(freq);
-                sin_host[pos * half_dim + j] = sinf(freq);
+                float freq = (float)pos / powf(theta, 2.0f * j / d_head);
+                cos_host[(size_t)pos * half_dim + j] = cosf(freq);
+                sin_host[(size_t)pos * half_dim + j] = sinf(freq);
             }
         }
 
@@ -740,20 +865,20 @@ std::vector<cuda::CudaTensor> init_params() {
 
     auto make_weight = [&](int64_t rows, int64_t cols, float stddev) {
         size_t n = (size_t)(rows * cols);
-        std::vector<__half> host_fp16(n);
+        std::vector<act_t> host_fp16(n);
         for (size_t i = 0; i < n; i++)
-            host_fp16[i] = __float2half(norm(rng) * stddev);
+            host_fp16[i] = float2act(norm(rng) * stddev);
 
-        cuda::CudaTensor t({rows, cols}, cuda::DType::FP16);
-        cudaMemcpy(t.data, host_fp16.data(), n * sizeof(__half), cudaMemcpyHostToDevice);
+        cuda::CudaTensor t({rows, cols}, cuda::kActDType);
+        cudaMemcpy(t.data, host_fp16.data(), n * sizeof(act_t), cudaMemcpyHostToDevice);
         return t;
     };
 
     auto make_ones = [](int64_t d) {
-        std::vector<__half> host(d);
-        for (int64_t i = 0; i < d; i++) host[i] = __float2half(1.0f);
-        cuda::CudaTensor t({d}, cuda::DType::FP16);
-        cudaMemcpy(t.data, host.data(), d * sizeof(__half), cudaMemcpyHostToDevice);
+        std::vector<act_t> host(d);
+        for (int64_t i = 0; i < d; i++) host[i] = float2act(1.0f);
+        cuda::CudaTensor t({d}, cuda::kActDType);
+        cudaMemcpy(t.data, host.data(), d * sizeof(act_t), cudaMemcpyHostToDevice);
         return t;
     };
 
@@ -782,8 +907,8 @@ std::vector<cuda::CudaTensor> init_params() {
 
     size_t total_params = 0;
     for (auto& t : p) total_params += t.numel();
-    printf("[INIT] %zu tensors | %.1fM parameters (FP16)\n",
-           p.size(), total_params / 1e6);
+    printf("[INIT] %zu tensors | %.1fM parameters (%s)\n",
+           p.size(), total_params / 1e6, ACT_DTYPE_NAME);
     return p;
 }
 
@@ -805,9 +930,56 @@ int main(int argc, char** argv) {
         else if (arg == "--arch_config" && i+1 < argc) g_arch_config = argv[++i];
         else if (arg == "--vocab_dir" && i+1 < argc)  g_vocab_dir = argv[++i];
         else if (arg == "--bpe" && i+1 < argc)        g_bpe_path = argv[++i];
-        else if (arg == "--max_tokens" && i+1 < argc) g_max_tokens = std::stoull(argv[++i]);
+        else if (arg == "--max_tokens" && i+1 < argc) {
+            g_max_tokens = parse_token_count(argv[++i]);
+            g_max_tokens_explicit = true;
+        }
+        else if (arg == "--optimizer" && i+1 < argc) {
+            g_optimizer = argv[++i];
+            if (g_optimizer != "adamw" && g_optimizer != "muon") {
+                fprintf(stderr, "[ERR] --optimizer must be 'adamw' or 'muon'\n");
+                return 1;
+            }
+        }
+        else if (arg == "--muon_beta" && i+1 < argc)     g_muon_beta = std::stof(argv[++i]);
+        else if (arg == "--muon_lr_mult" && i+1 < argc)  g_muon_lr_mult = std::stof(argv[++i]);
+        else if (arg == "--muon_ns_steps" && i+1 < argc) g_muon_ns_steps = std::max(1, std::stoi(argv[++i]));
+        else if (arg == "--lr_schedule" && i+1 < argc) {
+            g_lr_schedule = argv[++i];
+            if (g_lr_schedule != "cosine" && g_lr_schedule != "wsd") {
+                fprintf(stderr, "[ERR] --lr_schedule must be 'cosine' or 'wsd'\n");
+                return 1;
+            }
+        }
+        else if (arg == "--wsd_warmup_tokens" && i+1 < argc) g_wsd_warmup_tokens = parse_token_count(argv[++i]);
+        else if (arg == "--wsd_decay_tokens" && i+1 < argc)  g_wsd_decay_tokens  = parse_token_count(argv[++i]);
+        else if (arg == "--wsd_decay_shape" && i+1 < argc) {
+            g_wsd_decay_shape = argv[++i];
+            if (g_wsd_decay_shape != "sqrt" && g_wsd_decay_shape != "cosine" && g_wsd_decay_shape != "linear") {
+                fprintf(stderr, "[ERR] --wsd_decay_shape must be 'sqrt', 'cosine', or 'linear'\n");
+                return 1;
+            }
+        }
+        else if (arg == "--min_lr" && i+1 < argc)        g_min_lr_override = std::max(0.0f, std::stof(argv[++i]));
+        else if (arg == "--curriculum" && i+1 < argc)    g_curriculum_spec = argv[++i];
         else if (arg == "--batch_size" && i+1 < argc) g_batch_size = std::stoi(argv[++i]);
         else if ((arg == "--seq" || arg == "--max_seq") && i+1 < argc) g_max_seq = std::stoi(argv[++i]);
+        else if (arg == "--grad_accum" && i+1 < argc) g_grad_accum = std::max(1, std::stoi(argv[++i]));
+        else if (arg == "--global_batch_tokens" && i+1 < argc) g_global_batch_tokens = std::stoull(argv[++i]);
+        else if (arg == "--ce_chunk_size" && i+1 < argc) g_ce_chunk_size = std::max(0, std::stoi(argv[++i]));
+        else if (arg == "--z_loss" && i+1 < argc)     g_z_loss_coeff = std::max(0.0f, std::stof(argv[++i]));
+        else if (arg == "--no_doc_mask")              g_doc_mask = false;
+        else if (arg == "--doc_mask")                 g_doc_mask = true;
+        else if (arg == "--fp8")                      g_use_fp8 = true;
+        else if (arg == "--no_fp8")                   g_use_fp8 = false;
+        else if (arg == "--fp8_fast_accum")           g_fp8_fast_accum = true;
+        else if (arg == "--grad_ckpt" && i+1 < argc) {
+            std::string cm = argv[++i];
+            if (cm == "off")       g_grad_ckpt = GradCkptMode::Off;
+            else if (cm == "on")   g_grad_ckpt = GradCkptMode::On;
+            else if (cm == "auto") g_grad_ckpt = GradCkptMode::Auto;
+            else { fprintf(stderr, "[ERR] --grad_ckpt must be 'off', 'on', or 'auto'\n"); return 1; }
+        }
         else if (arg == "--lr" && i+1 < argc)         g_lr = std::stof(argv[++i]);
         else if (arg == "--grad_clip" && i+1 < argc) g_grad_clip = std::stof(argv[++i]);
         else if (arg == "--safety" && i+1 < argc) {
@@ -836,9 +1008,27 @@ int main(int argc, char** argv) {
             printf("  --arch_config <path>      Architecture JSON [built-in 492M]\n");
             printf("  --vocab_dir <path>        Vocab directory [vocab_9]\n");
             printf("  --bpe <path>              BPE binary model path (optional)\n");
-            printf("  --max_tokens <N>          Token budget [9B]\n");
+            printf("  --max_tokens <N>          Token budget (supports K/M/B, e.g. 100B) [2B]\n");
+            printf("  --optimizer <name>        Optimizer: 'adamw' or 'muon' (Muon 2D + AdamW 1D/embed) [adamw]\n");
+            printf("  --muon_beta <float>       Muon Nesterov momentum beta [0.95]\n");
+            printf("  --muon_lr_mult <float>    Muon LR multiplier vs --lr [1.0]\n");
+            printf("  --muon_ns_steps <N>       Muon Newton-Schulz iterations [5]\n");
+            printf("  --lr_schedule <name>      LR schedule: 'cosine' or 'wsd' (Warmup-Stable-Decay) [cosine]\n");
+            printf("  --wsd_warmup_tokens <N>   WSD warmup tokens (supports K/M/B) [auto: min(2%%, 1.5B)]\n");
+            printf("  --wsd_decay_tokens <N>    WSD decay/anneal tokens (supports K/M/B) [auto: 10%%]\n");
+            printf("  --wsd_decay_shape <name>  WSD decay curve: 'sqrt', 'cosine', or 'linear' [sqrt]\n");
+            printf("  --min_lr <float>          Floor LR [auto: 0.0 for WSD, 0.1*lr for cosine]\n");
+            printf("  --curriculum <spec>       Context curriculum: '100b' preset or 'seq:toks[@theta],...'\n");
             printf("  --batch_size <N>          Batch size per GPU [8]\n");
             printf("  --seq <N>                 Sequence length (single-phase) [2048]\n");
+            printf("  --grad_accum <N>          Gradient accumulation micro-steps [1]\n");
+            printf("  --global_batch_tokens <N> Target tokens/global step (auto-sets grad_accum) [0=off]\n");
+            printf("  --grad_ckpt <mode>        Activation checkpointing: 'auto', 'on', 'off' [auto]\n");
+            printf("  --ce_chunk_size <N>       Chunked LM-head/CE token block size (0=unchunked) [2048]\n");
+            printf("  --z_loss <float>          Fused Z-loss coefficient (0=off) [1e-4]\n");
+            printf("  --no_doc_mask             Disable intra-document attention mask & RoPE pos reset\n");
+            printf("  --fp8                     Enable FP8 cuBLASLt GEMMs on hidden linear layers (sm_89+)\n");
+            printf("  --fp8_fast_accum          Use FP8 fast_accum mode (faster, slightly lower accum precision)\n");
             printf("  --lr <float>              Peak learning rate [3e-4 light / 1.5e-4 legacy]\n");
             printf("  --grad_clip <float>        Gradient clipping threshold [0.5]\n");
             printf("  --loss_scale <float>      FP16 loss scale [4096] (do not set below ~1024)\n");
@@ -905,14 +1095,32 @@ int main(int argc, char** argv) {
     cuda::nvml_init();
 #endif
 
+    // Validate FP8 request against build flags and detected GPU compute capability
+    if (g_use_fp8) {
+#ifndef USE_FP8
+        printf("[FP8] WARN: --fp8 requested, but binary was built without USE_FP8 "
+               "(requires sm_89+ / CUDA 11.8+). Falling back to %s.\n", ACT_DTYPE_NAME);
+        g_use_fp8 = false;
+#else
+        if (!cuda::ctx.supports_fp8 || !cuda::ctx.cublaslt_handle || !cuda::ctx.fp8_scratch_dev) {
+            printf("[FP8] WARN: --fp8 requested, but GPU sm_%d%d does not support FP8 Tensor Cores "
+                   "(requires sm_89+). Falling back to %s.\n",
+                   cuda::ctx.compute_cap_major, cuda::ctx.compute_cap_minor, ACT_DTYPE_NAME);
+            g_use_fp8 = false;
+        }
+#endif
+    }
+
     printf("\n╔══════════════════════════════════════════════════════════╗\n");
-    printf("║  Transformer — CUDA Pre-training (sm_75 / T4)           ║\n");
+    printf("║  Transformer — CUDA Pre-training (sm_%d%d)                 ║\n",
+           cuda::ctx.compute_cap_major, cuda::ctx.compute_cap_minor);
     printf("║  D=%d L=%d QH=%d KVH=%d DH=%d FFN=%d V=%d        ║\n",
            D_MODEL, N_LAYERS, N_Q_HEADS, N_KV_HEADS, D_HEAD, FFN_DIM, MODEL_VOCAB);
     printf("║  Params: %.1fM                                           ║\n",
            g_arch.param_count() / 1e6);
-    printf("║  GPU: %s | FP16 Mixed Precision | AdamW       ║\n",
-           g_use_ddp ? "T4 x2 (DDP)" : "Single T4   ");
+    printf("║  Precision: %s%s | Optimizer: %-5s | DDP: %s         ║\n",
+           ACT_DTYPE_NAME, g_use_fp8 ? "+FP8" : "",
+           g_optimizer.c_str(), g_use_ddp ? "ON " : "OFF");
     printf("║  Tokens: %-10s | Batch: %-3d | Seq: %-4d            ║\n",
            fmt_tok(g_max_tokens).c_str(), g_batch_size, g_max_seq);
 printf("║  Safety: %-7s | LR: %-8.1e                             ║\n",
@@ -991,13 +1199,6 @@ printf("║  Safety: %-7s | LR: %-8.1e                             ║\n",
                (unsigned long long)h, ids.size());
     }
 
-    // ─── Compute training phases ────────────────────────────────────────────
-    auto phases = compute_phases(g_max_tokens);
-    printf("[PHASE] %zu phases (curriculum):\n", phases.size());
-    for (size_t i = 0; i < phases.size(); i++)
-        printf("  Phase %zu: seq=%d, tokens=%s\n",
-               i+1, phases[i].seq_len, fmt_tok(phases[i].tokens).c_str());
-
     // ─── Init model ────────────────────────────────────────────────────────
     auto params = init_params();
 
@@ -1007,11 +1208,21 @@ printf("║  Safety: %-7s | LR: %-8.1e                             ║\n",
         master_params.push_back(cuda::astype(p, cuda::DType::F32));
     }
 
-    // Optimizer states (FP32)
+    // Allocate optimizer states (FP32):
+    //   - AdamW: FP32 m + FP32 v for every parameter tensor
+    //   - Muon : FP32 m for all tensors; FP32 v ONLY for AdamW-group (1D/embed) -> saves 3.31 GiB VRAM!
+    const bool use_muon = (g_optimizer == "muon");
     std::vector<cuda::CudaTensor> adamw_m, adamw_v;
-    for (auto& p : params) {
+    adamw_m.reserve(params.size());
+    adamw_v.reserve(params.size());
+    for (size_t i = 0; i < params.size(); i++) {
+        auto& p = params[i];
         adamw_m.push_back(cuda::zeros_like(cuda::CudaTensor(p.shape_vec(), cuda::DType::F32)));
-        adamw_v.push_back(cuda::zeros_like(cuda::CudaTensor(p.shape_vec(), cuda::DType::F32)));
+        if (use_muon && cuda::MultiTensorMuonAdamW::is_muon_param(i, p, N_LAYERS)) {
+            adamw_v.emplace_back(); // empty tensor: Muon 2D weights need no second-moment buffer!
+        } else {
+            adamw_v.push_back(cuda::zeros_like(cuda::CudaTensor(p.shape_vec(), cuda::DType::F32)));
+        }
     }
 
     // ─── Spike-detection / auto-decay / cooldown state ─────────────────────
@@ -1071,8 +1282,8 @@ printf("║  Safety: %-7s | LR: %-8.1e                             ║\n",
             SafeTensorsLoader loader(ckpt_path);
 
             // Load embedding
-            std::vector<__half> buf(params[0].numel());
-            loader.read_into_fp16("embed.weight", buf.data());
+            std::vector<act_t> buf(params[0].numel());
+            loader.read_into_act("embed.weight", buf.data());
             cudaMemcpy(params[0].data, buf.data(), params[0].nbytes, cudaMemcpyHostToDevice);
 
             // Load layers
@@ -1088,16 +1299,16 @@ printf("║  Safety: %-7s | LR: %-8.1e                             ║\n",
                         // Backward-compatible with pre-QK-Norm checkpoints: keep ones init
                         continue;
                     }
-                    std::vector<__half> pbuf(p.numel());
-                    loader.read_into_fp16(tname, pbuf.data());
+                    std::vector<act_t> pbuf(p.numel());
+                    loader.read_into_act(tname, pbuf.data());
                     cudaMemcpy(p.data, pbuf.data(), p.nbytes, cudaMemcpyHostToDevice);
                 }
             }
 
             // Load final RMS
             auto& frms = params[ts::final_rms_index(N_LAYERS)];
-            std::vector<__half> frms_buf(frms.numel());
-            loader.read_into_fp16("final_rms.weight", frms_buf.data());
+            std::vector<act_t> frms_buf(frms.numel());
+            loader.read_into_act("final_rms.weight", frms_buf.data());
             cudaMemcpy(frms.data, frms_buf.data(), frms.nbytes, cudaMemcpyHostToDevice);
 
             // Restore FP32 master weights
@@ -1112,7 +1323,7 @@ printf("║  Safety: %-7s | LR: %-8.1e                             ║\n",
                 SafeTensorsLoader opt_loader(optim_path);
 
                 auto load_f32_tensor = [&](cuda::CudaTensor& t, const std::string& name) {
-                    if (!opt_loader.has_tensor(name)) return;
+                    if (!t.data || t.numel() == 0 || !opt_loader.has_tensor(name)) return;
                     std::vector<float> hbuf(t.numel());
                     opt_loader.read_into_f32(name, hbuf.data());
                     cudaMemcpy(t.data, hbuf.data(), t.numel() * sizeof(float), cudaMemcpyHostToDevice);
@@ -1217,12 +1428,32 @@ printf("║  Safety: %-7s | LR: %-8.1e                             ║\n",
                         if (!std::isfinite(lr_adaptive_factor)) lr_adaptive_factor = 1.0f;
                     }
                     else if (line.find("loss_scale=") == 0) {
+#ifndef USE_BF16
                         float ls = parse_flt("loss_scale", 11);
                         if (std::isfinite(ls) && ls >= 1.0f) g_loss_scale = ls;
+#endif
                     }
                     else if (line.find("tok_fingerprint=") == 0) {
                         saved_tok_fingerprint =
                             strtoull(line.substr(16).c_str(), nullptr, 10);
+                    }
+                    else if (line.find("optimizer=") == 0) {
+                        std::string saved_opt = line.substr(10);
+                        while (!saved_opt.empty() && (saved_opt.back() == '\r' || saved_opt.back() == '\n' || saved_opt.back() == ' '))
+                            saved_opt.pop_back();
+                        if (!saved_opt.empty() && saved_opt != g_optimizer) {
+                            printf("[RESUME] WARN: checkpoint optimizer was '%s' but running with '%s'\n",
+                                   saved_opt.c_str(), g_optimizer.c_str());
+                        }
+                    }
+                    else if (line.find("rope_theta_global=") == 0) {
+                        float rt = parse_flt("rope_theta_global", 18);
+                        if (std::isfinite(rt) && rt > 100.0f) {
+                            ROPE_THETA_GLOBAL = rt;
+                            ROPE_THETA = rt;
+                            g_arch.rope_theta_global = rt;
+                            g_arch.rope_theta = rt;
+                        }
                     }
                 }
             }
@@ -1280,10 +1511,46 @@ printf("║  Safety: %-7s | LR: %-8.1e                             ║\n",
     // inside the if (g_resume) block above.
     if (!g_resume) phase_switch_step = start_step - 1'000'000;
 
-    // ─── Pre-compute RoPE tables ────────────────────────────────────────────
+    // Sync curriculum phases & initial seq_len/RoPE-theta BEFORE building RoPE tables and PretrainDataset!
+    if (!g_curriculum_spec.empty() && !g_max_tokens_explicit) {
+        auto tmp_phases = compute_phases(g_max_tokens);
+        uint64_t sum_tok = 0;
+        for (const auto& p : tmp_phases) sum_tok += p.tokens;
+        if (sum_tok > 0) g_max_tokens = sum_tok;
+    }
+    auto phases = compute_phases(g_max_tokens);
+    {
+        const auto& init_phase = get_phase_for_tokens(g_tokens_processed, phases);
+        if (!g_curriculum_spec.empty()) {
+            g_max_seq = init_phase.seq_len;
+            g_current_phase = (int)get_phase_idx_for_tokens(g_tokens_processed, phases);
+        }
+        if (init_phase.rope_theta_global > 0.0f) {
+            ROPE_THETA_GLOBAL = init_phase.rope_theta_global;
+            ROPE_THETA = ROPE_THETA_GLOBAL;
+            g_arch.rope_theta_global = ROPE_THETA_GLOBAL;
+            g_arch.rope_theta = ROPE_THETA_GLOBAL;
+        }
+    }
+    if (phases.size() > 1 || !g_curriculum_spec.empty()) {
+        printf("[CURRICULUM] %zu phases (total=%s tokens):\n", phases.size(), fmt_tok(g_max_tokens).c_str());
+        for (size_t pi = 0; pi < phases.size(); pi++) {
+            printf("  Phase %zu (%-10s): seq=%-5d tokens=%-8s rope_theta_global=%.0f\n",
+                   pi + 1, phases[pi].label.c_str(), phases[pi].seq_len,
+                   fmt_tok(phases[pi].tokens).c_str(),
+                   phases[pi].rope_theta_global > 0.0f ? phases[pi].rope_theta_global : ROPE_THETA_GLOBAL);
+        }
+    }
+
+    // ─── Pre-compute Dual RoPE tables (global full-attn & local SWA) ───────
     RoPETables rope;
-    rope.init(MAX_SEQ_LEN, D_HEAD, ROPE_THETA);
-    printf("[RoPE] Tables pre-computed (max_seq=%d, d_head=%d)\n", MAX_SEQ_LEN, D_HEAD);
+    RoPETables rope_local;
+    rope.init(MAX_SEQ_LEN, D_HEAD, ROPE_THETA_GLOBAL);
+    rope_local.init(MAX_SEQ_LEN, D_HEAD, ROPE_THETA_LOCAL);
+    printf("[RoPE] Dual tables pre-computed (max_seq=%d, d_head=%d, local=%.0f, global=%.0f) | "
+           "SWA=%d global_every=%d doc_mask=%s\n",
+           MAX_SEQ_LEN, D_HEAD, ROPE_THETA_LOCAL, ROPE_THETA_GLOBAL,
+           SWA_WINDOW, GLOBAL_ATTN_EVERY, g_doc_mask ? "on" : "off");
 
     // ─── Init dataset ──────────────────────────────────────────────────────
     PretrainDatasetConfig ds_cfg;
@@ -1348,24 +1615,58 @@ printf("║  Safety: %-7s | LR: %-8.1e                             ║\n",
     //
     // Warmup is 1% of the budget (20M tokens at 2B), capped so tiny debug
     // runs still get a warmup that is short relative to the run.
-    const uint64_t warmup_tokens = std::min<uint64_t>(g_max_tokens / 100,
-                                                      20'000'000ULL);
-    float min_lr = g_lr * 0.1f;
+    const bool use_wsd = (g_lr_schedule == "wsd");
+    const uint64_t warmup_tokens = (g_wsd_warmup_tokens > 0)
+        ? g_wsd_warmup_tokens
+        : (use_wsd
+            ? std::min<uint64_t>(g_max_tokens / 50, 1'500'000'000ULL)
+            : std::min<uint64_t>(g_max_tokens / 100, 20'000'000ULL));
+    const uint64_t wsd_decay_tokens = (g_wsd_decay_tokens > 0)
+        ? g_wsd_decay_tokens
+        : (g_max_tokens / 10);
+    float min_lr = (g_min_lr_override >= 0.0f)
+        ? g_min_lr_override
+        : (use_wsd ? 0.0f : g_lr * 0.1f);
     constexpr uint64_t previous_budget = 10'000'000'000ULL;
-    if (g_max_tokens == 11'500'000'000ULL && !g_extension_anchor &&
+    if (!use_wsd && g_max_tokens == 11'500'000'000ULL && !g_extension_anchor &&
         std::getenv("TW_EXTEND_10B") && std::string(std::getenv("TW_EXTEND_10B")) == "1" &&
         g_tokens_processed > warmup_tokens && g_tokens_processed < previous_budget)
         g_extension_anchor = g_tokens_processed;
     if (g_extension_anchor) printf("[LR] 10B extension anchor: %llu tokens\n", (unsigned long long)g_extension_anchor);
-    // Steps are still reported for readability; they are no longer used by
-    // the schedule itself.
     const int lr_world = (g_use_ddp && g_num_gpus > 1) ? g_num_gpus : 1;
+    const uint64_t init_micro_toks = (uint64_t)g_batch_size * (uint64_t)g_max_seq * (uint64_t)lr_world;
+    const int init_accum = (g_global_batch_tokens > 0)
+        ? (int)std::max<uint64_t>(1, (g_global_batch_tokens + init_micro_toks / 2) / init_micro_toks)
+        : g_grad_accum;
     int est_total_steps = (int)std::max<uint64_t>(1,
-        g_max_tokens / ((uint64_t)g_batch_size * (uint64_t)g_max_seq * (uint64_t)lr_world));
-    printf("[LR] schedule: token-based | warmup=%s / %s tokens "
-           "peak=%.2e min=%.2e (est_steps=%d world=%d)\n",
-           fmt_tok(warmup_tokens).c_str(), fmt_tok(g_max_tokens).c_str(),
-           g_lr, min_lr, est_total_steps, lr_world);
+        g_max_tokens / (init_micro_toks * (uint64_t)init_accum));
+    if (use_wsd) {
+        printf("[LR] schedule: WSD (%s) | warmup=%s stable=%s decay=%s / %s tokens | "
+               "peak=%.2e min=%.2e (opt=%s world=%d grad_accum=%d)\n",
+               g_wsd_decay_shape.c_str(),
+               fmt_tok(warmup_tokens).c_str(),
+               fmt_tok(g_max_tokens > (warmup_tokens + wsd_decay_tokens)
+                       ? (g_max_tokens - warmup_tokens - wsd_decay_tokens) : 0ULL).c_str(),
+               fmt_tok(wsd_decay_tokens).c_str(),
+               fmt_tok(g_max_tokens).c_str(),
+               g_lr, min_lr, g_optimizer.c_str(), lr_world, init_accum);
+    } else {
+        printf("[LR] schedule: cosine (token-based) | warmup=%s / %s tokens "
+               "peak=%.2e min=%.2e (opt=%s est_steps=%d world=%d grad_accum=%d)\n",
+               fmt_tok(warmup_tokens).c_str(), fmt_tok(g_max_tokens).c_str(),
+               g_lr, min_lr, g_optimizer.c_str(), est_total_steps, lr_world, init_accum);
+    }
+    printf("[PRECISION] dtype=%s | fp8=%s%s | loss_scale=%.0f (%s)\n",
+           ACT_DTYPE_NAME,
+           g_use_fp8 ? "on" : "off",
+           g_use_fp8 ? (g_fp8_fast_accum ? " (fast_accum)" : " (fp32_accum)") : "",
+           g_loss_scale,
+           ACT_IS_BF16 ? "native BF16, no loss scaling" : "FP16 dynamic loss scaling");
+    printf("[MEM] grad_ckpt=%s | ce_chunk_size=%d | z_loss=%.1e | global_batch_tokens=%llu\n",
+           grad_ckpt_mode_name(g_grad_ckpt), g_ce_chunk_size, g_z_loss_coeff,
+           (unsigned long long)(g_global_batch_tokens > 0
+                                ? g_global_batch_tokens
+                                : init_micro_toks * (uint64_t)init_accum));
 
     // ─── Training loop ──────────────────────────────────────────────────────
     auto t_start = Clock::now();
@@ -1388,34 +1689,45 @@ printf("║  Safety: %-7s | LR: %-8.1e                             ║\n",
     ts::ModelDims dims;
     dims.B = g_batch_size; dims.S = g_max_seq; dims.D = D_MODEL; dims.L = N_LAYERS;
     dims.HQ = N_Q_HEADS; dims.HKV = N_KV_HEADS; dims.DH = D_HEAD;
-    dims.FFN = FFN_DIM; dims.V = MODEL_VOCAB; dims.rope_theta = ROPE_THETA;
+    dims.FFN = FFN_DIM; dims.V = MODEL_VOCAB; dims.rope_theta = ROPE_THETA_GLOBAL;
     dims.qk_norm = QK_NORM;
+    dims.swa_window = SWA_WINDOW;
+    dims.global_attn_every = GLOBAL_ATTN_EVERY;
+    dims.rope_cos_local = rope_local.cos_dev;
+    dims.rope_sin_local = rope_local.sin_dev;
+    dims.use_fp8        = g_use_fp8;
+    dims.fp8_fast_accum = g_fp8_fast_accum;
 
     ts::Grads grads;
-    grads.d_embed     = cuda::CudaTensor({MODEL_VOCAB, D_MODEL}, cuda::DType::FP16);
+    grads.d_embed     = cuda::CudaTensor({MODEL_VOCAB, D_MODEL}, cuda::kActDType);
     grads.embed_accum = cuda::CudaTensor({MODEL_VOCAB, D_MODEL}, cuda::DType::F32);
-    grads.d_final_rms = cuda::CudaTensor({D_MODEL}, cuda::DType::FP16);
+    grads.d_final_rms = cuda::CudaTensor({D_MODEL}, cuda::kActDType);
     grads.layers.resize(N_LAYERS);
     for (int l = 0; l < N_LAYERS; l++) {
         int base = ts::layer_base(l);
         auto& lg = grads.layers[l];
-        lg.dwq = cuda::CudaTensor(params[base+0].shape_vec(), cuda::DType::FP16);
-        lg.dwk = cuda::CudaTensor(params[base+1].shape_vec(), cuda::DType::FP16);
-        lg.dwv = cuda::CudaTensor(params[base+2].shape_vec(), cuda::DType::FP16);
-        lg.dwo = cuda::CudaTensor(params[base+3].shape_vec(), cuda::DType::FP16);
-        lg.dw1 = cuda::CudaTensor(params[base+4].shape_vec(), cuda::DType::FP16);
-        lg.dw2 = cuda::CudaTensor(params[base+5].shape_vec(), cuda::DType::FP16);
-        lg.dw3 = cuda::CudaTensor(params[base+6].shape_vec(), cuda::DType::FP16);
-        lg.drms_attn = cuda::CudaTensor(params[base+7].shape_vec(), cuda::DType::FP16);
-        lg.drms_ffn  = cuda::CudaTensor(params[base+8].shape_vec(), cuda::DType::FP16);
-        lg.dq_norm   = cuda::CudaTensor(params[base+9].shape_vec(), cuda::DType::FP16);
-        lg.dk_norm   = cuda::CudaTensor(params[base+10].shape_vec(), cuda::DType::FP16);
+        lg.dwq = cuda::CudaTensor(params[base+0].shape_vec(), cuda::kActDType);
+        lg.dwk = cuda::CudaTensor(params[base+1].shape_vec(), cuda::kActDType);
+        lg.dwv = cuda::CudaTensor(params[base+2].shape_vec(), cuda::kActDType);
+        lg.dwo = cuda::CudaTensor(params[base+3].shape_vec(), cuda::kActDType);
+        lg.dw1 = cuda::CudaTensor(params[base+4].shape_vec(), cuda::kActDType);
+        lg.dw2 = cuda::CudaTensor(params[base+5].shape_vec(), cuda::kActDType);
+        lg.dw3 = cuda::CudaTensor(params[base+6].shape_vec(), cuda::kActDType);
+        lg.drms_attn = cuda::CudaTensor(params[base+7].shape_vec(), cuda::kActDType);
+        lg.drms_ffn  = cuda::CudaTensor(params[base+8].shape_vec(), cuda::kActDType);
+        lg.dq_norm   = cuda::CudaTensor(params[base+9].shape_vec(), cuda::kActDType);
+        lg.dk_norm   = cuda::CudaTensor(params[base+10].shape_vec(), cuda::kActDType);
     }
     std::vector<cuda::CudaTensor*> opt_grad_ptrs;
     std::vector<float>             opt_wd_mults;
     ts::build_param_grad_table(N_LAYERS, grads, opt_grad_ptrs, opt_wd_mults);
-    cuda::MultiTensorAdamW mt_opt;
-    mt_opt.init(params, master_params, adamw_m, adamw_v, opt_grad_ptrs, opt_wd_mults);
+    cuda::MultiTensorAdamW     mt_opt;
+    cuda::MultiTensorMuonAdamW muon_opt;
+    if (use_muon) {
+        muon_opt.init(params, master_params, adamw_m, adamw_v, opt_grad_ptrs, opt_wd_mults, N_LAYERS);
+    } else {
+        mt_opt.init(params, master_params, adamw_m, adamw_v, opt_grad_ptrs, opt_wd_mults);
+    }
     cuda::sync_compute();
 
     // ─── Init CUDA memory pool (arena allocator) ────────────────────────────
@@ -1456,87 +1768,89 @@ printf("║  Safety: %-7s | LR: %-8.1e                             ║\n",
     cudaMalloc(&d_inf_cnt, sizeof(unsigned int));
     int clean_steps = 0;
 
+    auto decide_grad_ckpt = [&](int B_cur, int S_cur) -> bool {
+        if (g_grad_ckpt == GradCkptMode::Off) return false;
+        if (g_grad_ckpt == GradCkptMode::On)  return true;
+        if (S_cur >= 8192) return true;
+        // Estimate full-cache activation footprint per token per layer (FP16/FP32)
+        const size_t kv = (size_t)N_KV_HEADS * (size_t)D_HEAD;
+        const size_t per_tok_layer = (size_t)12 * (size_t)D_MODEL + 6 * kv + 8 * (size_t)FFN_DIM
+                                   + 8 * (size_t)N_Q_HEADS + 4 * (size_t)N_KV_HEADS + 8;
+        const size_t est_act_bytes = (size_t)B_cur * (size_t)S_cur * (size_t)N_LAYERS * per_tok_layer;
+        return (cuda::arena.capacity_ > 0 && est_act_bytes > (cuda::arena.capacity_ * 55ULL) / 100ULL);
+    };
+
     while (g_tokens_processed < g_max_tokens && !g_stop_requested) {
-        // ─── Reset arena pool (reclaim all transient memory from last step) ─
-        cuda::arena.reset();
-        // Update seq_len based on curriculum phase
-        int cur_seq = (int)get_seq_len_for_tokens(g_tokens_processed, phases);
-        if (cur_seq != g_max_seq) {
+        // Update seq_len & global RoPE theta based on multi-stage curriculum phase
+        const size_t new_phase_idx = get_phase_idx_for_tokens(g_tokens_processed, phases);
+        const auto&  cur_phase_cfg = phases[new_phase_idx];
+        const int    cur_seq       = cur_phase_cfg.seq_len;
+        const bool   theta_changed = (cur_phase_cfg.rope_theta_global > 0.0f &&
+                                      std::fabs(cur_phase_cfg.rope_theta_global - ROPE_THETA_GLOBAL) > 1.0f);
+        if (cur_seq != g_max_seq || (int)new_phase_idx != g_current_phase || theta_changed) {
+            const bool seq_changed = (cur_seq != g_max_seq);
             g_max_seq = cur_seq;
-            // ─── Auto-adjust batch size proportionally to keep tokens/step constant ──
-            // e.g. RTX 4090: batch=8 @ 512 -> batch=2 @ 2048 (4096 tok/step)
-            //      Kaggle T4: batch=7 @ 512 -> batch=1 @ 2048 (2048 tok/step/GPU)
-            if (const char* env_bs = std::getenv("TW_SEQ_SWITCH_BATCH"); env_bs && *env_bs) {
-                g_batch_size = std::max(1, std::atoi(env_bs));
-            } else {
-                g_batch_size = std::max(1, (cli_batch_size * cli_seq) / g_max_seq);
+            g_current_phase = (int)new_phase_idx;
+
+            if (theta_changed) {
+                ROPE_THETA_GLOBAL = cur_phase_cfg.rope_theta_global;
+                ROPE_THETA = ROPE_THETA_GLOBAL;
+                g_arch.rope_theta_global = ROPE_THETA_GLOBAL;
+                g_arch.rope_theta = ROPE_THETA_GLOBAL;
+                dims.rope_theta = ROPE_THETA_GLOBAL;
+                cuda::sync_compute();
+                rope.init(MAX_SEQ_LEN, D_HEAD, ROPE_THETA_GLOBAL);
+                printf("[RoPE] Re-computed global RoPE table -> theta=%.0f (local unchanged at %.0f)\n",
+                       ROPE_THETA_GLOBAL, ROPE_THETA_LOCAL);
             }
 
-            // Update dims for forward/backward pass
-            dims.B = g_batch_size;
-            dims.S = g_max_seq;
+            if (seq_changed) {
+                if (const char* env_bs = std::getenv("TW_SEQ_SWITCH_BATCH"); env_bs && *env_bs) {
+                    g_batch_size = std::max(1, std::atoi(env_bs));
+                } else {
+                    g_batch_size = std::max(1, (cli_batch_size * cli_seq) / g_max_seq);
+                }
+                dims.B = g_batch_size;
+                dims.S = g_max_seq;
+                dataset.set_seq_len((uint32_t)g_max_seq);
+            }
 
-            // Update dataset to pack sequences with new seq_len
-            dataset.set_seq_len((uint32_t)g_max_seq);
-
-            // Keep phase label in sync with token position; do not blindly
-            // increment, because resuming at >=9B starts with g_max_seq=512
-            // and restores g_current_phase=1 from train_state.txt already.
-            g_current_phase = (int)get_phase_idx_for_tokens(g_tokens_processed, phases);
-
-            // Mark this step so the LR schedule below applies a short
-            // cooldown+re-warmup ramp instead of jumping straight back to
-            // the full cosine-scheduled LR (see kPhaseWarmupSteps below).
-            // Only trigger for genuine mid-run phase transitions, not the
-            // seq_len resync that happens on the very first iteration after
-            // a resume (that is handled explicitly in the resume block).
-            if (step > start_step)
+            if (step > start_step && (seq_changed || theta_changed))
                 phase_switch_step = step;
 
-            printf("[PHASE] Switching to seq_len=%d batch=%d at %s tokens (phase %d)\n",
-                   g_max_seq, g_batch_size, fmt_tok(g_tokens_processed).c_str(),
-                   g_current_phase + 1);
+            printf("[PHASE] Phase %d (%s): seq_len=%d batch=%d grad_ckpt=%s rope_theta_global=%.0f at %s tokens\n",
+                   g_current_phase + 1, cur_phase_cfg.label.c_str(),
+                   g_max_seq, g_batch_size,
+                   decide_grad_ckpt(g_batch_size, g_max_seq) ? "on" : "off",
+                   ROPE_THETA_GLOBAL, fmt_tok(g_tokens_processed).c_str());
         }
 
-        int B = g_batch_size, S = g_max_seq;
+        const int B = g_batch_size, S = g_max_seq, BS = B * S;
+        int effective_world = 1;
+#ifdef USE_DDP
+        if (g_use_ddp) effective_world = g_num_gpus;
+#endif
+        int accum_steps = g_grad_accum;
+        if (g_global_batch_tokens > 0) {
+            uint64_t micro_toks = (uint64_t)B * (uint64_t)S * (uint64_t)effective_world;
+            accum_steps = (int)std::max<uint64_t>(1, (g_global_batch_tokens + micro_toks / 2) / micro_toks);
+        }
+        const bool use_grad_ckpt = decide_grad_ckpt(B, S);
 
-        // Fetch batch from streaming dataset
-        std::vector<uint32_t> batch_raw(B * S);
-        if (!dataset.next_batch(batch_raw.data(), B)) break;
-
-        // Build targets (shift left by 1) and mask (1.0 for non-pad)
-        std::vector<int> tokens_cpu(B * S), targets_cpu(B * S);
-        std::vector<float> mask_cpu(B * S, 0.0f);
-        for (int i = 0; i < B * S; i++) tokens_cpu[i] = (int)batch_raw[i];
-        for (int b = 0; b < B; b++) {
-            for (int s = 0; s < S - 1; s++) {
-                targets_cpu[b * S + s] = (int)batch_raw[b * S + s + 1];
-                if (batch_raw[b * S + s] != (uint32_t)tok_pad &&
-                    batch_raw[b * S + s + 1] != (uint32_t)tok_pad)
-                    mask_cpu[b * S + s] = 1.0f;
+        // ─── LR schedule (evaluated once per global optimizer step) ────────
+        float lr = 0.0f;
+        if (use_wsd) {
+            lr = wsd_lr_tokens(g_tokens_processed, warmup_tokens, wsd_decay_tokens,
+                               g_lr, min_lr, g_max_tokens, g_wsd_decay_shape);
+        } else {
+            uint64_t schedule_token = g_tokens_processed, schedule_budget = g_max_tokens;
+            if (g_extension_anchor && g_extension_anchor < previous_budget && g_max_tokens > previous_budget && g_tokens_processed >= g_extension_anchor) {
+                schedule_budget = previous_budget;
+                schedule_token = g_extension_anchor + (uint64_t)((double)(g_tokens_processed-g_extension_anchor) *
+                                 (previous_budget-g_extension_anchor) / (g_max_tokens-g_extension_anchor));
             }
-            targets_cpu[b * S + S - 1] = tok_eos;
+            lr = cosine_lr_tokens(schedule_token, warmup_tokens, g_lr, min_lr, schedule_budget);
         }
-
-        // Upload to GPU
-        cuda::CudaTensor d_tokens = cuda::CudaTensor::from_host(tokens_cpu.data(), {B, S});
-        cuda::CudaTensor d_targets = cuda::CudaTensor::from_host(targets_cpu.data(), {B, S});
-        cuda::CudaTensor d_mask = cuda::CudaTensor::from_host(mask_cpu.data(), {B, S});
-
-        // ─── LR schedule ───────────────────────────────────────────────────
-        uint64_t schedule_token = g_tokens_processed, schedule_budget = g_max_tokens;
-        if (g_extension_anchor && g_extension_anchor < previous_budget && g_max_tokens > previous_budget && g_tokens_processed >= g_extension_anchor) {
-            schedule_budget = previous_budget;
-            schedule_token = g_extension_anchor + (uint64_t)((double)(g_tokens_processed-g_extension_anchor) *
-                             (previous_budget-g_extension_anchor) / (g_max_tokens-g_extension_anchor));
-        }
-        float lr = cosine_lr_tokens(schedule_token, warmup_tokens, g_lr, min_lr, schedule_budget);
-        // Phase-transition cooldown: for kPhaseWarmupSteps steps after a
-        // curriculum seq_len switch, scale the LR down to kPhaseCooldownFloor
-        // and linearly ramp back up to 1.0x. This gives the optimizer time
-        // to adapt to the new sequence length / gradient noise profile
-        // instead of taking full-sized steps immediately, which is what
-        // triggered the earlier divergence at the 256->512 boundary.
         {
             int steps_since_switch = step - phase_switch_step;
             if (steps_since_switch >= 0 && steps_since_switch < kPhaseWarmupSteps) {
@@ -1546,111 +1860,196 @@ printf("║  Safety: %-7s | LR: %-8.1e                             ║\n",
                 lr *= ramp;
             }
         }
-        // Auto-decay/recovery multiplier: lr_decay_factor drifts below 1.0
-        // when a slow-creep EMA rise is detected, and back toward 1.0 when
-        // the EMA proves stable over an extended window (see block after
-        // the spike-detector above). Applied *after* the phase-cooldown ramp
-        // so the two mechanisms compose cleanly.
         lr *= lr_decay_factor;
-        // GLALR: adaptive LR gating (adaptive mode only)
         if (g_safety == SafetyMode::Adaptive)
             lr *= lr_adaptive_factor;
 
-        // ─── FORWARD PASS (correct GQA attention + stored activations) ─────
-        dims.B = B; dims.S = S;
-        ts::FwdCache cache;
-        cuda::CudaTensor x_final = ts::forward(params, d_tokens, dims,
-                                               rope.cos_dev, rope.sin_dev, cache);
-
-        // ─── OOM CHECK: detect CUDA out-of-memory before it corrupts state ───
-        {
-            cudaError_t err = cudaGetLastError();
-            // Any error here is fatal, not just the two allocation codes. A
-            // kernel that dereferenced a bad pointer raises
-            // cudaErrorIllegalAddress, which is sticky: every later call fails
-            // too, so continuing means the next save writes zero-filled tensors
-            // over a good checkpoint.
-            if (err != cudaSuccess) {
-                printf("\n[OOM] CUDA error at step=%d seq=%d batch=%d: %s\n",
-                       step, S, B, cudaGetErrorString(err));
-                printf("[OOM] Skipping checkpoint save to protect existing checkpoint.\n");
-                printf("[OOM] Uploading last good checkpoint to Google Drive...\n");
-                // Trigger emergency upload (sync, not async)
-                std::string script = g_upload_script.empty()
-                    ? "python3 scripts/upload_gdrive.py"
-                    : g_upload_script;
-                std::string cmd = script
-                    + " --ckpt_dir " + g_checkpoint_dir
-                    + " --step " + std::to_string(step)
-                    + " --tokens " + std::to_string(g_tokens_processed)
-                    + " --zip";
-                printf("[OOM] Running: %s\n", cmd.c_str());
-                (void)system(cmd.c_str());
-                printf("[OOM] Exiting to prevent further damage.\n");
-#ifdef USE_DDP
-                if (g_use_ddp) cuda::ddp::shutdown();
+        // ─── MICRO-BATCH GRADIENT ACCUMULATION LOOP ────────────────────────
+        // Every active token across all micro-batches receives identical weight `micro_ce_scale`.
+        // Dividing by sqrt(accum_steps) protects BOTH the FP16 subnormal floor on d_logits
+        // and the FP16 ceiling (65504) on summed weight gradients. Unscaling by
+        // `effective_loss_scale = micro_ce_scale * global_tok_count` yields the EXACT
+        // token-weighted mean gradient over the full global batch!
+#ifdef USE_BF16
+        const float micro_ce_scale = 1.0f / (float)BS;
+#else
+        const float micro_ce_scale = g_loss_scale / ((float)BS * std::sqrt((float)accum_steps));
 #endif
-                cuda::nvml_shutdown();
-                return 2;  // exit code 2 = OOM
+        double global_loss_sum = 0.0;
+        uint64_t global_tok_count = 0;
+        int actual_micros = 0;
+        bool dataset_eof = false;
+
+        for (int micro = 0; micro < accum_steps; micro++) {
+            // Reclaim all transient memory from previous micro-batch (persistent params/grads/opt live outside arena)
+            cuda::arena.reset();
+
+            // Fetch micro-batch from streaming dataset
+            std::vector<uint32_t> batch_raw(BS);
+            if (!dataset.next_batch(batch_raw.data(), B)) {
+                dataset_eof = true;
+                break;
             }
-        }
-        // x_final: [B*S, D] view into cache.x_final (owned by cache)
 
-        // ─── LOGITS + FUSED SCALED ONLINE-SOFTMAX CE ─────────────────────────
-        // Count active tokens on CPU (mask_cpu is already in host memory) BEFORE
-        // launching CE so `g_loss_scale / tok_count` is fused directly into the
-        // FP32->FP16 gradient writeback (eliminates a separate 805 MB scale pass
-        // over [BS, V] AND avoids intermediate FP16 underflow prior to scaling).
-        int BS = B * S;
-        int tok_count = 0;
-        for (int i = 0; i < BS; i++) {
-            if (mask_cpu[i] > 0.0f) tok_count++;
-        }
-        const float ce_grad_scale = (tok_count > 0) ? (g_loss_scale / (float)tok_count) : 0.0f;
+            // Build targets (shift left by 1), intra-document IDs/positions, and mask
+            std::vector<int> tokens_cpu(BS), targets_cpu(BS);
+            std::vector<int> doc_ids_cpu, pos_ids_cpu;
+            if (g_doc_mask) {
+                doc_ids_cpu.resize(BS);
+                pos_ids_cpu.resize(BS);
+            }
+            std::vector<float> mask_cpu(BS, 0.0f);
+            for (int i = 0; i < BS; i++) tokens_cpu[i] = (int)batch_raw[i];
+            int micro_tok_count = 0;
+            for (int b = 0; b < B; b++) {
+                if (g_doc_mask) {
+                    int cur_doc = 0, cur_pos = 0;
+                    for (int s = 0; s < S; s++) {
+                        const int tok_cur = tokens_cpu[b * S + s];
+                        if (s > 0) {
+                            const int tok_prev = tokens_cpu[b * S + s - 1];
+                            const bool new_doc = (tok_bos != tok_eos)
+                                ? (tok_cur == tok_bos || (tok_prev == tok_eos && tok_cur != tok_eos))
+                                : (tok_prev == tok_eos);
+                            if (new_doc) {
+                                cur_doc++;
+                                cur_pos = 0;
+                            } else {
+                                cur_pos++;
+                            }
+                        }
+                        doc_ids_cpu[b * S + s] = cur_doc;
+                        pos_ids_cpu[b * S + s] = cur_pos;
+                    }
+                }
+                for (int s = 0; s < S - 1; s++) {
+                    targets_cpu[b * S + s] = (int)batch_raw[b * S + s + 1];
+                    const bool same_doc = !g_doc_mask || (doc_ids_cpu[b * S + s] == doc_ids_cpu[b * S + s + 1]);
+                    if (same_doc &&
+                        batch_raw[b * S + s] != (uint32_t)tok_pad &&
+                        batch_raw[b * S + s + 1] != (uint32_t)tok_pad) {
+                        mask_cpu[b * S + s] = 1.0f;
+                        micro_tok_count++;
+                    }
+                }
+                targets_cpu[b * S + S - 1] = tok_eos;
+            }
+            global_tok_count += (uint64_t)micro_tok_count;
 
-        cuda::CudaTensor d_loss_sum({1}, cuda::DType::F32);
-        d_loss_sum.fill_zero(cuda::ctx.compute_stream);
-        cuda::CudaTensor d_logits({(int64_t)BS, (int64_t)MODEL_VOCAB}, cuda::DType::FP16);
-        {
-            // Reclaim the [BS, V] logits buffer (~403 MB at BS=4096) immediately
-            // after fused CE before backward allocates layer scratch!
-            cuda::ArenaScope logits_scope;
-            auto logits = cuda::matmul_transb(x_final, params[0]);
-            launch_ce_fwd_bwd_scaled((const __half*)logits.data, (const int*)d_targets.data,
-                                     (const float*)d_mask.data,
-                                     ce_grad_scale, nullptr,
-                                     nullptr, (float*)d_loss_sum.data, (__half*)d_logits.data,
-                                     BS, MODEL_VOCAB, cuda::ctx.compute_stream);
-        }
+            // Upload to GPU
+            cuda::CudaTensor d_tokens  = cuda::CudaTensor::from_host(tokens_cpu.data(), {B, S});
+            cuda::CudaTensor d_targets = cuda::CudaTensor::from_host(targets_cpu.data(), {B, S});
+            cuda::CudaTensor d_mask    = cuda::CudaTensor::from_host(mask_cpu.data(), {B, S});
+            cuda::CudaTensor d_doc_ids, d_pos_ids;
+            if (g_doc_mask) {
+                d_doc_ids = cuda::CudaTensor::from_host(doc_ids_cpu.data(), {B, S});
+                d_pos_ids = cuda::CudaTensor::from_host(pos_ids_cpu.data(), {B, S});
+                dims.doc_ids = (const int*)d_doc_ids.data;
+                dims.pos_ids = (const int*)d_pos_ids.data;
+            } else {
+                dims.doc_ids = nullptr;
+                dims.pos_ids = nullptr;
+            }
 
-        // Enqueue async 4-byte scalar loss D2H into pinned staging memory so the GPU
-        // immediately pipelines into backward without draining compute_stream!
-        float* staged_loss = cuda::ctx.stage_loss_d2h_async(
-            (const float*)d_loss_sum.data, 1);
+            // ─── FORWARD PASS (GQA + QK-Norm + optional per-layer activation checkpointing) ─
+            dims.B = B; dims.S = S;
+            ts::FwdCache cache;
+            cuda::CudaTensor x_final = ts::forward(params, d_tokens, dims,
+                                                   rope.cos_dev, rope.sin_dev, cache,
+                                                   use_grad_ckpt);
 
-        // ─── BACKWARD (enqueued ahead-of-GPU; overlaps with loss readback) ─
-        // Note: ts::backward only writes into `grads` (never touches params,
-        // master_params, or AdamW moments). If spike detection below sets
-        // skip_this_step=true, the optimizer update is skipped identically.
-        auto dx_final = cuda::matmul(d_logits, params[0]);  // [B*S, D]
-        // Direct mixed-precision TensorOp GEMM (FP16 x FP16 -> FP32) into embed_accum:
-        // eliminates 126 MB intermediate FP16 d_embed_out + 378 MB seed cast traffic.
-        cuda::matmul_into(grads.embed_accum, d_logits, x_final, true, false, 0.0f);
+            // ─── OOM CHECK: detect CUDA out-of-memory before it corrupts state ─
+            {
+                cudaError_t err = cudaGetLastError();
+                if (err != cudaSuccess) {
+                    printf("\n[OOM] CUDA error at step=%d micro=%d/%d seq=%d batch=%d ckpt=%d: %s\n",
+                           step, micro, accum_steps, S, B, use_grad_ckpt ? 1 : 0,
+                           cudaGetErrorString(err));
+                    printf("[OOM] Skipping checkpoint save to protect existing checkpoint.\n");
+                    printf("[OOM] Uploading last good checkpoint to Google Drive...\n");
+                    std::string script = g_upload_script.empty()
+                        ? "python3 scripts/upload_gdrive.py"
+                        : g_upload_script;
+                    std::string cmd = script
+                        + " --ckpt_dir " + g_checkpoint_dir
+                        + " --step " + std::to_string(step)
+                        + " --tokens " + std::to_string(g_tokens_processed)
+                        + " --zip";
+                    printf("[OOM] Running: %s\n", cmd.c_str());
+                    (void)system(cmd.c_str());
+                    printf("[OOM] Exiting to prevent further damage.\n");
+#ifdef USE_DDP
+                    if (g_use_ddp) cuda::ddp::shutdown();
+#endif
+                    cuda::nvml_shutdown();
+                    return 2;
+                }
+            }
 
-        ts::backward(params, d_tokens, x_final, dx_final, dims,
-                     rope.cos_dev, rope.sin_dev, cache, grads);
+            // ─── CHUNKED LM-HEAD + FUSED SCALED ONLINE-SOFTMAX CE + Z-LOSS ───
+            // Caps peak LM-head VRAM at 2 * chunk_sz * V * 2B (512 MiB @ chunk=2048, V=65536)
+            // instead of 8.0 GiB unchunked at S=32768, with 0% extra FLOPs and exact gradients.
+            cuda::CudaTensor d_loss_sum({1}, cuda::DType::F32);
+            d_loss_sum.fill_zero(cuda::ctx.compute_stream);
+            cuda::CudaTensor dx_final({(int64_t)BS, (int64_t)D_MODEL}, cuda::kActDType);
 
-        // Resolve async scalar loss readback (event recorded BEFORE backward)
-        double loss_sum = 0.0;
-        if (staged_loss) {
-            cuda::ctx.wait_loss_ready();
-            loss_sum = (double)staged_loss[0];
-        } else {
-            float h_loss_sum = 0.0f;
-            cudaMemcpy(&h_loss_sum, d_loss_sum.data, sizeof(float), cudaMemcpyDeviceToHost);
-            loss_sum = (double)h_loss_sum;
-        }
-        float loss_val = tok_count > 0 ? (float)(loss_sum / tok_count) : 0.0f;
+            const int chunk_sz = (g_ce_chunk_size > 0 && g_ce_chunk_size < BS) ? g_ce_chunk_size : BS;
+            {
+                cuda::ArenaScope lm_scope;
+                cuda::CudaTensor logits_buf({(int64_t)chunk_sz, (int64_t)MODEL_VOCAB}, cuda::kActDType);
+                cuda::CudaTensor d_logits_buf({(int64_t)chunk_sz, (int64_t)MODEL_VOCAB}, cuda::kActDType);
+
+                for (int off = 0; off < BS; off += chunk_sz) {
+                    const int cur_c = std::min(chunk_sz, BS - off);
+                    auto x_c        = cuda::slice_rows_2d(x_final,      off, cur_c);
+                    auto dx_c       = cuda::slice_rows_2d(dx_final,     off, cur_c);
+                    auto logits_c   = cuda::slice_rows_2d(logits_buf,   0,   cur_c);
+                    auto d_logits_c = cuda::slice_rows_2d(d_logits_buf, 0,   cur_c);
+
+                    cuda::matmul_into(logits_c, x_c, params[0], false, true, 0.0f);
+                    launch_ce_fwd_bwd_scaled(
+                        (const act_t*)logits_c.data,
+                        (const int*)d_targets.data + off,
+                        (const float*)d_mask.data + off,
+                        micro_ce_scale, nullptr,
+                        nullptr, (float*)d_loss_sum.data, (act_t*)d_logits_c.data,
+                        cur_c, MODEL_VOCAB, cuda::ctx.compute_stream,
+                        g_z_loss_coeff, nullptr);
+                    cuda::matmul_into(dx_c, d_logits_c, params[0], false, false, 0.0f);
+                    const float embed_beta = (micro == 0 && off == 0) ? 0.0f : 1.0f;
+                    cuda::matmul_into(grads.embed_accum, d_logits_c, x_c, true, false, embed_beta);
+                }
+            } // lm_scope reclaims logits_buf & d_logits_buf BEFORE ts::backward!
+
+            // Enqueue async 4-byte scalar loss D2H so backward overlaps with loss readback
+            float* staged_loss = cuda::ctx.stage_loss_d2h_async(
+                (const float*)d_loss_sum.data, 1);
+
+            // ─── BACKWARD PASS (accumulates into persistent `grads` across micro-steps) ─
+            ts::backward(params, d_tokens, x_final, dx_final, dims,
+                         rope.cos_dev, rope.sin_dev, cache, grads,
+                         /*accum_grads=*/(micro > 0),
+                         /*finalize_embed=*/false);
+
+            // Resolve async scalar loss readback for this micro-batch
+            if (staged_loss) {
+                cuda::ctx.wait_loss_ready();
+                global_loss_sum += (double)staged_loss[0];
+            } else {
+                float h_loss_sum = 0.0f;
+                cudaMemcpy(&h_loss_sum, d_loss_sum.data, sizeof(float), cudaMemcpyDeviceToHost);
+                global_loss_sum += (double)h_loss_sum;
+            }
+            actual_micros++;
+        } // end micro-batch accumulation loop
+
+        if (actual_micros == 0) break;
+
+        // Convert accumulated FP32 weight-tied embedding gradients -> FP16 once per global step
+        launch_f32_to_f16((float*)grads.embed_accum.data, (act_t*)grads.d_embed.data,
+                          (size_t)MODEL_VOCAB * (size_t)D_MODEL, cuda::ctx.compute_stream);
+
+        float loss_val = (global_tok_count > 0) ? (float)(global_loss_sum / (double)global_tok_count) : 0.0f;
         running_loss += loss_val;
         running_count++;
 
@@ -1670,9 +2069,10 @@ printf("║  Safety: %-7s | LR: %-8.1e                             ║\n",
                    step, loss_val, ema_loss, loss_val / ema_loss);
             skip_this_step = true;
         }
-        // NaN/Inf loss: corrupted forward pass — skip entire step
-        if (std::isnan(loss_val) || std::isinf(loss_val)) {
-            printf("[NAN/INF] loss=%.4f at step %d — skipping optimizer\n", loss_val, step);
+        // NaN/Inf loss or zero active tokens: skip entire step
+        if (global_tok_count == 0 || std::isnan(loss_val) || std::isinf(loss_val)) {
+            printf("[NAN/INF] loss=%.4f toks=%llu at step %d — skipping optimizer\n",
+                   loss_val, (unsigned long long)global_tok_count, step);
             skip_this_step = true;
         }
 #ifdef USE_DDP
@@ -1760,29 +2160,65 @@ printf("║  Safety: %-7s | LR: %-8.1e                             ║\n",
         }
 #endif
 
-        // ─── FUSED MULTI-TENSOR OVERFLOW CHECK + UNSCALE + GRAD CLIP + ADAMW ─
-        // Collapses ~1,090 per-step kernel launches across 218 tensors into 2 launches,
-        // with host-precomputed bias correction (0 GPU powf) and FP32-register unscale/clip.
+        // Compute exact effective loss scale across accumulated micro-batches (and DDP ranks)
+        // so that unscaling by `1 / effective_loss_scale` yields the exact token-weighted mean grad.
+        float avg_global_tok_count = (float)global_tok_count;
+#ifdef USE_DDP
+        if (g_use_ddp) {
+            avg_global_tok_count =
+                cuda::ddp::allreduce_scalar_sum((float)global_tok_count) / (float)effective_world;
+        }
+#endif
+        const float effective_loss_scale =
+            (avg_global_tok_count > 0.0f) ? (micro_ce_scale * avg_global_tok_count) : g_loss_scale;
+
+        // ─── FUSED MULTI-TENSOR OVERFLOW CHECK + UNSCALE + GRAD CLIP + OPT ──
+        // Supports both MultiTensorAdamW (all tensors) and MultiTensorMuonAdamW
+        // (Muon 5-step Newton-Schulz on 2D hidden weights + AdamW on 1D/embed).
         if (!skip_this_step) {
-            mt_opt.sync_pointers_if_needed(params, master_params, adamw_m, adamw_v, opt_grad_ptrs);
+            auto opt_sync_ptrs = [&]() {
+                if (use_muon) muon_opt.sync_pointers_if_needed(params, master_params, adamw_m, adamw_v, opt_grad_ptrs);
+                else          mt_opt.sync_pointers_if_needed(params, master_params, adamw_m, adamw_v, opt_grad_ptrs);
+            };
+            auto opt_grad_norm = [&](float ls, bool stage_d2h) {
+                if (use_muon) muon_opt.launch_grad_norm_and_check(ls, stage_d2h);
+                else          mt_opt.launch_grad_norm_and_check(ls, stage_d2h);
+            };
+            auto opt_wait_stats = [&](float& gn, unsigned int& nan_c, unsigned int& inf_c) {
+                if (use_muon) muon_opt.wait_and_read_stats(gn, nan_c, inf_c);
+                else          mt_opt.wait_and_read_stats(gn, nan_c, inf_c);
+            };
+            auto opt_update = [&](float ls) {
+                if (use_muon) {
+                    muon_opt.launch_step(lr, lr * g_muon_lr_mult,
+                                         g_beta1, g_beta2, g_eps, g_wd,
+                                         g_muon_beta, g_muon_ns_steps,
+                                         step + 1, ls, g_grad_clip);
+                } else {
+                    mt_opt.launch_adamw(lr, g_beta1, g_beta2, g_eps, g_wd,
+                                        step + 1, ls, g_grad_clip);
+                }
+            };
+
+            opt_sync_ptrs();
 
             const bool fast_single_gpu = (!g_use_ddp && g_safety != SafetyMode::Adaptive);
             if (fast_single_gpu) {
                 // Zero-bubble pipeline: Kernel 1 computes norm_sq & nan/inf counts and stages
-                // 12-byte async D2H; Kernel 2 launches immediately behind it on compute_stream
+                // 12-byte async D2H; Optimizer step launches immediately behind it on compute_stream
                 // and self-skips on GPU if d_nan_inf > 0 or !isfinite(d_norm_sq)!
-                const float step_loss_scale = g_loss_scale;
-                mt_opt.launch_grad_norm_and_check(step_loss_scale, /*stage_stats_d2h=*/true);
-                mt_opt.launch_adamw(lr, g_beta1, g_beta2, g_eps, g_wd,
-                                    step + 1, step_loss_scale, g_grad_clip);
+                opt_grad_norm(effective_loss_scale, /*stage_stats_d2h=*/true);
+                opt_update(effective_loss_scale);
 
                 float global_norm = 0.0f;
                 unsigned int h_nan = 0, h_inf = 0;
-                mt_opt.wait_and_read_stats(global_norm, h_nan, h_inf);
+                opt_wait_stats(global_norm, h_nan, h_inf);
                 if ((h_nan + h_inf) > 0u) {
                     float old_scale = g_loss_scale;
+#ifndef USE_BF16
                     if (g_loss_scale > 1.0f)
                         g_loss_scale = std::max(1.0f, g_loss_scale * 0.5f);
+#endif
                     printf("[OVERFLOW] step=%d nan=%u inf=%u — skipping step, "
                            "loss_scale %.0f -> %.0f\n",
                            step, h_nan, h_inf, old_scale, g_loss_scale);
@@ -1794,7 +2230,7 @@ printf("║  Safety: %-7s | LR: %-8.1e                             ║\n",
                         printf("[NAN/INF] gnorm=%.2f at step %d — skipping clipping+optimizer\n",
                                global_norm, step);
                         skip_this_step = true;
-                    } else if (++clean_steps >= 2000 && g_loss_scale < 65536.0f) {
+                    } else if (!ACT_IS_BF16 && ++clean_steps >= 2000 && g_loss_scale < 65536.0f) {
                         g_loss_scale *= 2.0f;
                         clean_steps = 0;
                         printf("[LOSS_SCALE] 2000 clean steps — raising to %.0f\n",
@@ -1803,11 +2239,11 @@ printf("║  Safety: %-7s | LR: %-8.1e                             ║\n",
                 }
             } else {
                 // DDP or Adaptive (GLALR) path: sync 12-byte stats after Kernel 1 so all DDP
-                // ranks reach unanimous overflow verdict before launching Kernel 2.
-                mt_opt.launch_grad_norm_and_check(g_loss_scale, /*stage_stats_d2h=*/true);
+                // ranks reach unanimous overflow verdict before launching optimizer update.
+                opt_grad_norm(effective_loss_scale, /*stage_stats_d2h=*/true);
                 float global_norm = 0.0f;
                 unsigned int h_nan = 0, h_inf = 0;
-                mt_opt.wait_and_read_stats(global_norm, h_nan, h_inf);
+                opt_wait_stats(global_norm, h_nan, h_inf);
 
                 bool overflow = (h_nan + h_inf) > 0u;
 #ifdef USE_DDP
@@ -1816,15 +2252,17 @@ printf("║  Safety: %-7s | LR: %-8.1e                             ║\n",
 #endif
                 if (overflow) {
                     float old_scale = g_loss_scale;
+#ifndef USE_BF16
                     if (g_loss_scale > 1.0f)
                         g_loss_scale = std::max(1.0f, g_loss_scale * 0.5f);
+#endif
                     printf("[OVERFLOW] step=%d nan=%u inf=%u — skipping step, "
                            "loss_scale %.0f -> %.0f\n",
                            step, h_nan, h_inf, old_scale, g_loss_scale);
                     clean_steps = 0;
                     skip_this_step = true;
                 } else {
-                    if (++clean_steps >= 2000 && g_loss_scale < 65536.0f) {
+                    if (!ACT_IS_BF16 && ++clean_steps >= 2000 && g_loss_scale < 65536.0f) {
                         g_loss_scale *= 2.0f;
                         clean_steps = 0;
                         printf("[LOSS_SCALE] 2000 clean steps — raising to %.0f\n",
@@ -1890,8 +2328,7 @@ printf("║  Safety: %-7s | LR: %-8.1e                             ║\n",
                         skip_this_step = true;
                     }
                     if (!skip_this_step) {
-                        mt_opt.launch_adamw(lr, g_beta1, g_beta2, g_eps, g_wd,
-                                            step + 1, g_loss_scale, g_grad_clip);
+                        opt_update(effective_loss_scale);
                     }
                 }
             }
@@ -1900,13 +2337,10 @@ printf("║  Safety: %-7s | LR: %-8.1e                             ║\n",
         } // end if (!skip_this_step)
 
         // ─── UPDATE COUNTERS ──────────────────────────────────────────────
-        // DDP: each GPU processes B samples, total = B * world_size
-        int effective_world = 1;
-#ifdef USE_DDP
-        if (g_use_ddp) effective_world = g_num_gpus;
-#endif
-        g_tokens_processed += (uint64_t)(B * S * effective_world);
+        // DDP: each GPU processes actual_micros * B samples, total = actual_micros * B * S * world_size
+        g_tokens_processed += (uint64_t)actual_micros * (uint64_t)B * (uint64_t)S * (uint64_t)effective_world;
         step++;
+        if (dataset_eof) break;
 
         // ─── EVAL MILESTONE CHECK ──────────────────────────────────────────
         if (g_eval_every_tokens > 0 && g_tokens_processed >= g_next_eval_tokens) {
@@ -1959,10 +2393,10 @@ printf("║  Safety: %-7s | LR: %-8.1e                             ║\n",
             if (inst_tok_s >= 1e6) snprintf(tps, sizeof(tps), "%.2fM", inst_tok_s / 1e6);
             else                   snprintf(tps, sizeof(tps), "%.1fK", inst_tok_s / 1e3);
 
-            printf("[S%d] step=%-7d seq=%d %s %.2f%% | tok=%s/%s | "
+            printf("[S%d] step=%-7d seq=%d ga=%d ckpt=%d %s %.2f%% | tok=%s/%s | "
                    "loss=%.4f ema=%.4f gnorm=%.2f decay=%.2f lr=%.2e %s tok/s %.1fs/step elapsed=%s ETA %s | "
                    "RAM %.1fGB VRAM %.1fGB GPU(proc) %d%% GPU(sys) %d%%\n",
-                   g_current_phase + 1, step, S,
+                   g_current_phase + 1, step, S, actual_micros, use_grad_ckpt ? 1 : 0,
                    fmt_bar(frac).c_str(), frac * 100.0,
                    fmt_tok2(g_tokens_processed).c_str(), fmt_tok_short(g_max_tokens).c_str(),
                    avg_loss, ema_loss, last_grad_norm, lr_decay_factor, lr, tps, s_per_step,
