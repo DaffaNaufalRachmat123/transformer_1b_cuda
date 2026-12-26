@@ -203,63 +203,61 @@ void PretrainDataset::discover_files() {
     size_t skipped_aliases = 0;
 
     std::vector<std::string> lang_dirs = {
-        "indonesian", "english", "japanese", "mixed", "code", "math", "code_ts", "code_go", "code_py"
+        "indonesian", "english", "japanese", "korean", "chinese", "arabic",
+        "mixed", "code", "math", "code_ts", "code_go", "code_py"
     };
 
     // Mode detection:
-    //  - code/ AND math/ present, no indonesian/ (EN/JA/Code/Math build):
-    //    EN 0.40 / JA 0.30 / Code 0.20 / Math 0.10
-    //  - code/ AND math/ AND indonesian/ (legacy six-bucket 1B build):
+    //  - 9-bucket 6-language Tier A (code/ + math/ + id/ + ko/ + zh/ + ar/):
+    //    EN 0.19 / JA 0.14 / ID 0.13 / KO 0.13 / ZH 0.11 / AR 0.10 / Code 0.08 / Math 0.06 / Mixed 0.06
+    //  - 7-bucket quadrilingual (code/ + math/ + id/ + ko/):
+    //    EN 0.24 / JA 0.18 / ID 0.16 / KO 0.16 / Code 0.10 / Math 0.08 / Mixed 0.08
+    //  - 6-bucket trilingual (code/ + math/ + id/):
     //    EN 0.35 / JA 0.25 / ID 0.20 / Code 0.09 / Math 0.03 / Mixed 0.08
-    //  - trilingual (indonesian/ with a usable file): EN 0.30 / JA 0.25 / ID 0.45
-    //  - bilingual default: EN 0.55 / JA 0.45
-    bool has_indonesian = false;
-    {
-        fs::path id_dir = fs::path(cfg_.corpus_root) / "indonesian";
-        if (fs::exists(id_dir)) {
-            for (const auto& entry : fs::directory_iterator(id_dir)) {
-                if (!entry.is_regular_file()) continue;
-                std::string ext = entry.path().extension().string();
-                if (ext == ".txt" || ext == ".jsonl" || ext == ".tsv") {
-                    has_indonesian = true;
-                    break;
-                }
-            }
-        }
-    }
-    bool has_code = false, has_math = false;
-    for (const char* bucket : {"code", "math"}) {
-        fs::path dir = fs::path(cfg_.corpus_root) / bucket;
-        if (!fs::exists(dir)) continue;
+    //  - prose-only (bilingual / trilingual / quadrilingual / 6-language)
+    auto has_bucket = [&](const char* name) -> bool {
+        fs::path dir = fs::path(cfg_.corpus_root) / name;
+        if (!fs::exists(dir)) return false;
         for (const auto& entry : fs::directory_iterator(dir)) {
             if (!entry.is_regular_file()) continue;
             std::string ext = entry.path().extension().string();
-            if (ext == ".txt" || ext == ".jsonl" || ext == ".tsv") {
-                if (bucket[0] == 'c') has_code = true; else has_math = true;
-                break;
-            }
+            if (ext == ".txt" || ext == ".jsonl" || ext == ".tsv") return true;
         }
-    }
+        return false;
+    };
+    bool has_indonesian = has_bucket("indonesian");
+    bool has_korean     = has_bucket("korean");
+    bool has_chinese    = has_bucket("chinese");
+    bool has_arabic     = has_bucket("arabic");
+    bool has_code       = has_bucket("code");
+    bool has_math       = has_bucket("math");
     const bool has_code_math = has_code && has_math;
-    if (has_code_math && !has_indonesian) {
+    if (has_code_math && has_indonesian && has_korean && has_chinese && has_arabic) {
+        std::cout << "[Dataset] Code+Math+6-Language (EN/JA/ID/KO/ZH/AR) corpora detected — nine-bucket Tier A 1.37B weights\n";
+    } else if (has_code_math && has_indonesian && has_korean) {
+        std::cout << "[Dataset] Code+Math+ID+KO corpora detected — seven-bucket quadrilingual 1B weights\n";
+    } else if (has_code_math && !has_indonesian && !has_korean) {
         std::cout << "[Dataset] EN/JA/Code/Math corpus detected — quad weights\n";
     } else if (has_code_math) {
-        std::cout << "[Dataset] Code+Math corpora detected — six-bucket 1B weights\n";
+        std::cout << "[Dataset] Code+Math corpora detected — multi-bucket 1B weights\n";
+    } else if (has_indonesian && has_korean && has_chinese && has_arabic) {
+        std::cout << "[Dataset] 6-Language corpora detected — prose weights\n";
+    } else if (has_indonesian && has_korean) {
+        std::cout << "[Dataset] Indonesian+Korean corpora detected — quadrilingual weights "
+                     "(EN 0.28 / JA 0.24 / ID 0.24 / KO 0.24)\n";
     } else if (has_indonesian) {
         std::cout << "[Dataset] Indonesian corpus detected — trilingual weights "
                      "(EN 0.30 / JA 0.25 / ID 0.45)\n";
+    } else if (has_korean) {
+        std::cout << "[Dataset] Korean corpus detected — trilingual EN/JA/KO weights "
+                     "(EN 0.40 / JA 0.30 / KO 0.30)\n";
     }
-    // The TW_W_* overrides are only consulted in the code+math branch of
-    // lang_sample_weight. One empty bucket therefore turns a five-bucket 10B
-    // run into a bilingual EN/JA one and ignores every weight the operator set,
-    // with no output beyond a "Skipping missing dir" line. Say so loudly.
     if (!has_code_math) {
-        for (const char* v : {"TW_W_EN", "TW_W_JA", "TW_W_CODE", "TW_W_MATH",
-                              "TW_W_MIXED"}) {
+        for (const char* v : {"TW_W_EN", "TW_W_JA", "TW_W_ID", "TW_W_KO", "TW_W_ZH", "TW_W_AR",
+                              "TW_W_CODE", "TW_W_MATH", "TW_W_MIXED"}) {
             if (std::getenv(v)) {
                 std::cout << "[Dataset] !! " << v << " is set but code/ or math/ "
-                             "is empty — ALL TW_W_* overrides are being IGNORED "
-                             "and this run is falling back to EN 0.55 / JA 0.45\n";
+                             "is empty — ALL TW_W_* overrides are being IGNORED\n";
                 break;
             }
         }
@@ -269,11 +267,15 @@ void PretrainDataset::discover_files() {
         for (auto [name, l] : {std::pair{"en", Language::English},
                                {"ja", Language::Japanese},
                                {"id", Language::Indonesian},
+                               {"ko", Language::Korean},
+                               {"zh", Language::Chinese},
+                               {"ar", Language::Arabic},
                                {"code", Language::Code},
                                {"math", Language::Math},
                                {"mixed", Language::Mixed}, {"ts", Language::CodeTS},
                                {"go", Language::CodeGo}, {"py", Language::CodePy}}) {
-            float w = lang_sample_weight(l, stage_idx_, has_indonesian, true);
+            float w = lang_sample_weight(l, stage_idx_, has_indonesian, true,
+                                         has_korean, has_chinese, has_arabic);
             if (w > 0.0f) std::cout << " " << name << "=" << w;
         }
         std::cout << "\n";
@@ -287,7 +289,8 @@ void PretrainDataset::discover_files() {
         }
         Language lang = lang_from_dirname(dir_name);
         float weight  = lang_sample_weight(lang, stage_idx_, has_indonesian,
-                                           has_code_math);
+                                           has_code_math, has_korean,
+                                           has_chinese, has_arabic);
 
         for (const auto& entry : fs::directory_iterator(dir)) {
             std::string ext = entry.path().extension().string();
@@ -411,17 +414,21 @@ void PretrainDataset::rebuild_distribution() {
 }
 
 void PretrainDataset::update_lang_weights() {
-    bool has_indonesian = false;
+    bool has_indonesian = false, has_korean = false, has_chinese = false, has_arabic = false;
     bool has_code = false, has_math = false;
     for (const auto& f : files_) {
         if (f.lang == Language::Indonesian) has_indonesian = true;
+        if (f.lang == Language::Korean)     has_korean = true;
+        if (f.lang == Language::Chinese)    has_chinese = true;
+        if (f.lang == Language::Arabic)     has_arabic = true;
         if (f.lang == Language::Code)       has_code = true;
         if (f.lang == Language::Math)       has_math = true;
     }
     const bool has_code_math = has_code && has_math;
     for (auto& f : files_) {
         f.weight = lang_sample_weight(f.lang, (int)stage_idx_, has_indonesian,
-                                      has_code_math);
+                                      has_code_math, has_korean,
+                                      has_chinese, has_arabic);
     }
 }
 

@@ -10,23 +10,23 @@
 
 struct ModelConfig {
     // -------------------------------------------------------------------------
-    // Architecture — 1.0B EN/JA/ID ("1b"). Override at runtime with --arch_config.
-    // D=1792, L=26, GQA 28Q:7KV (d_head 64), FFN=4864, V=65536, ctx 2048, QK-Norm.
+    // Architecture — Tier A 1.37B 6-Language (EN/JA/ID/KO/ZH/AR). Override at runtime with --arch_config.
+    // D=2048, L=26, GQA 32Q:8KV (d_head 64), FFN=5632, V=98304, ctx 32768, QK-Norm.
     // -------------------------------------------------------------------------
-    uint32_t vocab_size    = 65536;  // Trilingual BPE (EN/JA/ID/code/math)
-    uint32_t d_model       = 1792;   // embedding dimension (28 * 64)
+    uint32_t vocab_size    = 98304;  // 6-Language BPE (EN/JA/ID/KO/ZH/AR + code/math/STEM)
+    uint32_t d_model       = 2048;   // embedding dimension (32 * 64, uint4 RMSNorm fast path)
     uint32_t n_layers      = 26;     // transformer layers
-    uint32_t n_q_heads     = 28;     // query heads
-    uint32_t n_kv_heads    = 7;      // GQA: key/value heads (4x KV-cache saving)
-    uint32_t d_head        = 64;     // d_model / n_q_heads = 1792/28 (FlashAttn-2 WMMA fast path)
-    uint32_t ffn_dim       = 4864;   // SwiGLU hidden dim ~= 2.71 * d_model (multiple of 256)
+    uint32_t n_q_heads     = 32;     // query heads
+    uint32_t n_kv_heads    = 8;      // GQA: key/value heads (4x KV-cache saving)
+    uint32_t d_head        = 64;     // d_model / n_q_heads = 2048/32 (FlashAttn-2 WMMA fast path)
+    uint32_t ffn_dim       = 5632;   // SwiGLU hidden dim ~= 2.75 * d_model (multiple of 256)
     uint32_t max_seq_len   = 32768;  // max context window (supports 4K -> 8K -> 16K -> 32K curriculum)
 
     // -------------------------------------------------------------------------
     // Derived dimensions (auto-computed)
     // -------------------------------------------------------------------------
-    uint32_t kv_dim() const { return n_kv_heads * d_head; }   // 7*64 = 448
-    uint32_t q_dim()  const { return n_q_heads  * d_head; }   // 28*64 = 1792
+    uint32_t kv_dim() const { return n_kv_heads * d_head; }   // 8*64 = 512
+    uint32_t q_dim()  const { return n_q_heads  * d_head; }   // 32*64 = 2048
 
     // -------------------------------------------------------------------------
     // RoPE, Hybrid Sliding Window Attention (SWA) & Stabilization

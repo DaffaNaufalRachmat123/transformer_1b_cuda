@@ -38,14 +38,17 @@ enum class Language : uint8_t {
     Japanese,
     Mixed,
     Unknown,
-    Code,      // curated code corpus (starcoder) — 1B trilingual build
-    Math, CodeTS, CodeGo, CodePy, Count
+    Code,      // curated code corpus — 1B/1.4B build
+    Math, CodeTS, CodeGo, CodePy, Korean, Chinese, Arabic, Count
 };
 
 inline Language lang_from_dirname(const std::string& name) {
     if (name == "indonesian") return Language::Indonesian;
     if (name == "english")    return Language::English;
     if (name == "japanese")   return Language::Japanese;
+    if (name == "korean")     return Language::Korean;
+    if (name == "chinese")    return Language::Chinese;
+    if (name == "arabic")     return Language::Arabic;
     if (name == "mixed")      return Language::Mixed;
     if (name == "code")       return Language::Code;
     if (name == "math")       return Language::Math;
@@ -56,50 +59,65 @@ inline Language lang_from_dirname(const std::string& name) {
 }
 
 // Per-phase language sampling weights.
-// Four supported corpus layouts:
+// Supported corpus layouts:
 //   - Bilingual (EN+JA only):               EN 0.55 / JA 0.45.
 //   - Trilingual (indonesian/ present):     EN 0.30 / JA 0.25 / ID 0.45.
-//   - Quad EN/JA/Code/Math (no indonesian/):
-//     JA 0.30 / EN 0.26 / Code 0.19 / Math 0.14 / Mixed 0.11 — the layout
-//     produced by scripts/build_pretrain_corpus.py. Japanese leads because it
-//     is the least compressible: the tokenizer averages 1.16 characters per
-//     token on Japanese against 4.15 on English, so an equal token count buys
-//     roughly a third as much Japanese text. Mixed carries fact injection and
-//     the EN<->JA parallel pairs, which is the only place those capabilities
-//     are trained, so it must not default to zero.
+//   - Quadrilingual (indonesian/ + korean/): EN 0.28 / JA 0.24 / ID 0.24 / KO 0.24.
 //   - Six-bucket 1B build (code/ + math/ + indonesian/):
 //     EN 0.35 / JA 0.25 / ID 0.20 / Code 0.09 / Math 0.03 / Mixed 0.08.
-// Weights are overridable via environment variables (read once per process;
-// this is a cold path) — used for smoke runs and ablations:
-//   TW_W_EN, TW_W_JA, TW_W_ID, TW_W_CODE, TW_W_MATH, TW_W_MIXED
-// The caller passes which optional buckets exist so the same binary can
-// serve every corpus layout without recompiling.
+//   - Seven-bucket quadrilingual 1B build (code/ + math/ + indonesian/ + korean/):
+//     EN 0.24 / JA 0.18 / ID 0.16 / KO 0.16 / Code 0.10 / Math 0.08 / Mixed 0.08.
+//   - Nine-bucket 6-language Tier A 1.37B build (EN/JA/ID/KO/ZH/AR + Code/Math/Mixed):
+//     EN 0.19 / JA 0.14 / ID 0.13 / KO 0.13 / ZH 0.11 / AR 0.10 / Code 0.08 / Math 0.06 / Mixed 0.06.
+// Weights are overridable via environment variables:
+//   TW_W_EN, TW_W_JA, TW_W_ID, TW_W_KO, TW_W_ZH, TW_W_AR, TW_W_CODE, TW_W_MATH, TW_W_MIXED
 inline float lang_sample_weight(Language l, int phase = 0,
                                 bool has_indonesian = false,
-                                bool has_code_math = false) {
+                                bool has_code_math = false,
+                                bool has_korean = false,
+                                bool has_chinese = false,
+                                bool has_arabic = false) {
     (void)phase;  // single-phase, no curriculum
     if (has_code_math) {
         struct BucketWeights {
-            float en, ja, id, code, math, mixed;
+            float en, ja, id, ko, zh, ar, code, math, mixed;
             static float env_or(const char* key, float def) {
                 const char* v = std::getenv(key);
                 return v ? (float)std::atof(v) : def;
             }
-            explicit BucketWeights(bool with_id)
-                : en(env_or("TW_W_EN",   with_id ? 0.35f : 0.27f)),
-                  ja(env_or("TW_W_JA",   with_id ? 0.25f : 0.30f)),
-                  id(env_or("TW_W_ID",   with_id ? 0.20f : 0.00f)),
-                  code(env_or("TW_W_CODE", with_id ? 0.09f : 0.19f)),
-                  math(env_or("TW_W_MATH", with_id ? 0.03f : 0.15f)),
-                  mixed(env_or("TW_W_MIXED", with_id ? 0.08f : 0.09f)) {}
+            BucketWeights(bool with_id, bool with_ko, bool with_zh, bool with_ar) {
+                if (with_id && with_ko && with_zh && with_ar) {
+                    // 9-bucket 6-language Tier A (1.37B, V=98304)
+                    en    = env_or("TW_W_EN",    0.19f);
+                    ja    = env_or("TW_W_JA",    0.14f);
+                    id    = env_or("TW_W_ID",    0.13f);
+                    ko    = env_or("TW_W_KO",    0.13f);
+                    zh    = env_or("TW_W_ZH",    0.11f);
+                    ar    = env_or("TW_W_AR",    0.10f);
+                    code  = env_or("TW_W_CODE",  0.08f);
+                    math  = env_or("TW_W_MATH",  0.06f);
+                    mixed = env_or("TW_W_MIXED", 0.06f);
+                } else {
+                    en    = env_or("TW_W_EN",    (with_id && with_ko) ? 0.24f : (with_id ? 0.35f : (with_ko ? 0.25f : 0.27f)));
+                    ja    = env_or("TW_W_JA",    (with_id && with_ko) ? 0.18f : (with_id ? 0.25f : (with_ko ? 0.23f : 0.30f)));
+                    id    = env_or("TW_W_ID",    (with_id && with_ko) ? 0.16f : (with_id ? 0.20f : 0.00f));
+                    ko    = env_or("TW_W_KO",    (with_id && with_ko) ? 0.16f : (with_ko ? 0.20f : 0.00f));
+                    zh    = env_or("TW_W_ZH",    with_zh ? 0.12f : 0.00f);
+                    ar    = env_or("TW_W_AR",    with_ar ? 0.10f : 0.00f);
+                    code  = env_or("TW_W_CODE",  (with_id && with_ko) ? 0.10f : (with_id ? 0.09f : (with_ko ? 0.14f : 0.19f)));
+                    math  = env_or("TW_W_MATH",  (with_id && with_ko) ? 0.08f : (with_id ? 0.03f : (with_ko ? 0.10f : 0.15f)));
+                    mixed = env_or("TW_W_MIXED", (with_id && with_ko) ? 0.08f : (with_id ? 0.08f : (with_ko ? 0.08f : 0.09f)));
+                }
+            }
         };
-        static const BucketWeights W6(true);
-        static const BucketWeights W4(false);
-        const BucketWeights& W = has_indonesian ? W6 : W4;
+        const BucketWeights W(has_indonesian, has_korean, has_chinese, has_arabic);
         switch (l) {
             case Language::English:    return W.en;
             case Language::Japanese:   return W.ja;
             case Language::Indonesian: return W.id;
+            case Language::Korean:     return W.ko;
+            case Language::Chinese:    return W.zh;
+            case Language::Arabic:     return W.ar;
             case Language::Code:       return W.code;
             case Language::Math:       return W.math;
             case Language::Mixed:      return W.mixed;
@@ -109,11 +127,39 @@ inline float lang_sample_weight(Language l, int phase = 0,
             default:                   return 0.00f;
         }
     }
+    if (has_indonesian && has_korean && has_chinese && has_arabic) {
+        switch (l) {
+            case Language::English:    return 0.20f;
+            case Language::Japanese:   return 0.16f;
+            case Language::Indonesian: return 0.16f;
+            case Language::Korean:     return 0.16f;
+            case Language::Chinese:    return 0.16f;
+            case Language::Arabic:     return 0.16f;
+            default:                   return 0.00f;
+        }
+    }
+    if (has_indonesian && has_korean) {
+        switch (l) {
+            case Language::English:    return 0.28f;
+            case Language::Japanese:   return 0.24f;
+            case Language::Indonesian: return 0.24f;
+            case Language::Korean:     return 0.24f;
+            default:                   return 0.00f;
+        }
+    }
     if (has_indonesian) {
         switch (l) {
             case Language::English:    return 0.30f;
             case Language::Japanese:   return 0.25f;
             case Language::Indonesian: return 0.45f;
+            default:                   return 0.00f;
+        }
+    }
+    if (has_korean) {
+        switch (l) {
+            case Language::English:    return 0.40f;
+            case Language::Japanese:   return 0.30f;
+            case Language::Korean:     return 0.30f;
             default:                   return 0.00f;
         }
     }

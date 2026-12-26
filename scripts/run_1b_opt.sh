@@ -12,7 +12,7 @@
 #
 # Optional env overrides:
 #   DATA_DIR=data/corpus_1b
-#   VOCAB_DIR=vocab_9
+#   VOCAB_DIR=vocab_10
 #   ARCH_CFG=config_1b.json
 #   CKPT_DIR=checkpoints/1b_opt
 #   BATCH_SIZE=4          # per-GPU micro-batch at seq=4096 (auto-scales on seq switches)
@@ -25,7 +25,7 @@ cd "$(dirname "$0")/.."
 
 MODE="${1:-help}"
 DATA_DIR="${DATA_DIR:-data/corpus_1b}"
-VOCAB_DIR="${VOCAB_DIR:-vocab_9}"
+VOCAB_DIR="${VOCAB_DIR:-vocab_10}"
 ARCH_CFG="${ARCH_CFG:-config_1b.json}"
 CKPT_DIR="${CKPT_DIR:-checkpoints/1b_opt}"
 BATCH_SIZE="${BATCH_SIZE:-4}"
