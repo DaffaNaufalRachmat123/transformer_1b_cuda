@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 r"""
-clean_dedup_corpus_180b.py — 7-Stage Structural Cleaner, 2-Level Deduplicator
-(Exact SHA-256 + MinHash LSH 0.80), Parallel Tag Repair, & Holdout Decontaminator
-for Tier A 1.37B (6 Languages EN/JA/ID/KO/ZH/AR · V=98,304 · 180B Budget).
+clean_dedup_corpus_180b.py — V2 8-Stage Surgical Structural Cleaner, 2-Level Deduplicator
+(Exact SHA-256 + MinHash LSH 0.80), Parallel Tag Repair, Zero-Distillation Guard,
+& Holdout Decontaminator for Tier A 1.37B (6 Languages EN/JA/ID/KO/ZH/AR · V=98,304 · 180B Budget).
 
 Policy:
-  - ZERO NSFW / adult content filtering (strictly structural cleanliness only).
-  - ZERO distillation / synthetic rewriting.
+  - ZERO NSFW / adult / topic filtering (strictly structural attribute cleanliness only!).
+  - ZERO distillation / synthetic teacher CoT (drops <|begin_of_thought|>/<|im_start|> leaks).
   - Option B (--mode pilot): cleans a stratified multi-branch pilot sample into
     D:\transformer_175b_data\corpus_clean_pilot_98k\ WITHOUT modifying or deleting
     a single byte of 175b or 50b_ext.
@@ -20,6 +20,7 @@ import argparse
 import array
 import collections
 import hashlib
+import html
 import json
 import re
 import sys
@@ -33,22 +34,110 @@ DOC_SEP = "\n<|endoftext|>\n"
 MB = 1024 * 1024
 KB = 1024
 
-# Structural hygiene patterns (NO NSFW keywords!)
-RE_CTRL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
-RE_CORRUPT_LETTER_RUN = re.compile(r"([^\W\d_])\1{9,}", re.U)  # e.g. ąąąąąąąąąą (letters only, NOT === or ---)
-RE_ASCII_DIVIDER = re.compile(r"([=\-*_#~`\.])\1{16,}")        # collapse legitimate long dividers to 16 chars
-RE_HTML_SOUP = re.compile(r"<(?:div|span|script|style|table|tr|td|a\s+href|img\s+src|meta|link|iframe)\b", re.I)
+# ---------------------------------------------------------------------------
+# V2 Structural Hygiene Patterns (ZERO NSFW / Topic keywords!)
+# ---------------------------------------------------------------------------
+RE_CTRL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\u200b\u200c\u200d\ufeff\xad\u202a-\u202e\u2060]")
+RE_PUA = re.compile(r"[\ue000-\uf8ff]")
+RE_CORRUPT_LETTER_RUN = re.compile(r"([^\W\d_])\1{9,}", re.U)
+RE_ASCII_DIVIDER = re.compile(r"([=\-*_#~`\.])\1{16,}")
 RE_WS = re.compile(r"\s+")
+
+# Foreign / Distillation tokenizer artifacts (MUST DROP whole doc if present!)
+RE_DISTILL_OR_FOREIGN_TAG = re.compile(
+    r"(?:<\|(?:begin_of_thought|end_of_thought|begin_of_solution|end_of_solution|im_start|im_end|eot_id|start_header_id|end_header_id|reserved_special_token[^|]*)\|>|<unk>|\[UNK\]|\[CLS\]|\[SEP\])",
+    re.I,
+)
+# Stray <s> / </s> in prose ONLY (never used on code or Isabelle \<s>!)
+RE_STRAY_PROSE_S_TAG = re.compile(r"(?<!\\)</?s>(?!\w)")
+
+# Non-code HTML/XML leaks (safe against LaTeX $1<p<2$ and bra-ket <a|b>!)
+RE_HTML_SOUP = re.compile(r"<(?:div|span|script|style|table|tbody|tr|td|th|a\s+href|img\s+src|meta|link|iframe)\b[^>]*>", re.I)
+RE_HTML_REF_BLOCK = re.compile(r"<ref\b[^>]*>[\s\S]{0,800}?</ref>", re.I)
+RE_HTML_TAG_STRIP = re.compile(
+    r"</?(?:div|span|p|br|table|tbody|thead|tr|td|th|ref|ul|ol|li|a|img|script|style|font|center|h[1-6]|sup|sub|small|big|blockquote|hr|b|i|u|strong|em)(?:\s+[^<>]{0,260})?/?>",
+    re.I,
+)
+RE_MSO_STYLE_LINE = re.compile(r"(?:style\s*=\s*['\"][^'\"]*(?:mso-|font-size|windowtext|margin-top)[^'\"]*['\"]|solid windowtext\s+[\d.]+pt)", re.I)
+
+# Wiki / LibreTexts markup leaks
+RE_WIKI_INFOBOX = re.compile(r"\{\{\s*(?:Infobox|cite\b|reflist|navbox|stub|formatnum|Gutenberg|main|see also)[^}\n]{0,400}(?:\}\})?", re.I)
+RE_WIKI_FILE_CAT = re.compile(r"\[\[(?:Category|File|Image|Portal|Special|Kategori|Berkas|ファイル|분류|分类|تصنيف):[^\]\n]{1,200}\]?\]?", re.I)
+RE_WIKI_TABLE_START = re.compile(r"^\s*\{\|\s*(?:class|style)=.*$", re.M | re.I)
+RE_LIBRETEXTS_HDR = re.compile(r"\bLast updated\s+Save as PDF\s+Page ID\s+\d+\b", re.I)
+
+# Aozora true editorial annotations & furigana (preserves modern JA emphasis 《語彙》!)
+RE_AOZORA_NOTE = re.compile(r"［＃[^］]{1,150}］")
+RE_AOZORA_RUBY = re.compile(r"(?:｜([^《\n]{1,20})《([ぁ-ゖァ-ヺー・]{1,20})》|([\u4e00-\u9fff々〆ヵヶ]{1,8})《([ぁ-ゖァ-ヺー]{1,16})》)")
+
+# Gutenberg boilerplate boundaries
+RE_GUTENBERG_START = re.compile(r"\*\*\*\s*START OF (?:THE|THIS) PROJECT GUTENBERG[^\n]*\*\*\*", re.I)
+RE_GUTENBERG_END = re.compile(r"(?:\*\*\*\s*END OF (?:THE|THIS) PROJECT GUTENBERG[^\n]*|End of (?:the )?Project Gutenberg(?:'s)? [^\n]*)", re.I)
+
+# Structural boilerplate lines ONLY (0% NSFW / topic words!)
+RE_BOILER_LINE = re.compile(
+    r"(?:"
+    r"All [Rr]ights [Rr]eserved\.?(?:\s*\|.*)?$"
+    r"|Copyright\s*(?:©|\(c\)|ⓒ|@)\s*\d{4}"
+    r"|By using this website you agree to our Cookie Policy"
+    r"|^\s*(?:Skip to (?:main )?content|Jump to (?:navigation|search)|Share on (?:Facebook|Twitter)|Click here to (?:return to|find Questions)|Privacy Policy|Cookie Policy|Terms of (?:Service|Use)|Back to top)\b"
+    r"|本微信公众号发布的文字及图片除原创外"
+    r"|新しい記事を書く事で広告が消せます"
+    r"|この広告は、90日以上更新していないブログに表示しています"
+    r"|上記の広告は[１1]ヶ月以上更新のないブログに表示されています"
+    r"|引用をストックできませんでした|限定公開記事のため引用できません|引用するにはまずログインしてください"
+    r"|등록된 댓글이 없습니다"
+    r"|^\s*(?:email@example\.com|firstname\.lastname@example\.org)\s*$"
+    r"|لن يتم نشر عنوان بريدك الإلكتروني"
+    r"|إضافة رد من هو لاعبك المفضل"
+    r"|<translation type=\"unfinished\"></translation>"
+    r"|^\s*(?:0x[0-9a-fA-F]{8},\s*){3,}"
+    r"|Lookup\s*\|\s*Welcome\s*\|\s*Wiki\s*\|\s*Register"
+    r"|Thank you for using the timer\s*-\s*this advanced tool"
+    r"|This topic is locked\.\s*If you want to discuss"
+    r"|^\s*\.{5,}\s*\d+\s*$"
+    r"|^.{2,120}\.{6,}\s*\d+\s*$"
+    r"|^\s*(?:[-_=*#~]){12,}\s*$"
+    r")",
+    re.I,
+)
+
+# Junk / truncated opening lines (only clearly broken scrapes, preserves Korean/JA/ID sentences starting with loanwords!)
+RE_TRUNC_LEAD_LINE = re.compile(
+    r"^(?:"
+    r"[.,;:!?)\]}>]+(?:\s|$)"
+    r"|\.{2,}\s*[a-z]"
+    r"|(?:https?://|www\.)\S+\s*$"
+    r"|(?:search|iklan|wawancara|sumber gambar:.*|files/\s*--.*|of\s+\d+\s*/\s*\d+|ⓒ\s*\S+)\s*$"
+    r")",
+    re.I,
+)
+
+# Mojibake UTF-8-decoded-as-CP1252/Latin1 repair table
+MOJIBAKE_MAP = [
+    ("â€™", "’"), ("â€˜", "‘"), ("â€œ", "“"), ("â€\x9d", "”"), ("â€\x9c", "“"),
+    ("â€\x94", "—"), ("â€\x93", "–"), ("â€”", "—"), ("â€“", "–"), ("â€¦", "…"),
+    ("â€¢", "•"), ("â€", "”"),
+    ("Ã©", "é"), ("Ã¨", "è"), ("Ãª", "ê"), ("Ã«", "ë"), ("Ã¡", "á"), ("Ã ", "à"),
+    ("Ã¢", "â"), ("Ã¤", "ä"), ("Ã³", "ó"), ("Ã²", "ò"), ("Ã´", "ô"), ("Ã¶", "ö"),
+    ("Ãº", "ú"), ("Ã¹", "ù"), ("Ã»", "û"), ("Ã¼", "ü"), ("Ã±", "ñ"), ("Ã§", "ç"),
+    ("Ã­", "í"), ("Ã®", "î"), ("Ã¯", "ï"), ("Ã—", "×"), ("Ã·", "÷"),
+    ("Â ", " "), ("Â ", " "), ("Â©", "©"), ("Â®", "®"), ("Â°", "°"), ("Â±", "±"),
+    ("ï»¿", ""),
+]
+RE_SEVERE_GBK_MOJIBAKE = re.compile(r"[À-ÿ][¼½¾±°´¹º»¿×÷]{2,}|4ď&#x20AC;")
+
+# Permissive license header collapser (for code)
 RE_LICENSE_HDR = re.compile(
-    r"(?is)^(?:/\*[\s\S]{300,3000}?(?:apache license|mit license|gnu general public license|permission is hereby granted|redistribution and use in source)[\s\S]*?\*/"
-    r"|(?:(?://|#|--)\s*[^\n]*\n){12,})"
+    r"(?is)^(?:/\*[\s\S]{250,3500}?(?:apache license|mit license|gnu general public license|bsd|permission is hereby granted|redistribution and use in source|licensed under|copyright)[\s\S]*?\*/"
+    r"|(?:(?://|#|--)\s*(?:copyright|licensed under|apache|mit|bsd|use of this source code|you may not use this file|see https?://|spdx-license)[^\n]*\n(?:(?://|#|--)\s*[^\n]*\n){2,30}))"
 )
 
 # 128-permutation MinHash constants (universal hashing mod Mersenne prime 2^61 - 1)
 MERSENNE_PRIME = (1 << 61) - 1
 NUM_PERM = 128
 NUM_BANDS = 16
-ROWS_PER_BAND = 8  # 16 * 8 = 128 -> LSH threshold ~(1/16)^(1/8) ~= 0.71, verified >= 0.80 exact Jaccard
+ROWS_PER_BAND = 8
 _MINHASH_A = [(0x9E3779B97F4A7C15 * (i + 1) + 0xBF58476D1CE4E5B9) % MERSENNE_PRIME or 1 for i in range(NUM_PERM)]
 _MINHASH_B = [(0x94D049BB133111EB * (i + 7) + 0x100000001B3) % MERSENNE_PRIME for i in range(NUM_PERM)]
 
@@ -64,7 +153,6 @@ class FastMinHashLSH:
     @staticmethod
     def compute_signature(text: str) -> tuple[int, ...]:
         norm = RE_WS.sub(" ", text.lower().strip())
-        # Use 5-word shingles for spaced scripts, fallback to 8-char shingles for CJK/no-space text
         words = norm.split()
         if len(words) >= 20:
             shingles = {
@@ -91,7 +179,6 @@ class FastMinHashLSH:
         return tuple(sig)
 
     def check_and_insert(self, text: str) -> bool:
-        """Returns True if text is a near-duplicate (Jaccard >= threshold) of an already-indexed doc."""
         sig = self.compute_signature(text)
         candidates: set[int] = set()
         band_keys = []
@@ -125,8 +212,13 @@ def load_old_decoder(vocab_path: Path):
 
 
 def detect_lang_6(s: str) -> str:
-    """Fast deterministic 6-language + other classifier (en, ja, id, ko, zh, ar, other)."""
-    sample = s[:1600]
+    """
+    V2 Dominant-Script Ratio 6-language classifier (en, ja, id, ko, zh, ar, other).
+    Samples start + middle of document to prevent English books with a few Hanzi/Kana
+    citations or Latin Pe̍h-ōe-jī from ever being misrouted!
+    """
+    n = len(s)
+    sample = s[:2500] + (s[n // 2 : n // 2 + 2500] if n > 6000 else "")
     ja = ko = han = ar = cyr = ind_scr = lat = 0
     for ch in sample:
         o = ord(ch)
@@ -144,25 +236,126 @@ def detect_lang_6(s: str) -> str:
             ind_scr += 1
         elif (0x41 <= o <= 0x5A) or (0x61 <= o <= 0x7A):
             lat += 1
-    if ja >= 5:
-        return "ja"
-    if ko >= 5:
-        return "ko"
-    if han >= 12:
-        return "zh"
-    if ar >= 12:
-        return "ar"
-    if cyr >= 15 or ind_scr >= 15:
+
+    total = ja + ko + han + ar + cyr + ind_scr + lat
+    if total < 12:
         return "other"
-    if lat >= 25:
+
+    if (ja + han) / total >= 0.25 and ja / total >= 0.08:
+        return "ja"
+    if ko / total >= 0.25:
+        return "ko"
+    if han / total >= 0.30 and ja / total < 0.05:
+        return "zh"
+    if ar / total >= 0.30:
+        return "ar"
+    if (cyr + ind_scr) / total >= 0.25:
+        return "other"
+    if lat / total >= 0.50:
         low = " " + sample.lower() + " "
-        id_hits = sum(1 for m in (" yang ", " dan ", " dengan ", " untuk ", " dari ", " dalam ", " pada ", " tidak ", " adalah ", " ini ", " saya ", " kamu ", " dia ") if m in low)
-        en_hits = sum(1 for m in (" the ", " and ", " of ", " to ", " in ", " is ", " that ", " for ", " with ", " was ", " are ", " have ") if m in low)
+        id_hits = sum(1 for m in (" yang ", " dan ", " dengan ", " untuk ", " dari ", " dalam ", " pada ", " tidak ", " adalah ", " ini ", " saya ", " kamu ", " dia ", " atau ", " oleh ") if m in low)
+        en_hits = sum(1 for m in (" the ", " and ", " of ", " to ", " in ", " is ", " that ", " for ", " with ", " was ", " are ", " have ", " this ", " from ") if m in low)
         if id_hits >= 2 and id_hits >= en_hits:
             return "id"
         if en_hits >= 2:
             return "en"
     return "other"
+
+
+def repair_mojibake(text: str) -> str:
+    if any(m in text for m in ("â€", "Ã", "Â ", "Â ", "Â©", "Â®", "Â°", "Â±", "ï»¿")):
+        for bad, good in MOJIBAKE_MAP:
+            if bad in text:
+                text = text.replace(bad, good)
+    return text
+
+
+def scrub_prose_attributes(text: str, lang: str, counters: dict) -> str | None:
+    """V2 Attribute-Level Scrubber for prose/math (ZERO NSFW/topic filtering!)."""
+    # Strip Gutenberg header/footer if present
+    m_start = RE_GUTENBERG_START.search(text[:6000])
+    if m_start:
+        text = text[m_start.end():].lstrip()
+        counters["gutenberg_stripped"] += 1
+    m_end = RE_GUTENBERG_END.search(text)
+    if m_end and m_end.start() > len(text) * 0.4:
+        text = text[:m_end.start()].rstrip()
+        counters["gutenberg_stripped"] += 1
+
+    # Strip <ref>...</ref>, HTML tags, Wiki/LibreTexts markup, stray </s>
+    if "<ref" in text.lower():
+        text = RE_HTML_REF_BLOCK.sub("", text)
+    if "<" in text:
+        text = RE_HTML_TAG_STRIP.sub("", text)
+        text = RE_STRAY_PROSE_S_TAG.sub("", text)
+    if "{{" in text or "[[" in text or "{|" in text or "Page ID" in text:
+        text = RE_WIKI_INFOBOX.sub("", text)
+        text = RE_WIKI_FILE_CAT.sub("", text)
+        text = RE_WIKI_TABLE_START.sub("", text)
+        text = RE_LIBRETEXTS_HDR.sub("", text)
+
+    # Unescape HTML entities AFTER tag stripping
+    if "&" in text and ";" in text:
+        text = html.unescape(text)
+        # Clean up any leftover entities that turned into tags/controls
+        text = RE_CTRL.sub("", text)
+
+    # Repair UTF-8-as-Latin1 mojibake
+    text = repair_mojibake(text)
+    if RE_SEVERE_GBK_MOJIBAKE.search(text[:4000]):
+        counters["drop_severe_mojibake"] += 1
+        return None
+
+    # Strip Unicode PUA chars in prose (broken PDF math glyphs)
+    if RE_PUA.search(text):
+        text = RE_PUA.sub("", text)
+
+    # True Aozora editorial brackets & furigana (JA only; keeps 《emphasis》!)
+    if lang == "ja":
+        text = RE_AOZORA_NOTE.sub("", text)
+        text = RE_AOZORA_RUBY.sub(lambda m: m.group(1) or m.group(3) or "", text)
+
+    # Line-by-line boilerplate & MS-Word CSS filter
+    lines = text.splitlines()
+    clean_lines = []
+    for ln in lines:
+        ls = ln.strip()
+        if not ls:
+            clean_lines.append("")
+            continue
+        if RE_BOILER_LINE.search(ls) or RE_MSO_STYLE_LINE.search(ls):
+            counters["boiler_lines_removed"] += 1
+            continue
+        clean_lines.append(ln)
+
+    # Trim clearly broken / truncated leading lines (up to first 3 lines)
+    trimmed = 0
+    while clean_lines and trimmed < 3:
+        first = clean_lines[0].strip()
+        if not first:
+            clean_lines.pop(0)
+            continue
+        if RE_TRUNC_LEAD_LINE.match(first):
+            clean_lines.pop(0)
+            trimmed += 1
+            counters["trunc_lead_trimmed"] += 1
+            continue
+        # Catch truncated English sentence fragment (starts with lowercase word + space, purely Latin, not URL/math/Korean loanword)
+        if lang == "en" and first[0].islower() and len(first) < 220 and not first.startswith(("http", "e.g.", "i.e.")):
+            # Only trim if very short orphan fragment like "tation of card."
+            if len(first.split()) <= 6:
+                clean_lines.pop(0)
+                trimmed += 1
+                counters["trunc_lead_trimmed"] += 1
+                continue
+        break
+
+    text = "\n".join(clean_lines)
+    text = re.sub(r"\n{3,}", "\n\n", text).strip()
+    if len(text) < 80:
+        counters["drop_stub_short"] += 1
+        return None
+    return text
 
 
 def is_broken_ocr_table(s: str) -> bool:
@@ -179,11 +372,19 @@ def is_broken_ocr_table(s: str) -> bool:
 
 def scrub_parallel_doc(doc: str, counters: dict) -> str | None:
     """
-    Stage 1+3 specialized repair for 02e_multilingual_parallel:
-      - Repairs mislabeled <|lang_ja|> tags on Indonesian/Korean/Arabic/Chinese targets!
-      - Deduplicates repeated short subtitle/sentence pairs inside a parallel block!
+    V2 Repair for 02e_multilingual_parallel:
+      - Strips stray <|end|>, HTML entities/tags, mojibake, invisible chars!
+      - Repairs mislabeled <|lang_*|> tags using V2 ratio-based detect_lang_6()!
+      - Deduplicates repeated sentence pairs inside a parallel block!
       - Drops non-6-language pairs cleanly.
     """
+    doc = doc.replace("<|end|>", "")
+    doc = RE_CTRL.sub("", doc)
+    doc = RE_PUA.sub("", doc)
+    if "&" in doc and ";" in doc:
+        doc = html.unescape(doc)
+    doc = repair_mojibake(doc)
+
     chunks = re.split(r"\n{2,}", doc.strip())
     kept = []
     seen_pairs: set[str] = set()
@@ -193,12 +394,15 @@ def scrub_parallel_doc(doc: str, counters: dict) -> str | None:
         if "<|translate|>" not in block:
             continue
         left, right = block.split("<|translate|>", 1)
-        left = left.strip()
-        # Extract any existing <|lang_*|> tag on right side
+        left = RE_HTML_TAG_STRIP.sub("", left).strip()
         m = re.match(r"^\s*(<\|lang_[a-z]+\|>)\s*(.*)$", right, re.S)
         orig_tag = m.group(1) if m else ""
-        target_txt = (m.group(2) if m else right).strip()
+        target_txt = RE_HTML_TAG_STRIP.sub("", (m.group(2) if m else right)).strip()
         if len(left) < 12 or len(target_txt) < 12:
+            continue
+        if RE_BOILER_LINE.search(left) or RE_BOILER_LINE.search(target_txt):
+            continue
+        if RE_TRUNC_LEAD_LINE.match(left) or RE_TRUNC_LEAD_LINE.match(target_txt):
             continue
 
         src_lang = detect_lang_6(left + " " + left)
@@ -224,18 +428,20 @@ def scrub_parallel_doc(doc: str, counters: dict) -> str | None:
 
 def scrub_intra_doc_repetition(text: str, is_code: bool, global_para_counts: dict[str, int], counters: dict) -> str | None:
     """
-    Stage 3: Remove duplicate paragraphs within a doc + global boilerplate paragraphs (>5x)
-    + collapse long license headers in code + enforce Gopher/FineWeb repetition gates.
+    Stage 3: Collapse code license headers, remove intra-doc duplicate paragraphs,
+    drop global boilerplate paragraphs (>5x), and enforce Gopher/FineWeb repetition gates.
     """
     if is_code:
         new_t, n_sub = RE_LICENSE_HDR.subn("// [permissive-license-header]\n", text, count=1)
         if n_sub:
             text = new_t
             counters["license_hdr_collapsed"] += 1
+        if RE_SEVERE_GBK_MOJIBAKE.search(text[:6000]):
+            counters["drop_severe_mojibake"] += 1
+            return None
 
-    # Intra-doc paragraph dedup (preserve order)
     paras = text.split("\n\n")
-    if len(paras) >= 3:
+    if len(paras) >= 2:
         seen_p: set[str] = set()
         clean_paras = []
         removed_p = 0
@@ -247,18 +453,20 @@ def scrub_intra_doc_repetition(text: str, is_code: bool, global_para_counts: dic
                     removed_p += 1
                     continue
                 seen_p.add(ph)
-                if len(ps) >= 200 and not is_code:
+                if len(ps) >= 160 and not is_code:
                     cnt = global_para_counts.get(ph, 0) + 1
                     global_para_counts[ph] = cnt
-                    if cnt > 5:
+                    if cnt > 4:
                         counters["global_boilerplate_para_removed"] += 1
                         continue
             clean_paras.append(p)
         if removed_p:
             counters["intra_para_removed"] += removed_p
-            text = "\n\n".join(clean_paras)
+        text = "\n\n".join(clean_paras).strip()
+        if len(text) < 80:
+            counters["drop_stub_short"] += 1
+            return None
 
-    # Line-level repetition gate (non-code)
     if not is_code:
         lines = [l.strip() for l in text.splitlines() if len(l.strip()) >= 20]
         if len(lines) >= 10:
@@ -267,7 +475,6 @@ def scrub_intra_doc_repetition(text: str, is_code: bool, global_para_counts: dic
                 counters["drop_line_rep"] += 1
                 return None
 
-    # 8-gram & top 5-gram degeneration gate
     words = text.split()
     if len(words) >= 80:
         w = words[:2000]
@@ -287,7 +494,6 @@ def scrub_intra_doc_repetition(text: str, is_code: bool, global_para_counts: dic
 
 
 def build_holdout_13gram_index(repo_root: Path) -> set[bytes]:
-    """Stage 6: Load 13-gram hashes from any local holdout eval files for decontamination."""
     grams: set[bytes] = set()
     eval_dirs = [repo_root / "eval_data", repo_root / "data" / "gsm8k"]
     for ed in eval_dirs:
@@ -321,6 +527,7 @@ def has_holdout_contamination(text: str, holdout_13g: set[bytes]) -> bool:
 
 
 def iter_zst_docs(shard_path: Path, tok_bytes: list, max_raw_bytes: int):
+    """V2 Decoder: splits on ID 0 (<|endoftext|>) AND strips trailing/stray ID 4 (<|end|>)!"""
     dctx = zstd.ZstdDecompressor()
     buf_ids = array.array("H")
     seen_first = False
@@ -349,8 +556,11 @@ def iter_zst_docs(shard_path: Path, tok_bytes: list, max_raw_bytes: int):
                             continue
                         if start < i:
                             buf_ids.extend(ids[start:i])
+                        # V2 FIX: strip trailing <|end|> (token ID 4) so it NEVER glues onto doc text!
+                        while buf_ids and buf_ids[-1] == 4:
+                            buf_ids.pop()
                         if len(buf_ids) > 0:
-                            raw = b"".join(tok_bytes[t] for t in buf_ids)
+                            raw = b"".join(tok_bytes[t] for t in buf_ids if t != 4)
                             yield len(buf_ids), raw.decode("utf-8", errors="replace")
                         buf_ids = array.array("H")
                         start = i + 1
@@ -380,10 +590,10 @@ def route_bucket(branch: str, text: str, lang: str) -> str | None:
 
 
 def main() -> int:
-    ap = argparse.ArgumentParser(description="7-Stage Zero-NSFW Structural Cleaner & 2-Level Deduplicator (Tier A 1.37B).")
+    ap = argparse.ArgumentParser(description="V2 8-Stage Zero-NSFW Structural Cleaner & 2-Level Deduplicator (Tier A 1.37B).")
     ap.add_argument("--mode", choices=["pilot", "full"], default="pilot")
     ap.add_argument("--out_dir", type=Path, default=Path(r"D:\transformer_175b_data\corpus_clean_pilot_98k"))
-    ap.add_argument("--pilot_raw_mb_per_branch", type=int, default=24, help="Decompressed uint16 MB scanned per branch in pilot mode")
+    ap.add_argument("--pilot_raw_mb_per_branch", type=int, default=24)
     args = ap.parse_args()
 
     t0 = time.time()
@@ -392,12 +602,11 @@ def main() -> int:
     c175 = Path(r"D:\transformer_175b_data\corpus_175b")
     c50 = Path(r"D:\transformer_50b_ext\corpus_50b_ext")
 
-    print(f"=== 7-Stage Zero-NSFW Cleaner ({args.mode.upper()} mode) -> {args.out_dir} ===", flush=True)
+    print(f"=== V2 8-Stage Zero-NSFW Surgical Cleaner ({args.mode.upper()} mode) -> {args.out_dir} ===", flush=True)
     tok_bytes = load_old_decoder(vocab_old)
     holdout_13g = build_holdout_13gram_index(repo_root)
     print(f"Loaded holdout 13-gram decontamination index: {len(holdout_13g):,} entries", flush=True)
 
-    # All 13 active branches (excluding 02a and 02d long-tail!)
     active_branches = [
         ("175b", c175 / "01a_formal_math_code"),
         ("175b", c175 / "01b_natural_sciences"),
@@ -459,13 +668,14 @@ def main() -> int:
                     counters["docs_in"] += 1
                     b_in += 1
 
-                    # Stage 1: Normalize UTF-8 & strip control chars
+                    # Stage 1: Normalize UTF-8, strip stray <|end|> & invisible/control chars
+                    txt = txt.replace("<|end|>", "")
                     txt = RE_CTRL.sub("", txt.replace("\r\n", "\n").replace("\r", "\n"))
                     txt = unicodedata.normalize("NFC", txt).strip()
 
-                    # Stage 2: Structural Hygiene ONLY (NO NSFW filter!)
-                    if "<unk>" in txt or "\ufffd" in txt:
-                        counters["drop_unk_ufffd"] += 1
+                    # Stage 2: Structural & Zero-Distillation Guard (0% NSFW filter!)
+                    if "\ufffd" in txt or RE_DISTILL_OR_FOREIGN_TAG.search(txt):
+                        counters["drop_distill_or_foreign_tok"] += 1
                         continue
                     is_parallel = (bdir.name == "02e_multilingual_parallel")
                     min_toks = 32 if (is_parallel or bdir.name == "01a_formal_math_code") else 64
@@ -477,7 +687,6 @@ def main() -> int:
                         continue
                     txt = RE_ASCII_DIVIDER.sub(lambda m: m.group(1) * 16, txt)
 
-                    # Stage 1b/3a: Parallel tag repair + pair dedup
                     if is_parallel:
                         repaired = scrub_parallel_doc(txt, counters)
                         if repaired is None:
@@ -500,7 +709,13 @@ def main() -> int:
                             counters["drop_broken_ocr_table"] += 1
                             continue
 
-                        # Stage 3b: Intra-doc repetition & boilerplate scrubber
+                        # Stage 2b: V2 Prose/Math Attribute Scrubber (HTML, Wiki, Mojibake, Boiler, PUA)
+                        if not is_code:
+                            txt = scrub_prose_attributes(txt, lang, counters)
+                            if txt is None:
+                                continue
+
+                        # Stage 3: Intra-doc repetition & boilerplate scrubber
                         cleaned = scrub_intra_doc_repetition(txt, is_code, global_para_counts, counters)
                         if cleaned is None:
                             continue
@@ -527,6 +742,8 @@ def main() -> int:
                     # Stage 7: Emit spotless document
                     if "<|endoftext|>" in txt:
                         txt = txt.replace("<|endoftext|>", "")
+                    if "<|end|>" in txt:
+                        txt = txt.replace("<|end|>", "")
                     rec = txt + DOC_SEP
                     nb = len(rec.encode("utf-8"))
                     out_files[bucket].write(rec)
@@ -541,6 +758,7 @@ def main() -> int:
             fh.close()
 
     report = {
+        "version": "v2_surgical_attribute_scrubber",
         "mode": args.mode,
         "elapsed_sec": round(time.time() - t0, 1),
         "nsfw_filtered_docs": 0,
@@ -554,10 +772,9 @@ def main() -> int:
     rep_path = args.out_dir / "cleaning_telemetry_report.json"
     rep_path.write_text(json.dumps(report, indent=2, ensure_ascii=False), encoding="utf-8")
 
-    print(f"\n=== CLEANING COMPLETE in {report['elapsed_sec']}s -> {args.out_dir} ===", flush=True)
+    print(f"\n=== V2 CLEANING COMPLETE in {report['elapsed_sec']}s -> {args.out_dir} ===", flush=True)
     print(f"  Total in={counters['docs_in']:,} -> kept={counters['docs_kept']:,} ({100*counters['docs_kept']/max(1,counters['docs_in']):.1f}%) | Clean output: {report['total_clean_mib']:.2f} MiB", flush=True)
-    print(f"  NSFW filtered: 0 (policy respected) | Tags repaired: {counters['tag_repaired']:,} | Parallel pairs deduped: {counters['parallel_pair_deduped']:,}", flush=True)
-    print(f"  Drops: stub={counters['drop_stub_short']:,}, non6lang={counters['drop_non6lang']:,}, exact_dup={counters['drop_exact_dup']:,}, minhash_near_dup={counters['drop_minhash_near_dup']:,}, line_rep={counters['drop_line_rep']:,}, ngram_rep={counters['drop_ngram_rep']:,}, ocr={counters['drop_broken_ocr_table']:,}, unk={counters['drop_unk_ufffd']:,}, char_run={counters['drop_corrupt_char_run']:,}", flush=True)
+    print(f"  NSFW filtered: 0 | Tags repaired: {counters['tag_repaired']:,} | Boiler lines stripped: {counters['boiler_lines_removed']:,} | Distill/foreign dropped: {counters['drop_distill_or_foreign_tok']:,}", flush=True)
     return 0
 
 

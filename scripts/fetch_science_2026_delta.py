@@ -114,6 +114,16 @@ def fetch_arxiv_2024_2026(out_dir: Path, max_per_cat: int = 200, min_year: int =
     return total_docs
 
 
+OPENALEX_SPAM_MARKERS = (
+    "大規模言語モデル", "ASI-NARCISSUS", "kova-sigelo",
+    "register appendices", "conclusion strength never exceeds",
+)
+
+def is_openalex_spam(title: str, abstract: str) -> bool:
+    blob = f"{title}\n{abstract}"
+    return any(m in blob for m in OPENALEX_SPAM_MARKERS)
+
+
 def fetch_openalex_multilingual_2024_2026(
     out_dir: Path,
     langs: list[str],
@@ -156,7 +166,7 @@ def fetch_openalex_multilingual_2024_2026(
                 for w in results:
                     title = (w.get("title") or "").strip()
                     abstract = reconstruct_openalex_abstract(w.get("abstract_inverted_index"))
-                    if len(abstract) < 120 or not title:
+                    if len(abstract) < 120 or not title or is_openalex_spam(title, abstract):
                         continue
                     topic = (w.get("primary_topic") or {}).get("display_name") or "Science"
                     yr = w.get("publication_year") or min_year

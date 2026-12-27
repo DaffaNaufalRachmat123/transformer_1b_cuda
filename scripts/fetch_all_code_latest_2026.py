@@ -48,7 +48,7 @@ MB = 1024 * 1024
 CODE_EXTS = {
     ".rs", ".kt", ".kts", ".java", ".dart", ".swift", ".html", ".htm", ".css", ".scss",
     ".py", ".c", ".h", ".cc", ".cpp", ".cxx", ".hpp", ".cuh", ".cu", ".go", ".ts", ".tsx",
-    ".js", ".mjs", ".sql", ".lean", ".md", ".mdx", ".rst", ".toml", ".yaml", ".yml", ".xml",
+    ".js", ".mjs", ".sql", ".lean", ".md", ".mdx", ".rst", ".adoc", ".toml", ".yaml", ".yml", ".xml",
 }
 
 SKIP_DIR_NAMES = {
@@ -63,7 +63,10 @@ SKIP_FILE_SUFFIXES = (
     "package-lock.json", "yarn.lock", "pnpm-lock.yaml", "Cargo.lock", "pubspec.lock",
 )
 
-SKIP_EXACT_NAMES = {"R.java", "BuildConfig.java", "GeneratedPluginRegistrant.java"}
+SKIP_EXACT_NAMES = {
+    "R.java", "BuildConfig.java", "GeneratedPluginRegistrant.java",
+    "404.html", ".lefthook.yml", ".coderabbit.yaml", ".coderabbit.yml",
+}
 
 # ---------------------------------------------------------------------------
 # Curated 2025-2026 Source Registry (100% Open / Zero Distillation)
@@ -187,7 +190,8 @@ STACKS: dict[str, dict] = {
     "java": {
         "quota_tokens_b": 0.6,
         "docs_repos": [
-            ("https://github.com/spring-projects/spring-boot.git", ["spring-boot-project/spring-boot-docs/src/docs/antora"]),
+            ("https://github.com/spring-projects/spring-boot.git", ["documentation/spring-boot-docs/src/docs/antora", "documentation/spring-boot-actuator-docs/src/docs/antora"]),
+            ("https://github.com/openjdk/jdk.git", ["doc", "src/java.base/share/classes/java/util/concurrent", "src/java.base/share/classes/java/lang/foreign"]),
         ],
         "ecosystem_repos": [],
         "hf_sources": [],
@@ -258,7 +262,7 @@ def sparse_clone_and_extract(
             return 0, 0
         if use_sparse:
             sp = subprocess.run(
-                ["git", "-C", str(clone_dir), "sparse-checkout", "set", *subdirs],
+                ["git", "-c", "safe.directory=*", "-C", str(clone_dir), "sparse-checkout", "set", *subdirs],
                 stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
             )
             if sp.returncode != 0:

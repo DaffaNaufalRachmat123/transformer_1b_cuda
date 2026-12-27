@@ -48,7 +48,9 @@ def load_hf_token() -> str | None:
 
 
 def detect_lang_6(s: str) -> str:
-    sample = s[:2000]
+    """V2 Dominant-script ratio detector (prevents English books with small CJK quotes from misrouting)."""
+    n = len(s)
+    sample = s[:2500] + (s[n // 2 : n // 2 + 2500] if n > 6000 else "")
     ja = ko = han = ar = cyr = ind_scr = lat = 0
     for ch in sample:
         o = ord(ch)
@@ -66,17 +68,20 @@ def detect_lang_6(s: str) -> str:
             ind_scr += 1
         elif (0x41 <= o <= 0x5A) or (0x61 <= o <= 0x7A):
             lat += 1
-    if ja >= 5:
-        return "japanese"
-    if ko >= 5:
-        return "korean"
-    if han >= 15:
-        return "chinese"
-    if ar >= 15:
-        return "arabic"
-    if cyr >= 15 or ind_scr >= 15:
+    total = ja + ko + han + ar + cyr + ind_scr + lat
+    if total < 20:
         return "other"
-    if lat >= 30:
+    if (ja + han) / total >= 0.25 and ja / total >= 0.08:
+        return "japanese"
+    if ko / total >= 0.25:
+        return "korean"
+    if han / total >= 0.30 and ja / total < 0.05:
+        return "chinese"
+    if ar / total >= 0.30:
+        return "arabic"
+    if (cyr + ind_scr) / total >= 0.25:
+        return "other"
+    if lat / total >= 0.50:
         low = " " + sample.lower() + " "
         id_h = sum(1 for m in (" yang ", " dan ", " dengan ", " untuk ", " dari ", " dalam ", " pada ", " tidak ", " adalah ") if m in low)
         en_h = sum(1 for m in (" the ", " and ", " of ", " to ", " in ", " is ", " that ", " for ", " with ") if m in low)

@@ -115,6 +115,7 @@ def build_mdn_parallel(out_dir: Path, max_mb: int = 120) -> int:
                 en_txt = en_md.read_text(encoding="utf-8", errors="ignore").strip()
                 if len(en_txt) < 200 or len(en_txt) > 35_000:
                     continue
+                parts = [f"{LANG_TAGS['en']}\n{en_txt}"]
                 for mdn_loc, lang_code in locale_map:
                     tr_md = tr_dir / "files" / mdn_loc / "web" / rel
                     if not tr_md.exists():
@@ -122,15 +123,12 @@ def build_mdn_parallel(out_dir: Path, max_mb: int = 120) -> int:
                     tr_txt = tr_md.read_text(encoding="utf-8", errors="ignore").strip()
                     if len(tr_txt) < 200 or len(tr_txt) > 35_000:
                         continue
-                    rec = (
-                        f"{LANG_TAGS['en']}\n{en_txt}\n"
-                        f"<|translate|>{LANG_TAGS[lang_code]}\n{tr_txt}{DOC_SEP}"
-                    )
+                    parts.append(f"<|translate|>{LANG_TAGS[lang_code]}\n{tr_txt}")
+                if len(parts) >= 2:
+                    rec = "\n".join(parts) + DOC_SEP
                     fh.write(rec)
                     written += len(rec.encode("utf-8"))
                     pairs += 1
-                    if written >= budget:
-                        break
     finally:
         shutil.rmtree(tmp_root, ignore_errors=True)
     print(f"[MDN] Paired {pairs:,} EN<->(JA/KO/ZH) docs ({written/MB:.2f} MiB) -> {out_p}", flush=True)
