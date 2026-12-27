@@ -24,29 +24,38 @@ using cuda::DType;
         printf("[CUDA-ERR] %s: %s\n", msg, cudaGetErrorString(_e)); \
 } while(0)
 
-// ─── Forward NaN debug (active for first N steps) ───────────────────────────
-static int g_debug_fwd_count = 3;
+// ─── Forward NaN debug (opt-in via -DDEBUG_FWD_NAN or runtime g_debug_fwd_count > 0) ──
+#ifdef DEBUG_FWD_NAN
+inline int g_debug_fwd_count = 3;
+#else
+inline int g_debug_fwd_count = 0;
+#endif
 static inline bool check_fwd_nan(const CudaTensor& t, const char* label,
                                   int layer, const char* loc) {
     if (g_debug_fwd_count <= 0) return false;
     size_t n = t.numel();
-    if (n == 0) return false;
+    if (n == 0 || !t.data) return false;
     unsigned int *d_nan = nullptr, *d_inf = nullptr;
-    cudaMalloc(&d_nan, sizeof(unsigned int));
-    cudaMalloc(&d_inf, sizeof(unsigned int));
+    if (cudaMalloc(&d_nan, sizeof(unsigned int)) != cudaSuccess ||
+        cudaMalloc(&d_inf, sizeof(unsigned int)) != cudaSuccess) {
+        if (d_nan) cudaFree(d_nan);
+        if (d_inf) cudaFree(d_inf);
+        return false;
+    }
     launch_count_nan_inf((const act_t*)t.data, d_nan, d_inf, n,
                          cuda::ctx.compute_stream);
     cuda::sync_compute();
-    unsigned int h_nan, h_inf;
+    unsigned int h_nan = 0, h_inf = 0;
     cudaMemcpy(&h_nan, d_nan, sizeof(unsigned int), cudaMemcpyDeviceToHost);
     cudaMemcpy(&h_inf, d_inf, sizeof(unsigned int), cudaMemcpyDeviceToHost);
     cudaFree(d_nan); cudaFree(d_inf);
     if (h_nan > 0 || h_inf > 0) {
-        printf("[FWD-NAN] L%d %s: NaN=%u Inf=%u\n", layer, loc, h_nan, h_inf);
+        printf("[FWD-NAN] L%d %s (%s): NaN=%u Inf=%u\n", layer, label, loc, h_nan, h_inf);
         g_debug_fwd_count = 0;
         return true;
     }
-    if (layer < 0) g_debug_fwd_count--;
+    // Decrement once per full forward pass (at final_rms marker layer == -2)
+    if (layer == -2) g_debug_fwd_count--;
     return false;
 }
 
@@ -58,8 +67,9 @@ struct ModelDims {
     int   global_attn_every = 1;        // Hybrid N:1 pattern; last layer always global
     const float* rope_cos_local = nullptr; // optional local SWA RoPE cos table (falls back to rope_cos)
     const float* rope_sin_local = nullptr; // optional local SWA RoPE sin table (falls back to rope_sin)
-    const int*   doc_ids        = nullptr; // optional [B, S] int32 monotonic document IDs for intra-doc masking
+    const int*   doc_ids        = nullptr; // optional [B, S] int32 document IDs for intra-doc masking
     const int*   pos_ids        = nullptr; // optional [B, S] int32 per-token RoPE positions (reset at doc boundaries)
+    int          rope_max_pos   = 0;       // optional (>0) RoPE table capacity for OOB position clamping
     bool         use_fp8        = false;   // enable FP8 cuBLASLt GEMM on the 7 hidden linear projections/layer (sm_89+)
     bool         fp8_fast_accum = false;   // CUBLASLT_MATMUL_DESC_FAST_ACCUM (false = full FP32 accum for training)
 
@@ -219,8 +229,8 @@ static inline void run_layer_body_forward(
     const float* l_cos     = (!is_global && m.rope_cos_local) ? m.rope_cos_local : rope_cos;
     const float* l_sin     = (!is_global && m.rope_sin_local) ? m.rope_sin_local : rope_sin;
 
-    cuda::rope_inplace(lc.Q, HQ, DH, 0, l_cos, l_sin, m.pos_ids);
-    cuda::rope_inplace(lc.K, HKV, DH, 0, l_cos, l_sin, m.pos_ids);
+    cuda::rope_inplace(lc.Q, HQ, DH, 0, l_cos, l_sin, m.pos_ids, m.rope_max_pos);
+    cuda::rope_inplace(lc.K, HKV, DH, 0, l_cos, l_sin, m.pos_ids, m.rope_max_pos);
 
     CudaTensor attn4({B, S, HQ, DH}, cuda::kActDType);
     lc.LSE = CudaTensor({B, HQ, S}, DType::F32);
@@ -241,6 +251,10 @@ static inline void run_layer_body_forward(
     check_fwd_nan(lc.n2, "rms_ffn", l, "n2");
 
     // SwiGLU FFN gate + up + activation
+    // CONVENTION (must stay in sync with transformer.cpp & convert_to_gguf.py):
+    //   gate = n2 @ W1 (linear branch -> GGUF ffn_up)
+    //   up   = n2 @ W3 (SiLU branch   -> GGUF ffn_gate)
+    //   ff   = gate * silu(up)
     CudaTensor n2_2d = view_as(lc.n2, {(int64_t)B*S, D});
     CudaTensor gate, up;
     linear_matmul_pair_into(gate, up, n2_2d, n2_2d, params[base+4], params[base+6], m);
@@ -353,8 +367,8 @@ static inline CudaTensor forward(
         const float* l_cos     = (!is_global && m.rope_cos_local) ? m.rope_cos_local : rope_cos;
         const float* l_sin     = (!is_global && m.rope_sin_local) ? m.rope_sin_local : rope_sin;
 
-        cuda::rope_inplace(lc.Q, HQ, DH, 0, l_cos, l_sin, m.pos_ids);
-        cuda::rope_inplace(lc.K, HKV, DH, 0, l_cos, l_sin, m.pos_ids);
+        cuda::rope_inplace(lc.Q, HQ, DH, 0, l_cos, l_sin, m.pos_ids, m.rope_max_pos);
+        cuda::rope_inplace(lc.K, HKV, DH, 0, l_cos, l_sin, m.pos_ids, m.rope_max_pos);
 
         // attention forward (global full causal or local SWA + optional intra-doc mask)
         CudaTensor attn4({B,S,HQ,DH}, cuda::kActDType);
@@ -375,6 +389,7 @@ static inline CudaTensor forward(
         check_fwd_nan(lc.n2, "rms_ffn", l, "n2");
 
         // --- ffn ---
+        // SwiGLU convention: gate = n2 @ W1 (linear -> GGUF ffn_up), up = n2 @ W3 (SiLU -> GGUF ffn_gate)
         CudaTensor n2_2d = view_as(lc.n2, {(int64_t)B*S, D});
         CudaTensor gate, up;
         linear_matmul_pair_into(gate, up, n2_2d, n2_2d, params[base+4], params[base+6], m); // 2x [B*S, FFN]
@@ -519,8 +534,8 @@ static inline void run_layer_backward(
         win_sz, m.doc_ids);
 
     // rope backward on dQ,dK (rotation applied to gradient, with layer theta + optional pos_ids)
-    cuda::rope_backward_inplace(dQ, HQ, DH, 0, l_cos, l_sin, m.pos_ids);
-    cuda::rope_backward_inplace(dK, HKV, DH, 0, l_cos, l_sin, m.pos_ids);
+    cuda::rope_backward_inplace(dQ, HQ, DH, 0, l_cos, l_sin, m.pos_ids, m.rope_max_pos);
+    cuda::rope_backward_inplace(dK, HKV, DH, 0, l_cos, l_sin, m.pos_ids, m.rope_max_pos);
 
     // QK-Norm backward (if enabled) before Wq/Wk projections
     CudaTensor dQ_2d, dK_2d;

@@ -20,12 +20,38 @@ import re
 import sys
 import time
 from collections import defaultdict, Counter
-from typing import Dict, List, Optional, Tuple
+from pathlib import Path
+from typing import Dict, List
 
 from ..common import text_sha256
 
 
-CHATML_PATTERN = re.compile(r"<\|system\|>(.*?)<\|end\|>\s*<\|user\|>(.*?)<\|end\|>\s*<\|assistant\|>(.*?)<\|end\|>", re.DOTALL)
+# Matches actual repo ChatML format: <|system|>...<|user|>...<|assistant|>...<|end|>
+USER_TURN_RE = re.compile(r"<\|user\|>(.*?)(?=<\|assistant\|>|<\|end\|>|<\|system\|>|$)", re.DOTALL)
+ASSISTANT_TURN_RE = re.compile(r"<\|assistant\|>(.*?)(?=<\|end\|>|<\|user\|>|<\|system\|>|$)", re.DOTALL)
+FENCE_LINE_RE = re.compile(r"^[ \t]*```([A-Za-z0-9_+#.-]*)[ \t]*$", re.MULTILINE)
+
+
+def _safe_relpath(path: str) -> str:
+    try:
+        return os.path.relpath(path)
+    except ValueError:
+        return os.path.abspath(path)
+
+
+def _has_untagged_code_fence(text: str) -> bool:
+    """Return True only if an OPENING markdown code fence lacks a language tag."""
+    in_fence = False
+    for m in FENCE_LINE_RE.finditer(text):
+        lang = m.group(1).strip()
+        if not in_fence:
+            if not lang:
+                return True
+            in_fence = True
+        else:
+            in_fence = False
+    return False
+
 
 BOILERPLATE_RESPONSE_PATTERNS = [
     r"(?i)as an AI language model",
@@ -41,9 +67,11 @@ BOILERPLATE_RESPONSE_PATTERNS = [
 
 
 class SFTInspector:
-    def __init__(self, sft_dirs: List[str], sample_conversations: int = 5000):
+    def __init__(self, sft_dirs: List[str], sample_conversations: int = 5000,
+                 vocab_dir: str = "vocab_10"):
         self.sft_dirs = sft_dirs
-        self.sample_size = sample_conversations
+        self.sample_size = max(1, int(sample_conversations))
+        self.vocab_dir = vocab_dir
         self.results = {
             "files": {},
             "task_distribution": {},
@@ -93,7 +121,7 @@ class SFTInspector:
                 if not fname.endswith(".jsonl"):
                     continue
                 fpath = os.path.join(sft_dir, fname)
-                key = os.path.relpath(fpath)
+                key = _safe_relpath(fpath)
                 convs = []
                 broken = 0
                 try:
@@ -159,7 +187,8 @@ class SFTInspector:
             "by_language": {lang: {t: {"count": c, "pct": round(100*c/max(1, sum(tasks.values())), 1)} for t, c in tasks.most_common(10)}
                            for lang, tasks in sorted(lang_tasks.items())},
         }
-        print(f"  Tasks: {len(global_tasks)} unique, top={global_tasks.most_common(1)[0]}")
+        top_task = global_tasks.most_common(1)[0] if global_tasks else ("none", 0)
+        print(f"  Tasks: {len(global_tasks)} unique, top={top_task}")
 
     # ─── 3. Language Distribution ─────────────────────────────────────────
 
@@ -210,8 +239,8 @@ class SFTInspector:
                     invalid += 1
                     reasons["missing_end"] += 1
                 else:
-                    turns = re.findall(r"<\|user\|>(.*?)<\|end\|>", text, re.DOTALL)
-                    responses = re.findall(r"<\|assistant\|>(.*?)<\|end\|>", text, re.DOTALL)
+                    turns = [t.strip() for t in USER_TURN_RE.findall(text) if t.strip()]
+                    responses = [r.strip() for r in ASSISTANT_TURN_RE.findall(text) if r.strip()]
                     if not turns:
                         invalid += 1
                         reasons["no_user_turns"] += 1
@@ -249,8 +278,8 @@ class SFTInspector:
         for convs in all_convs.values():
             for c in convs:
                 text = c.get("text", "")
-                user_turns = re.findall(r"<\|user\|>(.*?)<\|end\|>", text, re.DOTALL)
-                asst_turns = re.findall(r"<\|assistant\|>(.*?)<\|end\|>", text, re.DOTALL)
+                user_turns = USER_TURN_RE.findall(text)
+                asst_turns = ASSISTANT_TURN_RE.findall(text)
                 n_turns = len(user_turns)
                 turn_dist[n_turns] += 1
 
@@ -295,7 +324,7 @@ class SFTInspector:
                     break
                 text = c.get("text", "")
                 lang = c.get("lang", "en")
-                asst_turns = re.findall(r"<\|assistant\|>(.*?)<\|end\|>", text, re.DOTALL)
+                asst_turns = ASSISTANT_TURN_RE.findall(text)
                 for a in asst_turns:
                     a = a.strip()
                     if len(a) < 20:
@@ -329,7 +358,7 @@ class SFTInspector:
         for convs in all_convs.values():
             for c in convs:
                 text = c.get("text", "")
-                asst_turns = re.findall(r"<\|assistant\|>(.*?)<\|end\|>", text, re.DOTALL)
+                asst_turns = ASSISTANT_TURN_RE.findall(text)
                 for a in asst_turns:
                     total_responses += 1
                     a_stripped = a.strip()
@@ -337,10 +366,8 @@ class SFTInspector:
                         if re.search(bp, a_stripped):
                             boilerplate_count += 1
                             break
-                    if "```" in text and "```" in a_stripped:
-                        fences = re.findall(r"```(\w*)", a_stripped)
-                        if any(not lang for lang in fences):
-                            missing_code_fence += 1
+                    if "```" in a_stripped and _has_untagged_code_fence(a_stripped):
+                        missing_code_fence += 1
 
         self.results["response_style"] = {
             "total_responses_sampled": total_responses,
@@ -380,16 +407,20 @@ class SFTInspector:
 
     def _check_tokenization(self, all_convs: Dict[str, List[Dict]]):
         print("\n[Tokenization] Counting token estimates...")
-        vocab_path = "vocab_6/vocab.txt"
-        merges_path = "vocab_6/merges.txt"
-        if not os.path.exists(vocab_path):
-            self.results["tokenization"] = {"status": "skipped", "reason": "vocab_6 not found"}
+        repo_root = Path(__file__).resolve().parents[2]
+        vdir = Path(self.vocab_dir)
+        if not vdir.is_absolute():
+            vdir = repo_root / vdir
+        if not (vdir / "vocab.txt").is_file():
+            self.results["tokenization"] = {"status": "skipped", "reason": f"{self.vocab_dir} not found"}
             return
 
         try:
-            from ..tokenization.encoder import TokenizationEncoder
-            encoder = TokenizationEncoder(vocab_path=vocab_path, merges_path=merges_path)
-            encoder.load_vocab()
+            scripts_dir = str(repo_root / "scripts")
+            if scripts_dir not in sys.path:
+                sys.path.insert(0, scripts_dir)
+            from bpe_reference import BPEReference
+            encoder = BPEReference(vdir)
         except Exception as e:
             self.results["tokenization"] = {"status": "error", "reason": str(e)}
             return
@@ -405,7 +436,7 @@ class SFTInspector:
                     break
                 text = c.get("text", "")
                 lang = c.get("lang", "en")
-                ids = encoder.encode(text, add_bos=True, add_eos=True, max_len=4096)
+                ids = encoder.encode(text, add_bos=True, add_eos=True)
                 total_chars += len(text)
                 total_tokens += len(ids)
                 by_lang[lang]["chars"] += len(text)

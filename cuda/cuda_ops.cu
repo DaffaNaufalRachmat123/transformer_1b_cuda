@@ -10,24 +10,40 @@
 
 // ─── Helper kernels (must be free functions, not lambdas) ──────────────────
 __global__ void fill_fp16_kernel(act_t* d, act_t v, size_t n) {
-    size_t i = blockIdx.x * blockDim.x + threadIdx.x;
+    size_t i = (size_t)blockIdx.x * blockDim.x + threadIdx.x;
     if (i < n) d[i] = v;
 }
 
 __global__ void fill_f32_kernel(float* d, float v, size_t n) {
-    size_t i = blockIdx.x * blockDim.x + threadIdx.x;
+    size_t i = (size_t)blockIdx.x * blockDim.x + threadIdx.x;
     if (i < n) d[i] = v;
 }
 
-__global__ void arange_i32_kernel(int* d, int n) {
+__global__ void fill_i32_kernel(int32_t* d, int32_t v, size_t n) {
+    size_t i = (size_t)blockIdx.x * blockDim.x + threadIdx.x;
+    if (i < n) d[i] = v;
+}
+
+__global__ void arange_i32_kernel(int32_t* d, int n) {
     int i = blockIdx.x * blockDim.x + threadIdx.x;
     if (i < n) d[i] = i;
 }
 
+__global__ void arange_f32_kernel(float* d, int n) {
+    int i = blockIdx.x * blockDim.x + threadIdx.x;
+    if (i < n) d[i] = (float)i;
+}
+
+__global__ void arange_act_kernel(act_t* d, int n) {
+    int i = blockIdx.x * blockDim.x + threadIdx.x;
+    if (i < n) d[i] = float2act((float)i);
+}
+
 namespace cuda {
 
-// Forward declaration (defined later in this file)
+// Forward declarations (defined later in this file)
 void sum_all_fp16_impl(const act_t* in, float* out, size_t n, cudaStream_t stream);
+void sum_all_f32_impl(const float* in, float* out, size_t n, cudaStream_t stream);
 
 // ─── Helpers ───────────────────────────────────────────────────────────────
 inline cudaDataType_t cu_dtype(DType dt) {
@@ -50,35 +66,35 @@ CudaTensor zeros_like(const CudaTensor& t) {
     return out;
 }
 
-CudaTensor ones_like(const CudaTensor& t) {
-    CudaTensor out(t.shape_vec(), t.dtype);
-    int block = 256;
-    int grid = (int)((out.numel() + block - 1) / block);
+static inline void fill_ones_impl(CudaTensor& t) {
+    const size_t n = t.numel();
+    if (n == 0 || !t.data) return;
+    const int block = 256;
+    const int grid = (int)((n + (size_t)block - 1) / (size_t)block);
     if (t.dtype == kActDType) {
         fill_fp16_kernel<<<grid, block, 0, ctx.compute_stream>>>(
-            (act_t*)out.data, float2act(1.0f), out.numel());
+            (act_t*)t.data, float2act(1.0f), n);
     } else if (t.dtype == DType::F32) {
         fill_f32_kernel<<<grid, block, 0, ctx.compute_stream>>>(
-            (float*)out.data, 1.0f, out.numel());
+            (float*)t.data, 1.0f, n);
+    } else if (t.dtype == DType::I32 || t.dtype == DType::U32) {
+        fill_i32_kernel<<<grid, block, 0, ctx.compute_stream>>>(
+            (int32_t*)t.data, 1, n);
     } else {
-        cudaMemsetAsync(out.data, 0, out.nbytes, ctx.compute_stream);
+        fprintf(stderr, "[FATAL] cuda::ones unsupported dtype %s\n", dtype_name(t.dtype));
+        std::abort();
     }
+}
+
+CudaTensor ones_like(const CudaTensor& t) {
+    CudaTensor out(t.shape_vec(), t.dtype);
+    fill_ones_impl(out);
     return out;
 }
 
 CudaTensor ones(const std::vector<int64_t>& shape, DType dtype) {
     CudaTensor t(shape, dtype);
-    int block = 256;
-    int grid = (int)((t.numel() + block - 1) / block);
-    if (dtype == kActDType) {
-        fill_fp16_kernel<<<grid, block, 0, ctx.compute_stream>>>(
-            (act_t*)t.data, float2act(1.0f), t.numel());
-    } else if (dtype == DType::F32) {
-        fill_f32_kernel<<<grid, block, 0, ctx.compute_stream>>>(
-            (float*)t.data, 1.0f, t.numel());
-    } else {
-        cudaMemsetAsync(t.data, 0, t.nbytes, ctx.compute_stream);
-    }
+    fill_ones_impl(t);
     return t;
 }
 
@@ -89,25 +105,33 @@ CudaTensor zeros(const std::vector<int64_t>& shape, DType dtype) {
 }
 
 CudaTensor arange(int n, DType dtype) {
-    CudaTensor t({n}, dtype);
-    if (dtype == DType::I32) {
-        int block = 256;
-        int grid = (n + block - 1) / block;
-        arange_i32_kernel<<<grid, block, 0, ctx.compute_stream>>>((int*)t.data, n);
+    if (n <= 0) return CudaTensor({0}, dtype);
+    CudaTensor t({(int64_t)n}, dtype);
+    const int block = 256;
+    const int grid = (n + block - 1) / block;
+    if (dtype == DType::I32 || dtype == DType::U32) {
+        arange_i32_kernel<<<grid, block, 0, ctx.compute_stream>>>((int32_t*)t.data, n);
+    } else if (dtype == DType::F32) {
+        arange_f32_kernel<<<grid, block, 0, ctx.compute_stream>>>((float*)t.data, n);
+    } else if (dtype == kActDType) {
+        arange_act_kernel<<<grid, block, 0, ctx.compute_stream>>>((act_t*)t.data, n);
+    } else {
+        fprintf(stderr, "[FATAL] cuda::arange unsupported dtype %s\n", dtype_name(dtype));
+        std::abort();
     }
     return t;
 }
 
 // ─── Type conversion ───────────────────────────────────────────────────────
 CudaTensor astype(const CudaTensor& src, DType target_dtype) {
+    CudaTensor out(src.shape_vec(), target_dtype);
+    if (src.numel() == 0 || !src.data) return out;
+
     if (src.dtype == target_dtype) {
-        CudaTensor out(src.shape_vec(), target_dtype);
         cudaMemcpyAsync(out.data, src.data, src.nbytes,
                         cudaMemcpyDeviceToDevice, ctx.compute_stream);
         return out;
     }
-
-    CudaTensor out(src.shape_vec(), target_dtype);
 
     if (src.dtype == kActDType && target_dtype == DType::F32) {
         fp16_to_fp32_kernel((const act_t*)src.data, (float*)out.data,
@@ -115,6 +139,10 @@ CudaTensor astype(const CudaTensor& src, DType target_dtype) {
     } else if (src.dtype == DType::F32 && target_dtype == kActDType) {
         fp32_to_fp16_kernel((const float*)src.data, (act_t*)out.data,
                             src.numel(), ctx.compute_stream);
+    } else {
+        fprintf(stderr, "[FATAL] cuda::astype unsupported conversion %s -> %s\n",
+                dtype_name(src.dtype), dtype_name(target_dtype));
+        std::abort();
     }
     return out;
 }
@@ -138,25 +166,48 @@ static inline void ensure_gemm_output(
 
 void matmul_into(CudaTensor& C, const CudaTensor& A, const CudaTensor& B,
                  bool trans_a, bool trans_b, float beta) {
-    int m = trans_a ? (int)A.shape[1] : (int)A.shape[0];
-    int n = trans_b ? (int)B.shape[0] : (int)B.shape[1];
-    int k = trans_a ? (int)A.shape[0] : (int)A.shape[1];
-    DType out_dt = (A.dtype == DType::F32) ? DType::F32 : A.dtype;
+    if (A.ndim != 2 || B.ndim != 2) {
+        fprintf(stderr, "[FATAL] matmul_into requires 2D tensors (got A.ndim=%d, B.ndim=%d)\n",
+                A.ndim, B.ndim);
+        std::abort();
+    }
+    if (A.dtype != B.dtype) {
+        fprintf(stderr, "[FATAL] matmul_into dtype mismatch: A=%s B=%s\n",
+                dtype_name(A.dtype), dtype_name(B.dtype));
+        std::abort();
+    }
+    int m   = trans_a ? (int)A.shape[1] : (int)A.shape[0];
+    int n   = trans_b ? (int)B.shape[0] : (int)B.shape[1];
+    int k   = trans_a ? (int)A.shape[0] : (int)A.shape[1];
+    int k_b = trans_b ? (int)B.shape[1] : (int)B.shape[0];
+    if (k != k_b) {
+        fprintf(stderr, "[FATAL] matmul_into inner dim mismatch: A_k=%d vs B_k=%d (m=%d n=%d)\n",
+                k, k_b, m, n);
+        std::abort();
+    }
+    DType out_dt = A.dtype;
 
     ensure_gemm_output(C, m, n, out_dt, A.dtype, B.dtype, beta);
+    if (m == 0 || n == 0 || k == 0) return;
 
     float alpha = 1.0f;
-    cublasGemmEx(ctx.cublas_handle,
-                 trans_b ? CUBLAS_OP_T : CUBLAS_OP_N,
-                 trans_a ? CUBLAS_OP_T : CUBLAS_OP_N,
-                 n, m, k,
-                 &alpha,
-                 B.data, cu_dtype(B.dtype), trans_b ? (int)B.shape[1] : n,
-                 A.data, cu_dtype(A.dtype), trans_a ? (int)A.shape[1] : k,
-                 &beta,
-                 C.data, cu_dtype(C.dtype), n,
-                 cu_compute(A.dtype),
-                 CUBLAS_GEMM_DEFAULT_TENSOR_OP);
+    cublasStatus_t st = cublasGemmEx(
+        ctx.cublas_handle,
+        trans_b ? CUBLAS_OP_T : CUBLAS_OP_N,
+        trans_a ? CUBLAS_OP_T : CUBLAS_OP_N,
+        n, m, k,
+        &alpha,
+        B.data, cu_dtype(B.dtype), trans_b ? (int)B.shape[1] : n,
+        A.data, cu_dtype(A.dtype), trans_a ? (int)A.shape[1] : k,
+        &beta,
+        C.data, cu_dtype(C.dtype), n,
+        cu_compute(A.dtype),
+        CUBLAS_GEMM_DEFAULT_TENSOR_OP);
+    if (st != CUBLAS_STATUS_SUCCESS) {
+        fprintf(stderr, "[FATAL] cublasGemmEx failed (status=%d) m=%d n=%d k=%d A=%s B=%s C=%s\n",
+                (int)st, m, n, k, dtype_name(A.dtype), dtype_name(B.dtype), dtype_name(C.dtype));
+        std::abort();
+    }
 }
 
 void matmul_pair_into(CudaTensor& C0, CudaTensor& C1,
@@ -164,7 +215,8 @@ void matmul_pair_into(CudaTensor& C0, CudaTensor& C1,
                       const CudaTensor& B0, const CudaTensor& B1,
                       bool trans_a, bool trans_b, float beta) {
     const bool same_ab =
-        (A0.dtype == A1.dtype) && (B0.dtype == B1.dtype) &&
+        (A0.dtype == A1.dtype) && (B0.dtype == B1.dtype) && (A0.dtype == B0.dtype) &&
+        (A0.ndim == 2) && (A1.ndim == 2) && (B0.ndim == 2) && (B1.ndim == 2) &&
         (A0.shape[0] == A1.shape[0]) && (A0.shape[1] == A1.shape[1]) &&
         (B0.shape[0] == B1.shape[0]) && (B0.shape[1] == B1.shape[1]);
     if (!same_ab) {
@@ -173,10 +225,15 @@ void matmul_pair_into(CudaTensor& C0, CudaTensor& C1,
         return;
     }
 
-    int m = trans_a ? (int)A0.shape[1] : (int)A0.shape[0];
-    int n = trans_b ? (int)B0.shape[0] : (int)B0.shape[1];
-    int k = trans_a ? (int)A0.shape[0] : (int)A0.shape[1];
-    DType out_dt = (A0.dtype == DType::F32) ? DType::F32 : A0.dtype;
+    int m   = trans_a ? (int)A0.shape[1] : (int)A0.shape[0];
+    int n   = trans_b ? (int)B0.shape[0] : (int)B0.shape[1];
+    int k   = trans_a ? (int)A0.shape[0] : (int)A0.shape[1];
+    int k_b = trans_b ? (int)B0.shape[1] : (int)B0.shape[0];
+    if (k != k_b) {
+        fprintf(stderr, "[FATAL] matmul_pair_into inner dim mismatch: A_k=%d vs B_k=%d\n", k, k_b);
+        std::abort();
+    }
+    DType out_dt = A0.dtype;
 
     float beta0 = beta, beta1 = beta;
     ensure_gemm_output(C0, m, n, out_dt, A0.dtype, B0.dtype, beta0);
@@ -186,9 +243,10 @@ void matmul_pair_into(CudaTensor& C0, CudaTensor& C1,
     const int wave_thresh = (ctx.sm_count > 0) ? (2 * ctx.sm_count) : 160;
 
     if (ctx.pinned_gemm_ptrs_dev != nullptr &&
-        C0.dtype == C1.dtype && beta0 == beta1 && tiles < wave_thresh) {
-        size_t base = (size_t)(ctx.gemm_ptr_cursor++ % (uint64_t)CudaContext::kGemmBatchSlots)
-                    * (size_t)CudaContext::kGemmSlotPtrs;
+        C0.dtype == C1.dtype && beta0 == beta1 && tiles < wave_thresh &&
+        m > 0 && n > 0 && k > 0) {
+        size_t slot = ctx.acquire_gemm_ptr_slot();
+        size_t base = slot * (size_t)CudaContext::kGemmSlotPtrs;
         void** h_ptrs = ctx.pinned_gemm_ptrs_host + base;
         void** d_ptrs = ctx.pinned_gemm_ptrs_dev  + base;
         h_ptrs[0] = B0.data; h_ptrs[1] = B1.data;
@@ -210,6 +268,7 @@ void matmul_pair_into(CudaTensor& C0, CudaTensor& C1,
             2,
             cu_compute(A0.dtype),
             CUBLAS_GEMM_DEFAULT_TENSOR_OP);
+        ctx.release_gemm_ptr_slot(slot);
         if (st == CUBLAS_STATUS_SUCCESS) return;
     }
 
@@ -223,7 +282,9 @@ void matmul_triple_into(CudaTensor& C0, CudaTensor& C1, CudaTensor& C2,
                         bool trans_a, bool trans_b, float beta) {
     const bool same_ab =
         (A0.dtype == A1.dtype) && (A0.dtype == A2.dtype) &&
-        (B0.dtype == B1.dtype) && (B0.dtype == B2.dtype) &&
+        (B0.dtype == B1.dtype) && (B0.dtype == B2.dtype) && (A0.dtype == B0.dtype) &&
+        (A0.ndim == 2) && (A1.ndim == 2) && (A2.ndim == 2) &&
+        (B0.ndim == 2) && (B1.ndim == 2) && (B2.ndim == 2) &&
         (A0.shape[0] == A1.shape[0]) && (A0.shape[0] == A2.shape[0]) &&
         (A0.shape[1] == A1.shape[1]) && (A0.shape[1] == A2.shape[1]) &&
         (B0.shape[0] == B1.shape[0]) && (B0.shape[0] == B2.shape[0]) &&
@@ -235,10 +296,15 @@ void matmul_triple_into(CudaTensor& C0, CudaTensor& C1, CudaTensor& C2,
         return;
     }
 
-    int m = trans_a ? (int)A0.shape[1] : (int)A0.shape[0];
-    int n = trans_b ? (int)B0.shape[0] : (int)B0.shape[1];
-    int k = trans_a ? (int)A0.shape[0] : (int)A0.shape[1];
-    DType out_dt = (A0.dtype == DType::F32) ? DType::F32 : A0.dtype;
+    int m   = trans_a ? (int)A0.shape[1] : (int)A0.shape[0];
+    int n   = trans_b ? (int)B0.shape[0] : (int)B0.shape[1];
+    int k   = trans_a ? (int)A0.shape[0] : (int)A0.shape[1];
+    int k_b = trans_b ? (int)B0.shape[1] : (int)B0.shape[0];
+    if (k != k_b) {
+        fprintf(stderr, "[FATAL] matmul_triple_into inner dim mismatch: A_k=%d vs B_k=%d\n", k, k_b);
+        std::abort();
+    }
+    DType out_dt = A0.dtype;
 
     float beta0 = beta, beta1 = beta, beta2 = beta;
     ensure_gemm_output(C0, m, n, out_dt, A0.dtype, B0.dtype, beta0);
@@ -250,9 +316,10 @@ void matmul_triple_into(CudaTensor& C0, CudaTensor& C1, CudaTensor& C2,
 
     if (ctx.pinned_gemm_ptrs_dev != nullptr &&
         C0.dtype == C1.dtype && C0.dtype == C2.dtype &&
-        beta0 == beta1 && beta0 == beta2 && tiles < wave_thresh) {
-        size_t base = (size_t)(ctx.gemm_ptr_cursor++ % (uint64_t)CudaContext::kGemmBatchSlots)
-                    * (size_t)CudaContext::kGemmSlotPtrs;
+        beta0 == beta1 && beta0 == beta2 && tiles < wave_thresh &&
+        m > 0 && n > 0 && k > 0) {
+        size_t slot = ctx.acquire_gemm_ptr_slot();
+        size_t base = slot * (size_t)CudaContext::kGemmSlotPtrs;
         void** h_ptrs = ctx.pinned_gemm_ptrs_host + base;
         void** d_ptrs = ctx.pinned_gemm_ptrs_dev  + base;
         h_ptrs[0] = B0.data; h_ptrs[1] = B1.data; h_ptrs[2] = B2.data;
@@ -274,6 +341,7 @@ void matmul_triple_into(CudaTensor& C0, CudaTensor& C1, CudaTensor& C2,
             3,
             cu_compute(A0.dtype),
             CUBLAS_GEMM_DEFAULT_TENSOR_OP);
+        ctx.release_gemm_ptr_slot(slot);
         if (st == CUBLAS_STATUS_SUCCESS) return;
     }
 
@@ -286,7 +354,7 @@ CudaTensor matmul(const CudaTensor& A, const CudaTensor& B,
                   bool trans_a, bool trans_b) {
     int m = trans_a ? (int)A.shape[1] : (int)A.shape[0];
     int n = trans_b ? (int)B.shape[0] : (int)B.shape[1];
-    DType out_dt = (A.dtype == DType::F32) ? DType::F32 : A.dtype;
+    DType out_dt = A.dtype;
     CudaTensor C({m, n}, out_dt);
     matmul_into(C, A, B, trans_a, trans_b, 0.0f);
     return C;
@@ -322,13 +390,13 @@ CudaTensor rms_norm(const CudaTensor& x, const CudaTensor& gamma, float eps,
     int B = 1, S = 1, D = 1;
     unpack_rmsnorm_dims(x, B, S, D);
 
-    saved_rsqrt = CudaTensor({B, S}, kActDType);
+    saved_rsqrt = CudaTensor({B, S}, DType::F32);
     saved_normed = CudaTensor(x.shape_vec(), kActDType);
     CudaTensor y(x.shape_vec(), kActDType);
 
     rms_norm_fused_kernel_forward(
         (const act_t*)x.data, (const act_t*)gamma.data,
-        (act_t*)y.data, (act_t*)saved_rsqrt.data, (act_t*)saved_normed.data,
+        (act_t*)y.data, (float*)saved_rsqrt.data, (act_t*)saved_normed.data,
         B, S, D, eps, ctx.compute_stream);
     return y;
 }
@@ -339,13 +407,13 @@ CudaTensor fused_add_rms_norm(CudaTensor& x_inout, const CudaTensor& residual_ad
     int B = 1, S = 1, D = 1;
     unpack_rmsnorm_dims(x_inout, B, S, D);
 
-    saved_rsqrt  = CudaTensor({B, S}, kActDType);
+    saved_rsqrt  = CudaTensor({B, S}, DType::F32);
     saved_normed = CudaTensor(x_inout.shape_vec(), kActDType);
     CudaTensor y(x_inout.shape_vec(), kActDType);
 
     fused_add_rms_norm_kernel_forward(
         (act_t*)x_inout.data, (const act_t*)residual_add.data, (const act_t*)gamma.data,
-        (act_t*)y.data, (act_t*)saved_rsqrt.data, (act_t*)saved_normed.data,
+        (act_t*)y.data, (float*)saved_rsqrt.data, (act_t*)saved_normed.data,
         B, S, D, eps, ctx.compute_stream);
     return y;
 }
@@ -354,6 +422,10 @@ void rms_norm_backward(const CudaTensor& dy, const CudaTensor& gamma,
                        const CudaTensor& saved_rsqrt, const CudaTensor& saved_normed,
                        CudaTensor& dx, CudaTensor& dgamma, float eps,
                        bool accum_dgamma) {
+    if (saved_rsqrt.dtype != DType::F32) {
+        fprintf(stderr, "[FATAL] rms_norm_backward: saved_rsqrt must be DType::F32\n");
+        std::abort();
+    }
     int B = 1, S = 1, D = 1;
     unpack_rmsnorm_dims(dy, B, S, D);
 
@@ -361,7 +433,7 @@ void rms_norm_backward(const CudaTensor& dy, const CudaTensor& gamma,
     // overwrites (or accumulates when accum_dgamma=true) dgamma [D] without atomicAdd.
     rms_norm_fused_kernel_backward(
         (const act_t*)dy.data, (const act_t*)gamma.data,
-        (const act_t*)saved_rsqrt.data, (const act_t*)saved_normed.data,
+        (const float*)saved_rsqrt.data, (const act_t*)saved_normed.data,
         (act_t*)dx.data, (act_t*)dgamma.data,
         B, S, D, eps, ctx.compute_stream, accum_dgamma);
 }
@@ -370,12 +442,16 @@ void rms_norm_backward_add(const CudaTensor& dy, const CudaTensor& gamma,
                            const CudaTensor& saved_rsqrt, const CudaTensor& saved_normed,
                            CudaTensor& dx_inout, CudaTensor& dgamma, float eps,
                            bool accum_dgamma) {
+    if (saved_rsqrt.dtype != DType::F32) {
+        fprintf(stderr, "[FATAL] rms_norm_backward_add: saved_rsqrt must be DType::F32\n");
+        std::abort();
+    }
     int B = 1, S = 1, D = 1;
     unpack_rmsnorm_dims(dy, B, S, D);
 
     rms_norm_fused_kernel_backward_add(
         (const act_t*)dy.data, (const act_t*)gamma.data,
-        (const act_t*)saved_rsqrt.data, (const act_t*)saved_normed.data,
+        (const float*)saved_rsqrt.data, (const act_t*)saved_normed.data,
         (act_t*)dx_inout.data, (act_t*)dgamma.data,
         B, S, D, eps, ctx.compute_stream, accum_dgamma);
 }
@@ -383,20 +459,20 @@ void rms_norm_backward_add(const CudaTensor& dy, const CudaTensor& gamma,
 // ─── RoPE ──────────────────────────────────────────────────────────────────
 void rope_inplace(CudaTensor& x, int num_heads, int d_head, int offset,
                   const float* cos_table, const float* sin_table,
-                  const int* pos_ids) {
+                  const int* pos_ids, int max_pos) {
     int B = (int)x.shape[0];
     int S = (int)x.shape[1];
     rope_fused_forward((act_t*)x.data, cos_table, sin_table,
-                       B, S, num_heads, d_head, offset, ctx.compute_stream, pos_ids);
+                       B, S, num_heads, d_head, offset, ctx.compute_stream, pos_ids, max_pos);
 }
 
 void rope_backward_inplace(CudaTensor& dx, int num_heads, int d_head, int offset,
                            const float* cos_table, const float* sin_table,
-                           const int* pos_ids) {
+                           const int* pos_ids, int max_pos) {
     int B = (int)dx.shape[0];
     int S = (int)dx.shape[1];
     rope_fused_backward((act_t*)dx.data, cos_table, sin_table,
-                        B, S, num_heads, d_head, offset, ctx.compute_stream, pos_ids);
+                        B, S, num_heads, d_head, offset, ctx.compute_stream, pos_ids, max_pos);
 }
 
 // ─── SwiGLU ────────────────────────────────────────────────────────────────
@@ -576,7 +652,7 @@ static __global__ void ops_ce_bwd_online_kernel(
     const bool  valid_tgt = (tgt >= 0 && tgt < V);
     act_t*     drow      = d_logits + (size_t)pos * V;
 
-    if (m == 0.0f) {
+    if (m <= 0.0f || !valid_tgt) {
         const uint4 z = make_uint4(0u, 0u, 0u, 0u);
         if (((((uintptr_t)drow) & 15u) == 0u) && V >= 8) {
             const int vec_V = V >> 3;
@@ -597,7 +673,7 @@ static __global__ void ops_ce_bwd_online_kernel(
     const bool  aligned = (((((uintptr_t)row) | ((uintptr_t)drow)) & 15u) == 0u);
     if (aligned && V >= 8) {
         const int vec_V    = V >> 3;
-        const int tgt_vec  = valid_tgt ? (tgt >> 3) : -1;
+        const int tgt_vec  = tgt >> 3;
         const int tgt_lane = tgt & 7;
         const uint4* row_v8 = reinterpret_cast<const uint4*>(row);
         uint4* drow_v8      = reinterpret_cast<uint4*>(drow);
@@ -610,14 +686,14 @@ static __global__ void ops_ce_bwd_online_kernel(
                 #pragma unroll
                 for (int k = 0; k < 8; k++) {
                     float g  = (expf(act2float(h_in[k]) - max_val) * inv_sum) * m;
-                    h_out[k] = float2act(isfinite(g) ? g : 0.0f);
+                    h_out[k] = float2act(g);
                 }
             } else {
                 #pragma unroll
                 for (int k = 0; k < 8; k++) {
                     float prob = expf(act2float(h_in[k]) - max_val) * inv_sum;
                     float g    = (prob - ((k == tgt_lane) ? 1.0f : 0.0f)) * m;
-                    h_out[k]   = float2act(isfinite(g) ? g : 0.0f);
+                    h_out[k]   = float2act(g);
                 }
             }
             drow_v8[idx] = out_pack;
@@ -625,13 +701,13 @@ static __global__ void ops_ce_bwd_online_kernel(
         for (int j = (vec_V << 3) + tid; j < V; j += blockDim.x) {
             float prob = expf(act2float(__ldg(&row[j])) - max_val) * inv_sum;
             float g    = (prob - ((j == tgt) ? 1.0f : 0.0f)) * m;
-            drow[j]    = float2act(isfinite(g) ? g : 0.0f);
+            drow[j]    = float2act(g);
         }
     } else {
         for (int j = tid; j < V; j += blockDim.x) {
             float prob = expf(act2float(__ldg(&row[j])) - max_val) * inv_sum;
             float g    = (prob - ((j == tgt) ? 1.0f : 0.0f)) * m;
-            drow[j]    = float2act(isfinite(g) ? g : 0.0f);
+            drow[j]    = float2act(g);
         }
     }
 }
@@ -675,28 +751,23 @@ CudaTensor embedding_forward(const CudaTensor& embed, const CudaTensor& token_id
     return out;
 }
 
-// ─── Reshape / Transpose (zero-copy views) ─────────────────────────────────
-// reshape() is already defined inline in cuda_tensor.h — no redefinition here
-
-CudaTensor transpose(CudaTensor& src, const std::vector<int>& axes) {
-    CudaTensor v;
-    v.data   = src.data;
-    v.ndim   = src.ndim;
-    v.nbytes = src.nbytes;
-    v.dtype  = src.dtype;
-    v.owns   = false;
-    for (int i = 0; i < v.ndim && i < 4; i++) {
-        v.shape[i] = src.shape[axes[i]];
-    }
-    return v;
-}
-
 // ─── Sum ───────────────────────────────────────────────────────────────────
 CudaTensor sum_all(const CudaTensor& t) {
     CudaTensor out({1}, DType::F32);
+    if (t.numel() == 0 || !t.data) {
+        out.fill_zero(ctx.compute_stream);
+        cuda::sync_compute();
+        return out;
+    }
     if (t.dtype == kActDType) {
         sum_all_fp16_impl((const act_t*)t.data, (float*)out.data, t.numel(),
-                     ctx.compute_stream);
+                          ctx.compute_stream);
+    } else if (t.dtype == DType::F32) {
+        sum_all_f32_impl((const float*)t.data, (float*)out.data, t.numel(),
+                         ctx.compute_stream);
+    } else {
+        fprintf(stderr, "[FATAL] cuda::sum_all unsupported dtype %s\n", dtype_name(t.dtype));
+        std::abort();
     }
     cuda::sync_compute();
     return out;
@@ -716,7 +787,7 @@ void adamw_step(CudaTensor& param, CudaTensor& master_param,
         ctx.compute_stream);
 }
 
-// ─── Reduction kernels (needed by cross_entropy) ──────────────────────────
+// ─── Reduction kernels ─────────────────────────────────────────────────────
 __global__ void sum_reduce_fp16(const act_t* in, float* out, size_t n) {
     extern __shared__ float s[];
     int tid = threadIdx.x;
@@ -732,9 +803,29 @@ __global__ void sum_reduce_fp16(const act_t* in, float* out, size_t n) {
     if (tid == 0) out[0] = s[0];
 }
 
+__global__ void sum_reduce_f32(const float* in, float* out, size_t n) {
+    extern __shared__ float s[];
+    int tid = threadIdx.x;
+    float sum = 0.0f;
+    for (size_t i = tid; i < n; i += blockDim.x)
+        sum += in[i];
+    s[tid] = sum;
+    __syncthreads();
+    for (int stride = blockDim.x / 2; stride > 0; stride >>= 1) {
+        if (tid < stride) s[tid] += s[tid + stride];
+        __syncthreads();
+    }
+    if (tid == 0) out[0] = s[0];
+}
+
 void sum_all_fp16_impl(const act_t* in, float* out, size_t n, cudaStream_t stream) {
     int block = 256;
     sum_reduce_fp16<<<1, block, block * sizeof(float), stream>>>(in, out, n);
+}
+
+void sum_all_f32_impl(const float* in, float* out, size_t n, cudaStream_t stream) {
+    int block = 256;
+    sum_reduce_f32<<<1, block, block * sizeof(float), stream>>>(in, out, n);
 }
 
 // ─── DPO / RL: 1-Pass Vectorized Online-Softmax Log-Probs ─────────────────
@@ -772,9 +863,10 @@ static __global__ void per_token_masked_lp_online_kernel(
 
 static __global__ void reduce_seq_mean_lp_kernel(
     const float* __restrict__ tok_lp,
+    const int*   __restrict__ targets,
     const float* __restrict__ mask,
     float*       __restrict__ out,
-    int B, int S)
+    int B, int S, int V)
 {
     const int b = blockIdx.x;
     if (b >= B) return;
@@ -783,9 +875,11 @@ static __global__ void reduce_seq_mean_lp_kernel(
     float lsum = 0.0f, lcnt = 0.0f;
     const int base = b * S;
     for (int t = tid; t < S; t += blockDim.x) {
-        if (mask[base + t] > 0.0f) {
-            lsum += tok_lp[base + t];
-            lcnt += 1.0f;
+        const float w = mask[base + t];
+        const int tgt = targets[base + t];
+        if (w > 0.0f && tgt >= 0 && tgt < V) {
+            lsum += tok_lp[base + t] * w;
+            lcnt += w;
         }
     }
 
@@ -826,19 +920,21 @@ CudaTensor masked_log_probs(const CudaTensor& logits, const CudaTensor& targets,
     int BS = (int)targets.numel();
     int V  = (logits.ndim == 3) ? (int)logits.shape[2] : (int)logits.shape[logits.ndim - 1];
 
+    // Allocate output BEFORE ArenaScope so temporary tok_lp is cleanly rewound
     CudaTensor out({1}, DType::F32);
     if (BS <= 0 || V <= 0) {
         out.fill_zero(ctx.compute_stream);
         return out;
     }
+    ArenaScope tmp_scope;
     CudaTensor tok_lp({(int64_t)BS}, DType::F32);
     const int block = 256;
     per_token_masked_lp_online_kernel<<<BS, block, 0, ctx.compute_stream>>>(
         (const act_t*)logits.data, (const int*)targets.data,
         (const float*)mask.data, (float*)tok_lp.data, BS, V);
     reduce_seq_mean_lp_kernel<<<1, block, 0, ctx.compute_stream>>>(
-        (const float*)tok_lp.data, (const float*)mask.data,
-        (float*)out.data, 1, BS);
+        (const float*)tok_lp.data, (const int*)targets.data, (const float*)mask.data,
+        (float*)out.data, 1, BS, V);
     return out;
 }
 
@@ -853,14 +949,15 @@ void masked_log_probs_batch_into(const CudaTensor& logits, const CudaTensor& tar
         out.fill_zero(ctx.compute_stream);
         return;
     }
+    ArenaScope tmp_scope;
     CudaTensor tok_lp({(int64_t)BS}, DType::F32);
     const int block = 256;
     per_token_masked_lp_online_kernel<<<BS, block, 0, ctx.compute_stream>>>(
         (const act_t*)logits.data, (const int*)targets.data,
         (const float*)mask.data, (float*)tok_lp.data, BS, V);
     reduce_seq_mean_lp_kernel<<<B, block, 0, ctx.compute_stream>>>(
-        (const float*)tok_lp.data, (const float*)mask.data,
-        (float*)out.data, B, S);
+        (const float*)tok_lp.data, (const int*)targets.data, (const float*)mask.data,
+        (float*)out.data, B, S, V);
 }
 
 CudaTensor masked_log_probs_batch(const CudaTensor& logits, const CudaTensor& targets,
@@ -898,9 +995,21 @@ __global__ void scale_fp16_kernel(const act_t* in, act_t* out, float scale, size
     }
 }
 
+static __global__ void scale_f32_inplace_kernel(float* __restrict__ data, float scale, size_t n) {
+    size_t idx = (size_t)blockIdx.x * blockDim.x + threadIdx.x;
+    if (idx < n) {
+        data[idx] *= scale;
+    }
+}
+
 void scale_fp16(CudaTensor& t, float scale) {
     size_t n = t.numel();
-    if (n == 0) return;
+    if (n == 0 || !t.data) return;
+    if (t.dtype != kActDType) {
+        fprintf(stderr, "[FATAL] scale_fp16 called on dtype %s (expected %s)\n",
+                dtype_name(t.dtype), dtype_name(kActDType));
+        std::abort();
+    }
     int block = 256;
     if (((((uintptr_t)t.data) & 15u) == 0u) && n >= 8) {
         size_t vec_n = n >> 3;
@@ -913,6 +1022,20 @@ void scale_fp16(CudaTensor& t, float scale) {
         scale_fp16_kernel<<<grid, block, 0, ctx.compute_stream>>>(
             (const act_t*)t.data, (act_t*)t.data, scale, n);
     }
+}
+
+void scale_f32(CudaTensor& t, float scale) {
+    size_t n = t.numel();
+    if (n == 0 || !t.data) return;
+    if (t.dtype != DType::F32) {
+        fprintf(stderr, "[FATAL] scale_f32 called on dtype %s (expected F32)\n",
+                dtype_name(t.dtype));
+        std::abort();
+    }
+    int block = 256;
+    int grid = (int)((n + (size_t)block - 1) / (size_t)block);
+    scale_f32_inplace_kernel<<<grid, block, 0, ctx.compute_stream>>>(
+        (float*)t.data, scale, n);
 }
 
 } // namespace cuda

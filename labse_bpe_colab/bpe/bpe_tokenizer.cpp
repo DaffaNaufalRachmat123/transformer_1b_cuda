@@ -78,6 +78,50 @@ static std::unordered_map<std::string, uint8_t> build_byte_decoder() {
     return m;
 }
 
+// Shared whitespace-only pre-tokenizer used at runtime by BOTH BPEEncoder and
+// BPETrainer::encode() so runtime encoding is 100% identical across C++/Python/Mobile.
+// (BPETrainer::pretokenize() additionally splits CJK/Hangul/Arabic scripts & digits
+// during corpus frequency collection in load_corpus().)
+static std::vector<std::string> pretokenize_whitespace(std::string_view text) {
+    std::vector<std::string> tokens;
+    const char* p = text.data();
+    const char* end = p + text.size();
+    while (p < end) {
+        const char* ws_start = p;
+        while (p < end && (uint8_t)*p <= 0x20) ++p;
+        const char* ws_end = p;
+
+        const char* word_start = p;
+        while (p < end && (uint8_t)*p > 0x20) ++p;
+        const char* word_end = p;
+
+        if (ws_start == ws_end && word_start == word_end) break;
+
+        const char* ws_tail = ws_end;
+        if (word_start != word_end && ws_end > ws_start && *(ws_end - 1) == ' ')
+            ws_tail = ws_end - 1;
+
+        if (ws_tail > ws_start) {
+            std::string ws;
+            ws.reserve((size_t)(ws_tail - ws_start) * 2);
+            for (const char* c = ws_start; c < ws_tail; ++c)
+                ws += BYTE_ENCODER[(uint8_t)*c];
+            tokens.push_back(std::move(ws));
+        }
+
+        std::string encoded;
+        encoded.reserve((size_t)(word_end - ws_tail) * 2);
+        for (const char* c = ws_tail; c < ws_end; ++c)
+            encoded += BYTE_ENCODER[(uint8_t)*c];
+        for (const char* c = word_start; c < word_end; ++c)
+            encoded += BYTE_ENCODER[(uint8_t)*c];
+        if (!encoded.empty()) tokens.push_back(std::move(encoded));
+    }
+    return tokens;
+}
+
+static constexpr size_t kNumSpecialTokens = 16;
+
 // Corpora written by scripts/build_pretrain_corpus.py end each document with a
 // line holding exactly this. It is a special token, never a merge candidate.
 static const std::string kDocSeparator = "<|endoftext|>";
@@ -87,6 +131,7 @@ static const std::string kDocSeparator = "<|endoftext|>";
 // =============================================================================
 
 BPEThreadPool::BPEThreadPool(uint32_t n) {
+    if (n == 0) n = 1;
     for (uint32_t i = 0; i < n; ++i) {
         workers_.emplace_back([this] {
             while (true) {
@@ -141,18 +186,23 @@ void PairTracker::save(std::ostream& os) const {
 
 void PairTracker::load(std::istream& is) {
     counts_.clear();
-    // Rebuild heap from counts
-    uint64_t sz;
-    is.read((char*)&sz, sizeof(sz));
-    counts_.reserve(sz * 2);
+    heap_ = {};
+    uint64_t sz = 0;
+    if (!is.read((char*)&sz, sizeof(sz))) return;
+    if (sz > (1ULL << 28)) throw std::runtime_error("[BPE] PairTracker::load invalid count");
+    counts_.reserve((size_t)sz * 2 + 16);
     for (uint64_t i = 0; i < sz; ++i) {
-        SymbolPair p;
-        int64_t    c;
-        is.read((char*)&p.first,  sizeof(p.first));
-        is.read((char*)&p.second, sizeof(p.second));
-        is.read((char*)&c,        sizeof(c));
-        counts_[p] = c;
-        if (c > 0) heap_.push({(uint64_t)c, p});
+        SymbolPair p{0, 0};
+        int64_t    c = 0;
+        if (!is.read((char*)&p.first,  sizeof(p.first)) ||
+            !is.read((char*)&p.second, sizeof(p.second)) ||
+            !is.read((char*)&c,        sizeof(c))) {
+            throw std::runtime_error("[BPE] PairTracker::load truncated stream");
+        }
+        if (c > 0) {
+            counts_[p] = c;
+            heap_.push({(uint64_t)c, p});
+        }
     }
 }
 
@@ -163,31 +213,64 @@ void PairTracker::load(std::istream& is) {
 BPETrainer::BPETrainer(uint32_t target_vocab, uint32_t min_freq, uint32_t num_threads)
     : target_vocab_(target_vocab),
       min_frequency_(min_freq),
-      num_threads_(num_threads),
-      pool_(std::make_unique<BPEThreadPool>(num_threads)) {}
+      num_threads_(num_threads == 0 ? 1u : num_threads),
+      pool_(std::make_unique<BPEThreadPool>(num_threads == 0 ? 1u : num_threads)) {}
+
+// Decode the first meaningful raw byte of a byte-encoded token (skipping a single
+// leading GPT-2 space glyph 'Ġ' if followed by another glyph so "Ġhello" classifies
+// as Latin rather than CJK).
+static bool decode_first_meaningful_byte(const std::string& tok, uint8_t& out_byte) {
+    static const auto byte_decoder = build_byte_decoder();
+    size_t pos = 0;
+    bool skipped_space = false;
+    while (pos < tok.size()) {
+        bool found = false;
+        for (int len = std::min((int)(tok.size() - pos), 4); len >= 1; --len) {
+            auto it = byte_decoder.find(tok.substr(pos, len));
+            if (it != byte_decoder.end()) {
+                uint8_t b = it->second;
+                pos += len;
+                found = true;
+                if (b == 0x20 && !skipped_space && pos < tok.size()) {
+                    skipped_space = true;
+                    break;
+                }
+                out_byte = b;
+                return true;
+            }
+        }
+        if (!found) return false;
+    }
+    return false;
+}
 
 // ---------------------------------------------------------------------------
 // Adaptive Min Frequency — classify pair by language family
-// CJK chars need lower threshold (3 bytes per char), Latin higher (1 byte)
+// CJK/Hangul/Arabic multi-byte chars need lower threshold; Latin higher.
 // ---------------------------------------------------------------------------
-uint32_t BPETrainer::pair_min_freq(TokenID a, TokenID b) const {
-    if (a < 16) return min_frequency_;
+uint32_t BPETrainer::pair_min_freq(TokenID a, TokenID /*b*/) const {
+    if (a < kNumSpecialTokens) return min_frequency_;
 
+    uint8_t ba = 0;
+    bool have_byte = false;
     if (a <= 271) {
-        uint8_t ba = (uint8_t)(a - 16);
+        ba = (uint8_t)(a - kNumSpecialTokens);
+        have_byte = true;
+    } else if (a < id_to_token_.size() && !id_to_token_[a].empty()) {
+        have_byte = decode_first_meaningful_byte(id_to_token_[a], ba);
+    }
 
-        // UTF-8 3-byte starters (0xE0-0xEF): CJK/Korean
-        if (ba >= 0xE0 && ba <= 0xEF) return MIN_FREQUENCY_CJK;
-
-        // UTF-8 continuation bytes (0x80-0xBF): part of multi-byte CJK/KO
-        if (ba >= 0x80 && ba <= 0xBF) return MIN_FREQUENCY_CJK;
-
+    if (have_byte) {
+        // UTF-8 3-byte starters (0xE0-0xEF): CJK/Japanese/Chinese/Korean
+        // UTF-8 2-byte Arabic starters (0xD8-0xDB) & continuation bytes (0x80-0xBF)
+        if ((ba >= 0xE0 && ba <= 0xEF) || (ba >= 0xD8 && ba <= 0xDB) ||
+            (ba >= 0x80 && ba <= 0xBF)) {
+            return MIN_FREQUENCY_CJK;
+        }
         // ASCII digits
         if (ba >= 0x30 && ba <= 0x39) return MIN_FREQUENCY_CODE;
-
         // ASCII letters
         if ((ba >= 0x41 && ba <= 0x5A) || (ba >= 0x61 && ba <= 0x7A)) return MIN_FREQUENCY_LATIN;
-
         // Code-specific punctuation
         switch (ba) {
             case 0x21: case 0x23: case 0x25: case 0x26: case 0x28: case 0x29:
@@ -195,23 +278,6 @@ uint32_t BPETrainer::pair_min_freq(TokenID a, TokenID b) const {
             case 0x3A: case 0x3B: case 0x3C: case 0x3D: case 0x3E: case 0x3F:
             case 0x40: case 0x5B: case 0x5C: case 0x5D: case 0x5E: case 0x60:
             case 0x7B: case 0x7C: case 0x7D: case 0x7E:
-                return MIN_FREQUENCY_CODE;
-        }
-        return min_frequency_;
-    }
-
-    // Merged tokens (>= 272): check first byte of token string
-    if (a < id_to_token_.size() && !id_to_token_[a].empty()) {
-        unsigned char c0 = (unsigned char)id_to_token_[a][0];
-        if (c0 >= 0xC0) return MIN_FREQUENCY_CJK;
-        if (c0 >= '0' && c0 <= '9') return MIN_FREQUENCY_CODE;
-        if ((c0 >= 'a' && c0 <= 'z') || (c0 >= 'A' && c0 <= 'Z')) return MIN_FREQUENCY_LATIN;
-        switch (c0) {
-            case '(': case ')': case '{': case '}': case '[': case ']':
-            case ';': case ':': case '.': case ',': case '<': case '>':
-            case '=': case '+': case '-': case '*': case '/': case '%':
-            case '&': case '|': case '#': case '@': case '!': case '?':
-            case '~': case '^': case '`': case '\\':
                 return MIN_FREQUENCY_CODE;
         }
     }
@@ -244,11 +310,12 @@ void BPETrainer::init_base_vocab() {
 }
 
 // ---------------------------------------------------------------------------
-// Script classes used to break space-free CJK text into reusable units.
+// Script classes used to break space-free CJK/Hangul/Arabic text into units.
 // ---------------------------------------------------------------------------
 enum : int {
     kScriptOther = 0, kScriptLatin, kScriptDigit,
-    kScriptHiragana, kScriptKatakana, kScriptHan, kScriptCjkPunct
+    kScriptHiragana, kScriptKatakana, kScriptHan, kScriptCjkPunct,
+    kScriptHangul, kScriptArabic
 };
 
 static inline int utf8_seq_len(uint8_t b) {
@@ -281,6 +348,13 @@ static inline int cjk_script_class(const char* p, const char* end) {
         return kScriptKatakana;
     if ((cp >= 0x4E00 && cp <= 0x9FFF) || (cp >= 0x3400 && cp <= 0x4DBF))
         return kScriptHan;
+    if ((cp >= 0xAC00 && cp <= 0xD7AF) || (cp >= 0x1100 && cp <= 0x11FF) ||
+        (cp >= 0x3130 && cp <= 0x318F))
+        return kScriptHangul;
+    if ((cp >= 0x0600 && cp <= 0x06FF) || (cp >= 0x0750 && cp <= 0x077F) ||
+        (cp >= 0x08A0 && cp <= 0x08FF) || (cp >= 0xFB50 && cp <= 0xFDFF) ||
+        (cp >= 0xFE70 && cp <= 0xFEFF))
+        return kScriptArabic;
     if ((cp >= 0x3000 && cp <= 0x303F) || (cp >= 0xFF01 && cp <= 0xFF65))
         return kScriptCjkPunct;
     return kScriptOther;
@@ -460,7 +534,7 @@ void BPETrainer::load_corpus(const std::vector<std::string>& file_paths,
         auto flush_batch = [&]() {
             if (lines.empty()) return;
             std::cout << "[LOAD] [" << std::string(LINE_WIDTH, '~') << "] "
-                      << "??%  " << (batch_base + file_bytes)/(1024*1024) << "MB  "
+                      << "??%  " << file_bytes/(1024*1024) << "MB  "
                       << "(" << (fi+1) << "/" << total_files << ")"
                       << "  tokenizing..." << std::flush;
             uint64_t batch_bytes = file_bytes - batch_base;
@@ -503,10 +577,15 @@ void BPETrainer::load_corpus(const std::vector<std::string>& file_paths,
                 }
                 file_bytes += line.size() + 1;
 
-                if (line == kDocSeparator) {
+                // Strip trailing '\r' for CRLF separator detection.
+                std::string_view line_trimmed = line;
+                if (!line_trimmed.empty() && line_trimmed.back() == '\r')
+                    line_trimmed.remove_suffix(1);
+
+                if (line_trimmed == kDocSeparator) {
                     push_doc();          // separator itself is never a merge
                 } else {
-                    doc += line;
+                    doc.append(line_trimmed.data(), line_trimmed.size());
                     doc += '\n';
                     if (doc.size() >= kMaxDocBytes) push_doc();
                 }
@@ -539,7 +618,9 @@ void BPETrainer::load_corpus(const std::vector<std::string>& file_paths,
                 // Last line of the file, which has no trailing newline.
                 if (!carry.empty()) {
                     file_bytes += carry.size();
-                    if (carry != kDocSeparator) doc += carry;
+                    std::string_view ct = carry;
+                    if (!ct.empty() && ct.back() == '\r') ct.remove_suffix(1);
+                    if (ct != kDocSeparator) doc.append(ct.data(), ct.size());
                     carry.clear();
                 }
                 break;
@@ -549,7 +630,9 @@ void BPETrainer::load_corpus(const std::vector<std::string>& file_paths,
         // Process final batch
         if (!carry.empty()) {
             file_bytes += carry.size();
-            if (carry != kDocSeparator) doc += carry;
+            std::string_view ct = carry;
+            if (!ct.empty() && ct.back() == '\r') ct.remove_suffix(1);
+            if (ct != kDocSeparator) doc.append(ct.data(), ct.size());
             carry.clear();
         }
         push_doc();
@@ -584,11 +667,15 @@ void BPETrainer::load_corpus(const std::vector<std::string>& file_paths,
 
 // ---------------------------------------------------------------------------
 // Build initial pair counts — parallel, fills tracker_ (BOTTLENECK FIX #1)
-// Called once before the merge loop. Subsequent updates use update_pair_counts.
+// Called once before the merge loop. Subsequent updates use apply_merge_and_update.
 // ---------------------------------------------------------------------------
 void BPETrainer::build_pair_counts_parallel() {
-    size_t   n     = word_tokens_.size();
-    uint32_t T     = std::min((uint32_t)n, num_threads_);
+    size_t n = word_tokens_.size();
+    if (n == 0) {
+        std::cout << "[BPE] Pair tracker built: 0 unique pairs (empty corpus)\n";
+        return;
+    }
+    uint32_t T     = std::max(1u, std::min((uint32_t)n, num_threads_));
     size_t   shard = (n + T - 1) / T;
 
     std::vector<std::unordered_map<SymbolPair, int64_t, PairHash>> local(T);
@@ -625,29 +712,135 @@ void BPETrainer::build_pair_counts_parallel() {
 }
 
 // ---------------------------------------------------------------------------
-// Apply merge and return affected word indices (BOTTLENECK FIX #2 and #3)
-// Uses word_index_ (inverted index) to skip untouched words.
+// Build inverted index: token_id -> unique list of word indices containing it.
 // ---------------------------------------------------------------------------
-std::vector<size_t> BPETrainer::apply_merge(const SymbolPair& pair, TokenID new_id) {
-    // word_index_: token_id → set of word indices containing that token
-    // We index by pair.first (left token) — fast lookup of candidate words.
-    // Built lazily and maintained incrementally.
+void BPETrainer::build_word_index() {
+    word_index_.clear();
+    word_index_.resize(std::max<size_t>(target_vocab_, id_to_token_.size()));
+    std::vector<TokenID> uniq;
+    for (size_t wi = 0; wi < word_tokens_.size(); ++wi) {
+        const auto& seq = word_tokens_[wi];
+        if (seq.empty()) continue;
+        uniq.assign(seq.begin(), seq.end());
+        std::sort(uniq.begin(), uniq.end());
+        uniq.erase(std::unique(uniq.begin(), uniq.end()), uniq.end());
+        for (TokenID tid : uniq) {
+            if (tid >= word_index_.size()) word_index_.resize((size_t)tid + 1);
+            word_index_[tid].push_back(wi);
+        }
+    }
+}
 
-    // For simplicity: the inverted index is rebuilt from scratch on first call
-    // and maintained incrementally via the return value of this function.
-    // In the initial training state without the index, scan all words (v1 behavior).
-    // The index is populated by train() before the merge loop.
+// ---------------------------------------------------------------------------
+// Exact atomic merge + pair-count delta update using word_index_ inverted index.
+// - Touches ONLY words indexed under pair.first (no full-corpus scan)
+// - Subtracts ALL old adjacent pairs and adds ALL new adjacent pairs per
+//   affected word BEFORE committing seq (zero ghost pairs, exact overlap math)
+// - Aggregates all thread-local deltas BEFORE threshold comparison (deterministic)
+// ---------------------------------------------------------------------------
+void BPETrainer::apply_merge_and_update(const SymbolPair& pair, TokenID new_id) {
+    if (new_id >= word_index_.size()) word_index_.resize((size_t)new_id + 1);
+    if (pair.first >= word_index_.size()) {
+        tracker_.pop_pair(pair);
+        return;
+    }
 
-    std::vector<size_t> affected;
-    affected.reserve(word_tokens_.size() / 10);
+    const auto& candidates = word_index_[pair.first];
+    if (candidates.empty()) {
+        tracker_.pop_pair(pair);
+        return;
+    }
 
-    size_t n = word_tokens_.size();
-    uint32_t T = std::min((uint32_t)n, num_threads_);
+    size_t n = candidates.size();
+    uint32_t T = std::max(1u, std::min((uint32_t)n, num_threads_));
     size_t shard = (n + T - 1) / T;
 
-    // Parallel apply — thread-local affected lists
-    std::vector<std::vector<size_t>> local_affected(T);
+    std::vector<std::unordered_map<SymbolPair, int64_t, PairHash>> local_delta(T);
+    std::vector<std::vector<size_t>> local_new_postings(T);
 
+    for (uint32_t t = 0; t < T; ++t) {
+        size_t s = t * shard;
+        size_t e = std::min(s + shard, n);
+        pool_->submit([&, t, s, e]() {
+            auto& ld = local_delta[t];
+            auto& lp = local_new_postings[t];
+            std::vector<TokenID> new_seq;
+            for (size_t ci = s; ci < e; ++ci) {
+                size_t wi = candidates[ci];
+                auto& seq = word_tokens_[wi];
+                if (seq.size() < 2) continue;
+
+                // Quick scan: skip words that don't actually contain (pair.first, pair.second)
+                bool has_pair = false;
+                for (size_t j = 0; j + 1 < seq.size(); ++j) {
+                    if (seq[j] == pair.first && seq[j + 1] == pair.second) {
+                        has_pair = true;
+                        break;
+                    }
+                }
+                if (!has_pair) continue;
+
+                int64_t freq = (int64_t)word_freqs_[wi];
+                for (size_t j = 0; j + 1 < seq.size(); ++j) {
+                    ld[{seq[j], seq[j + 1]}] -= freq;
+                }
+
+                new_seq.clear();
+                new_seq.reserve(seq.size());
+                for (size_t j = 0; j < seq.size(); ) {
+                    if (j + 1 < seq.size() &&
+                        seq[j] == pair.first && seq[j + 1] == pair.second) {
+                        new_seq.push_back(new_id);
+                        j += 2;
+                    } else {
+                        new_seq.push_back(seq[j]);
+                        ++j;
+                    }
+                }
+
+                for (size_t j = 0; j + 1 < new_seq.size(); ++j) {
+                    ld[{new_seq[j], new_seq[j + 1]}] += freq;
+                }
+                seq.swap(new_seq);
+                lp.push_back(wi);
+            }
+        });
+    }
+    pool_->wait_all();
+
+    // Update inverted index for new_id (every wi in candidates is unique)
+    auto& new_post = word_index_[new_id];
+    for (auto& lp : local_new_postings)
+        new_post.insert(new_post.end(), lp.begin(), lp.end());
+
+    // Aggregate ALL thread-local deltas first for determinism across --threads
+    std::unordered_map<SymbolPair, int64_t, PairHash> merged_delta;
+    for (auto& ld : local_delta)
+        for (auto& [p, d] : ld)
+            merged_delta[p] += d;
+
+    tracker_.pop_pair(pair);
+    for (auto& [p, delta] : merged_delta) {
+        if (delta == 0 || p == pair) continue;
+        int64_t current   = (int64_t)tracker_.count(p);
+        int64_t new_count = current + delta;
+        uint32_t thresh   = pair_min_freq(p.first, p.second);
+        if (new_count >= (int64_t)thresh) {
+            tracker_.insert_or_add(p, new_count - current);
+        } else if (current > 0) {
+            tracker_.insert_or_add(p, -current);
+        }
+    }
+}
+
+// Legacy helpers kept for API compatibility (delegated safely).
+std::vector<size_t> BPETrainer::apply_merge(const SymbolPair& pair, TokenID new_id) {
+    std::vector<size_t> affected;
+    size_t n = word_tokens_.size();
+    if (n == 0) return affected;
+    uint32_t T = std::max(1u, std::min((uint32_t)n, num_threads_));
+    size_t shard = (n + T - 1) / T;
+    std::vector<std::vector<size_t>> local_affected(T);
     for (uint32_t t = 0; t < T; ++t) {
         size_t s = t * shard;
         size_t e = std::min(s + shard, n);
@@ -678,35 +871,15 @@ std::vector<size_t> BPETrainer::apply_merge(const SymbolPair& pair, TokenID new_
         });
     }
     pool_->wait_all();
-
     for (auto& la : local_affected)
         affected.insert(affected.end(), la.begin(), la.end());
-
     return affected;
 }
 
-// ---------------------------------------------------------------------------
-// Update pair counts after a merge (BOTTLENECK FIX #1, incremental update)
-// Only processes affected words — O(|affected| * avg_seq_len) not O(N*W)
-// ---------------------------------------------------------------------------
 void BPETrainer::update_pair_counts(const SymbolPair& merged_pair,
                                     TokenID            new_id,
                                     const std::vector<size_t>& affected_words)
 {
-    // For each affected word, re-compute pairs involving new_id and update tracker_.
-    // The key insight: when (A B) → C, we only need to:
-    //   - Remove pairs (X A), (B Y) from old sequence
-    //   - Add pairs (X C), (C Y) from new sequence
-    // We do this by re-scanning only the affected words.
-
-    // Since the sequences are already updated by apply_merge, we scan them
-    // for pairs containing new_id and adjust tracker_ accordingly.
-    // Simple approach: for each affected word, subtract old pair contributions
-    // and add new ones. Because sequences are already changed, we need to do
-    // a delta. We approximate by doing a full recount on affected words only.
-
-    // This is O(|affected| * avg_seq_len) — much cheaper than O(N*W).
-
     uint32_t T = std::min((uint32_t)affected_words.size(), num_threads_);
     if (T == 0) return;
     size_t shard = (affected_words.size() + T - 1) / T;
@@ -724,7 +897,6 @@ void BPETrainer::update_pair_counts(const SymbolPair& merged_pair,
                 const auto& seq = word_tokens_[wi];
                 for (size_t j = 0; j + 1 < seq.size(); ++j) {
                     SymbolPair p{seq[j], seq[j+1]};
-                    // Only record pairs that involve new_id
                     if (p.first == new_id || p.second == new_id)
                         ld[p] += freq;
                 }
@@ -733,21 +905,20 @@ void BPETrainer::update_pair_counts(const SymbolPair& merged_pair,
     }
     pool_->wait_all();
 
-    // Apply deltas to tracker_ (single-threaded — tracker_ not thread-safe)
-    // Also decrement counts for the merged pair itself
-    tracker_.insert_or_add(merged_pair, -(int64_t)tracker_.count(merged_pair));
+    tracker_.pop_pair(merged_pair);
+    std::unordered_map<SymbolPair, int64_t, PairHash> merged_delta;
+    for (auto& ld : local_delta)
+        for (auto& [p, d] : ld)
+            merged_delta[p] += d;
 
-    for (auto& ld : local_delta) {
-        for (auto& [p, delta] : ld) {
-            int64_t current = (int64_t)tracker_.count(p);
-            int64_t new_count = current + delta;
-            uint32_t thresh = pair_min_freq(p.first, p.second);
-            if (new_count >= (int64_t)thresh) {
-                tracker_.insert_or_add(p, delta);
-            } else if (current > 0) {
-                // Remove pair — below adaptive threshold
-                tracker_.insert_or_add(p, -current);
-            }
+    for (auto& [p, delta] : merged_delta) {
+        int64_t current = (int64_t)tracker_.count(p);
+        int64_t new_count = current + delta;
+        uint32_t thresh = pair_min_freq(p.first, p.second);
+        if (new_count >= (int64_t)thresh) {
+            tracker_.insert_or_add(p, delta);
+        } else if (current > 0) {
+            tracker_.insert_or_add(p, -current);
         }
     }
 }
@@ -788,27 +959,32 @@ void BPETrainer::render_progress(size_t step, size_t total, uint64_t freq,
 // Train — main merge loop with pause/resume and checkpoint
 // ---------------------------------------------------------------------------
 void BPETrainer::train() {
-    // Convert word_freq_ to parallel arrays
-    words_.clear();
-    word_freqs_.clear();
-    words_.reserve(word_freq_.size());
-    word_freqs_.reserve(word_freq_.size());
+    const bool resumed = (!word_tokens_.empty() && merge_step_ > 0 &&
+                          word_tokens_.size() == word_freqs_.size());
 
-    for (auto& [w, f] : word_freq_) {
-        if (f < min_frequency_) continue;
-        words_.push_back(w);
-        word_freqs_.push_back(f);
-    }
-    word_freq_.clear();
-
-    std::cout << "[BPE] Unique words (>= " << min_frequency_ << "): "
-              << words_.size() << "\n";
-
-    // Build word_tokens_ from base vocab — SKIP if resuming (checkpoint restored them)
-    if (!word_tokens_.empty() && merge_step_ > 0) {
-        std::cout << "[BPE] Resuming: word_tokens_ restored from checkpoint ("
-                  << word_tokens_.size() << " words, merge_step=" << merge_step_ << ")\n";
+    if (resumed) {
+        std::cout << "[BPE] Resuming from checkpoint ("
+                  << word_tokens_.size() << " words, vocab=" << id_to_token_.size()
+                  << ", merge_step=" << merge_step_ << ")\n";
+        word_freq_.clear();
     } else {
+        // Convert word_freq_ to parallel arrays
+        words_.clear();
+        word_freqs_.clear();
+        words_.reserve(word_freq_.size());
+        word_freqs_.reserve(word_freq_.size());
+
+        for (auto& [w, f] : word_freq_) {
+            if (f < min_frequency_) continue;
+            words_.push_back(w);
+            word_freqs_.push_back(f);
+        }
+        word_freq_.clear();
+
+        std::cout << "[BPE] Unique words (>= " << min_frequency_ << "): "
+                  << words_.size() << "\n";
+
+        word_tokens_.clear();
         word_tokens_.resize(words_.size());
         for (size_t i = 0; i < words_.size(); ++i) {
             const std::string& w = words_[i];
@@ -833,9 +1009,15 @@ void BPETrainer::train() {
         }
     }
 
-    size_t num_merges_needed = target_vocab_ - id_to_token_.size();
-    std::cout << "[BPE] Need " << num_merges_needed << " merges | "
-              << "words=" << words_.size() << "\n";
+    if (id_to_token_.size() >= target_vocab_) {
+        std::cout << "[BPE] Already at target vocab (" << id_to_token_.size()
+                  << " >= " << target_vocab_ << "); nothing to do.\n";
+        return;
+    }
+
+    size_t remaining_needed = target_vocab_ - id_to_token_.size();
+    std::cout << "[BPE] Need " << remaining_needed << " more merges | "
+              << "words=" << word_tokens_.size() << "\n";
 
     // Pre-allocate to prevent reallocation (string_view keys depend on stable addresses)
     id_to_token_.reserve(target_vocab_);
@@ -847,17 +1029,24 @@ void BPETrainer::train() {
         token_to_id_[id_to_token_[i]] = (TokenID)i;
     }
 
-    // Build initial pair counts — O(N*W), done once
-    std::cout << "[BPE] Building initial pair counts (parallel)...\n" << std::flush;
-    build_pair_counts_parallel();
+    // Build inverted index (always needed for fast O(|candidates|) merges)
+    std::cout << "[BPE] Building inverted word index...\n" << std::flush;
+    build_word_index();
+
+    // Build initial pair counts ONLY on fresh start (or if resumed tracker is empty)
+    if (!resumed || tracker_.empty()) {
+        std::cout << "[BPE] Building initial pair counts (parallel)...\n" << std::flush;
+        build_pair_counts_parallel();
+    } else {
+        std::cout << "[BPE] Using restored pair tracker (" << tracker_.size() << " pairs)\n" << std::flush;
+    }
 
     // ── Apply seed merges first (forced, regardless of frequency) ──────────
-    if (!seed_merges_.empty()) {
+    if (!seed_merges_.empty() && !resumed) {
         std::cout << "[BPE] Applying " << seed_merges_.size() << " seed merges...\n" << std::flush;
         size_t applied = 0;
         size_t skipped = 0;
         for (const auto& [left_str, right_str] : seed_merges_) {
-            // Look up token IDs for left and right
             auto it_l = token_to_id_.find(left_str);
             auto it_r = token_to_id_.find(right_str);
             if (it_l == token_to_id_.end() || it_r == token_to_id_.end()) {
@@ -868,15 +1057,12 @@ void BPETrainer::train() {
             TokenID right_id = it_r->second;
             SymbolPair pair{left_id, right_id};
 
-            // Check if already merged
             if (merge_lookup_.count(pair)) {
                 ++skipped;
                 continue;
             }
 
-            // Create merged token
             std::string merged = left_str + right_str;
-            // Skip if this token already exists
             if (token_to_id_.find(merged) != token_to_id_.end()) {
                 ++skipped;
                 continue;
@@ -892,12 +1078,7 @@ void BPETrainer::train() {
             merge_lookup_[pair] = new_id;
             merges_.push_back({pair, new_id, 0}); // freq=0 means forced
 
-            // Apply to word sequences
-            auto affected = apply_merge(pair, new_id);
-
-            // Update tracker
-            tracker_.pop_pair(pair);  // remove this pair
-            update_pair_counts(pair, new_id, affected);
+            apply_merge_and_update(pair, new_id);
 
             ++applied;
             merge_step_++;
@@ -912,28 +1093,36 @@ void BPETrainer::train() {
     }
     // ── End seed merges ────────────────────────────────────────────────────
 
-    size_t remaining_merges = target_vocab_ - id_to_token_.size();
+    size_t total_target_merges = (target_vocab_ > 272) ? (size_t)(target_vocab_ - 272) : 0;
+    size_t remaining_merges = (target_vocab_ > id_to_token_.size()) ? (target_vocab_ - id_to_token_.size()) : 0;
     std::cout << "[BPE] Remaining frequency-based merges: " << remaining_merges << "\n";
 
     auto t0 = std::chrono::steady_clock::now();
+    size_t merges_this_run = 0;
 
     std::cout << "[BPE] Starting merge loop...\n" << std::flush;
 
-    for (size_t step = merge_step_; step < num_merges_needed; ++step) {
+    while (id_to_token_.size() < target_vocab_ && !stopped_.load()) {
         // --- Pause check ---
         {
             std::unique_lock<std::mutex> lk(pause_mtx_);
             if (paused_.load()) {
-                std::cout << "\n[BPE] ⏸  PAUSED at merge " << step
+                std::cout << "\n[BPE] ⏸  PAUSED at merge " << merge_step_
                           << " — call resume() to continue.\n" << std::flush;
-                pause_cv_.wait(lk, [this]{ return !paused_.load(); });
+                pause_cv_.wait(lk, [this]{ return !paused_.load() || stopped_.load(); });
+                if (stopped_.load()) break;
                 std::cout << "[BPE] ▶  RESUMED\n" << std::flush;
-                t0 = std::chrono::steady_clock::now(); // reset timer after pause
+                t0 = std::chrono::steady_clock::now();
+                merges_this_run = 0;
             }
         }
 
         // --- Find best pair (O(log P) with PairTracker) ---
         auto [best_pair, best_freq] = tracker_.peek_best();
+        if (best_freq == 0) {
+            std::cout << "\n[BPE] Stopping: pair tracker exhausted\n";
+            break;
+        }
         {
             uint32_t stop_thresh = pair_min_freq(best_pair.first, best_pair.second);
             if (best_freq < stop_thresh) {
@@ -943,46 +1132,44 @@ void BPETrainer::train() {
             }
         }
 
-        // --- Create merged token ---
+        // --- Guard against invalid / duplicate merged tokens ---
+        if (best_pair.first >= id_to_token_.size() || best_pair.second >= id_to_token_.size()) {
+            tracker_.pop_best();
+            continue;
+        }
         const std::string& left  = id_to_token_[best_pair.first];
         const std::string& right = id_to_token_[best_pair.second];
         std::string merged = left + right;
+        if (merge_lookup_.count(best_pair) || token_to_id_.find(merged) != token_to_id_.end()) {
+            tracker_.pop_best();
+            continue;
+        }
 
         TokenID new_id = (TokenID)id_to_token_.size();
-        id_to_token_.push_back(merged);
+        id_to_token_.push_back(std::move(merged));
         token_to_id_[id_to_token_.back()] = new_id;
         merge_lookup_[best_pair] = new_id;
         merges_.push_back({best_pair, new_id, best_freq});
 
-        // --- Apply merge and get affected words ---
-        auto affected = apply_merge(best_pair, new_id);
+        // --- Apply merge + exact delta update via inverted index ---
+        apply_merge_and_update(best_pair, new_id);
 
-        // --- Remove the merged pair from tracker ---
-        tracker_.pop_best();
-
-        // --- Update pair counts (O(|affected| * seq_len)) ---
-        update_pair_counts(best_pair, new_id, affected);
-
-        merge_step_ = step + 1;
+        merge_step_++;
+        merges_this_run++;
 
         // --- Progress bar (every PROGRESS_INTERVAL) ---
-        if ((step + 1) % PROGRESS_INTERVAL == 0 || step == 0) {
+        if (merge_step_ % PROGRESS_INTERVAL == 0 || merges_this_run == 1) {
             auto now  = std::chrono::steady_clock::now();
             double elapsed = std::chrono::duration<double>(now - t0).count();
-            double rate    = (elapsed > 0) ? (double)(step + 1) / elapsed : 0;
-            render_progress(step + 1, num_merges_needed, best_freq, left, right, rate);
+            double rate    = (elapsed > 0) ? (double)merges_this_run / elapsed : 0;
+            render_progress(merge_step_, total_target_merges, best_freq,
+                            id_to_token_[best_pair.first], id_to_token_[best_pair.second], rate);
         }
 
         // --- Checkpoint ---
-        if ((step + 1) % CHECKPOINT_INTERVAL == 0) {
-            std::cout << "\n[BPE] Auto-checkpoint at merge " << (step + 1) << "...\n";
+        if (merge_step_ % CHECKPOINT_INTERVAL == 0) {
+            std::cout << "\n[BPE] Auto-checkpoint at merge " << merge_step_ << "...\n";
             save_checkpoint(ckpt_path_);
-        }
-
-        // --- Check for SIGINT (cooperative stop) ---
-        if (paused_.load()) {
-            std::cout << "\n[BPE] Stopping at merge " << (step + 1) << " (interrupted)\n";
-            break;
         }
     }
 
@@ -1006,8 +1193,9 @@ bool BPETrainer::load_seed_merges(const std::string& path) {
     seed_merges_.clear();
     std::string line;
     while (std::getline(f, line)) {
-        // Skip comments and empty lines
-        if (line.empty() || line[0] == '#') continue;
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        // Only the "#version:" header is a comment; '#' is a real BPE token.
+        if (line.empty() || line.rfind("#version:", 0) == 0) continue;
         // Parse "left right" format
         auto sp = line.find(' ');
         if (sp == std::string::npos) continue;
@@ -1099,58 +1287,62 @@ bool BPETrainer::load_checkpoint(const std::string& path) {
     std::ifstream is(path, std::ios::binary);
     if (!is) return false;
 
-    uint32_t magic;
-    is.read((char*)&magic, sizeof(magic));
-    if (magic != 0xDEC0DE11) {
+    uint32_t magic = 0;
+    if (!is.read((char*)&magic, sizeof(magic)) || magic != 0xDEC0DE11) {
         std::cerr << "[BPE] Invalid checkpoint magic\n";
         return false;
     }
 
-    uint64_t step;
-    is.read((char*)&step, sizeof(step));
+    uint64_t step = 0, vsz = 0;
+    if (!is.read((char*)&step, sizeof(step)) || !is.read((char*)&vsz, sizeof(vsz)) ||
+        vsz > 10000000ULL) {
+        std::cerr << "[BPE] Corrupted checkpoint header\n";
+        return false;
+    }
     merge_step_ = (size_t)step;
 
-    uint64_t vsz;
-    is.read((char*)&vsz, sizeof(vsz));
-    id_to_token_.resize(vsz);
+    id_to_token_.clear();
+    id_to_token_.reserve(std::max<size_t>((size_t)vsz, target_vocab_));
+    id_to_token_.resize((size_t)vsz);
     token_to_id_.clear();
     for (uint64_t i = 0; i < vsz; ++i) {
-        uint32_t len;
-        is.read((char*)&len, sizeof(len));
+        uint32_t len = 0;
+        if (!is.read((char*)&len, sizeof(len)) || len > 1000000u) return false;
         id_to_token_[i].resize(len);
-        is.read(id_to_token_[i].data(), len);
+        if (len > 0 && !is.read(id_to_token_[i].data(), len)) return false;
         token_to_id_[id_to_token_[i]] = (TokenID)i;
     }
 
-    uint64_t msz;
-    is.read((char*)&msz, sizeof(msz));
-    merges_.resize(msz);
+    uint64_t msz = 0;
+    if (!is.read((char*)&msz, sizeof(msz)) || msz > 10000000ULL) return false;
+    merges_.resize((size_t)msz);
     merge_lookup_.clear();
     for (auto& m : merges_) {
-        is.read((char*)&m.pair.first,  sizeof(m.pair.first));
-        is.read((char*)&m.pair.second, sizeof(m.pair.second));
-        is.read((char*)&m.result,      sizeof(m.result));
-        is.read((char*)&m.frequency,   sizeof(m.frequency));
+        if (!is.read((char*)&m.pair.first,  sizeof(m.pair.first)) ||
+            !is.read((char*)&m.pair.second, sizeof(m.pair.second)) ||
+            !is.read((char*)&m.result,      sizeof(m.result)) ||
+            !is.read((char*)&m.frequency,   sizeof(m.frequency))) return false;
         merge_lookup_[m.pair] = m.result;
     }
 
-    uint64_t wsz;
-    is.read((char*)&wsz, sizeof(wsz));
-    word_tokens_.resize(wsz);
+    uint64_t wsz = 0;
+    if (!is.read((char*)&wsz, sizeof(wsz)) || wsz > 500000000ULL) return false;
+    word_tokens_.resize((size_t)wsz);
     for (auto& seq : word_tokens_) {
-        uint32_t seqsz;
-        is.read((char*)&seqsz, sizeof(seqsz));
+        uint32_t seqsz = 0;
+        if (!is.read((char*)&seqsz, sizeof(seqsz)) || seqsz > 1000000u) return false;
         seq.resize(seqsz);
-        is.read((char*)seq.data(), seqsz * sizeof(TokenID));
+        if (seqsz > 0 && !is.read((char*)seq.data(), seqsz * sizeof(TokenID))) return false;
     }
 
-    word_freqs_.resize(wsz);
-    is.read((char*)word_freqs_.data(), wsz * sizeof(uint64_t));
+    word_freqs_.resize((size_t)wsz);
+    if (wsz > 0 && !is.read((char*)word_freqs_.data(), wsz * sizeof(uint64_t))) return false;
 
     tracker_.load(is);
 
     std::cout << "[BPE] Checkpoint loaded: " << path
-              << " (merge=" << merge_step_ << "/" << (target_vocab_ - 272) << ")\n";
+              << " (merge=" << merge_step_ << "/"
+              << (target_vocab_ > 272 ? (target_vocab_ - 272) : 0) << ")\n";
     return true;
 }
 
@@ -1169,7 +1361,7 @@ void BPETrainer::save(const std::string& vocab_path,
     {
         std::ofstream f(merges_path);
         if (!f) throw std::runtime_error("Cannot write: " + merges_path);
-        f << "#version: 0.3 quadrilingual-optimized\n";
+        f << "#version: 0.4 6lang-optimized\n";
         for (const auto& rule : merges_)
             f << id_to_token_[rule.pair.first] << " "
               << id_to_token_[rule.pair.second] << "\n";
@@ -1188,7 +1380,7 @@ void BPETrainer::load(const std::string& vocab_path,
         if (!f) throw std::runtime_error("[BPE] Cannot open vocab: " + vocab_path);
         token_to_id_.clear(); id_to_token_.clear();
         std::string line;
-        id_to_token_.reserve(66000);  // prevent reallocation (string_view key stability)
+        id_to_token_.reserve(100000);  // prevent reallocation (string_view key stability)
         while (std::getline(f, line)) {
             if (!line.empty() && line.back() == '\r') line.pop_back();
             id_to_token_.push_back(std::move(line));
@@ -1233,11 +1425,16 @@ void BPETrainer::load(const std::string& vocab_path,
 static void write_i32(std::ostream& os, int32_t v) {
     os.write(reinterpret_cast<const char*>(&v), sizeof(v));
 }
-static int32_t read_i32(std::istream& is) {
-    int32_t v; is.read(reinterpret_cast<char*>(&v), sizeof(v)); return v;
+static bool read_i32_checked(std::istream& is, int32_t& v) {
+    v = 0;
+    return static_cast<bool>(is.read(reinterpret_cast<char*>(&v), sizeof(v)));
 }
 
 void BPETrainer::save_binary(const std::string& path) const {
+    std::error_code ec;
+    auto parent = std::filesystem::path(path).parent_path();
+    if (!parent.empty()) std::filesystem::create_directories(parent, ec);
+
     std::ofstream f(path, std::ios::binary);
     if (!f) throw std::runtime_error("[BPE] Cannot write binary: " + path);
 
@@ -1269,31 +1466,47 @@ void BPETrainer::load_binary(const std::string& path) {
     std::ifstream f(path, std::ios::binary);
     if (!f) throw std::runtime_error("[BPE] Cannot open binary: " + path);
 
-    char magic[4];
-    f.read(magic, 4);
-    if (std::string(magic, 3) != "BP2") {
+    char magic[4] = {};
+    if (!f.read(magic, 4) || std::string(magic, 3) != "BP2") {
         throw std::runtime_error("[BPE] Bad binary magic in " + path);
     }
 
     id_to_token_.clear(); token_to_id_.clear();
     merges_.clear(); merge_lookup_.clear();
 
-    int32_t vs = read_i32(f);
-    id_to_token_.reserve(vs);
-    token_to_id_.reserve(vs * 2);
+    int32_t vs = 0;
+    if (!read_i32_checked(f, vs) || vs < 0 || vs > 10000000) {
+        throw std::runtime_error("[BPE] Invalid vocab_size in " + path);
+    }
+    id_to_token_.reserve((size_t)vs);
+    token_to_id_.reserve((size_t)vs * 2 + 16);
     for (int32_t i = 0; i < vs; ++i) {
-        int32_t len = read_i32(f);
-        std::string tok(len, '\0');
-        f.read(tok.data(), len);
-        id_to_token_.push_back(tok);
+        int32_t len = 0;
+        if (!read_i32_checked(f, len) || len < 0 || len > 1000000) {
+            throw std::runtime_error("[BPE] Invalid token length in " + path);
+        }
+        std::string tok((size_t)len, '\0');
+        if (len > 0 && !f.read(tok.data(), len)) {
+            throw std::runtime_error("[BPE] Truncated token data in " + path);
+        }
+        id_to_token_.push_back(std::move(tok));
         token_to_id_[id_to_token_.back()] = (TokenID)i;
     }
 
-    int32_t nm = read_i32(f);
-    merges_.reserve(nm);
-    merge_lookup_.reserve(nm * 2);
+    int32_t nm = 0;
+    if (!read_i32_checked(f, nm) || nm < 0 || nm > 10000000) {
+        throw std::runtime_error("[BPE] Invalid merge_count in " + path);
+    }
+    merges_.reserve((size_t)nm);
+    merge_lookup_.reserve((size_t)nm * 2 + 16);
     for (int32_t i = 0; i < nm; ++i) {
-        int32_t a = read_i32(f), b = read_i32(f);
+        int32_t a = 0, b = 0;
+        if (!read_i32_checked(f, a) || !read_i32_checked(f, b)) {
+            throw std::runtime_error("[BPE] Truncated merge entry in " + path);
+        }
+        if (a < 0 || a >= vs || b < 0 || b >= vs) {
+            throw std::runtime_error("[BPE] Out-of-range merge token ID in " + path);
+        }
         SymbolPair p{(TokenID)a, (TokenID)b};
         std::string merged = id_to_token_[a] + id_to_token_[b];
         auto it = token_to_id_.find(merged);
@@ -1308,45 +1521,136 @@ void BPETrainer::load_binary(const std::string& path) {
 }
 
 // ---------------------------------------------------------------------------
-// Encode
+// Shared chunk/word/segment encoder used by BOTH BPETrainer::encode and
+// BPEEncoder::encode to guarantee 100% parity across training/eval/inference.
 // ---------------------------------------------------------------------------
-std::vector<TokenID> BPETrainer::encode(const std::string& text, bool add_special) const {
-    std::vector<TokenID> result;
-    if (add_special) {
-        auto it = token_to_id_.find(SpecialTokens::ENDOFTEXT);
-        if (it != token_to_id_.end()) result.push_back(it->second);
+static constexpr size_t kMaxWordBytes = 512;
+
+static std::vector<TokenID> encode_chunk_common(
+    std::string_view word,
+    const std::unordered_map<std::string_view, TokenID>& token_to_id,
+    const std::unordered_map<SymbolPair, TokenID, PairHash>& merge_lookup)
+{
+    std::vector<TokenID> seq;
+    size_t pos = 0;
+    while (pos < word.size()) {
+        bool found = false;
+        for (int len = std::min((int)(word.size() - pos), 8); len >= 1; --len) {
+            auto it = token_to_id.find(word.substr(pos, len));
+            if (it != token_to_id.end()) {
+                seq.push_back(it->second);
+                pos += len;
+                found = true;
+                break;
+            }
+        }
+        if (!found) ++pos;
     }
-    for (const auto& encoded : pretokenize(text)) {
-        std::vector<TokenID> seq;
-        size_t pos = 0;
-        while (pos < encoded.size()) {
-            bool found = false;
-            for (int len = std::min((int)(encoded.size()-pos), 8); len >= 1; --len) {
-                auto it = token_to_id_.find(std::string_view(encoded).substr(pos, len));
-                if (it != token_to_id_.end()) {
-                    seq.push_back(it->second); pos += len; found = true; break;
+    bool changed = true;
+    while (changed && seq.size() > 1) {
+        changed = false;
+        std::vector<TokenID> ns;
+        for (size_t i = 0; i < seq.size(); ) {
+            if (i + 1 < seq.size()) {
+                auto it = merge_lookup.find({seq[i], seq[i + 1]});
+                if (it != merge_lookup.end()) {
+                    ns.push_back(it->second);
+                    i += 2;
+                    changed = true;
+                    continue;
                 }
             }
-            if (!found) ++pos;
+            ns.push_back(seq[i++]);
         }
-        bool changed = true;
-        while (changed && seq.size() > 1) {
-            changed = false;
-            std::vector<TokenID> ns;
-            for (size_t i = 0; i < seq.size(); ) {
-                if (i + 1 < seq.size()) {
-                    auto it = merge_lookup_.find({seq[i], seq[i+1]});
-                    if (it != merge_lookup_.end()) {
-                        ns.push_back(it->second); i += 2; changed = true; continue;
-                    }
-                }
-                ns.push_back(seq[i++]);
+        seq = std::move(ns);
+    }
+    return seq;
+}
+
+static std::vector<TokenID> encode_word_common(
+    const std::string& word_in,
+    const std::unordered_map<std::string_view, TokenID>& token_to_id,
+    const std::unordered_map<SymbolPair, TokenID, PairHash>& merge_lookup)
+{
+    std::string_view word(word_in);
+    if (word.size() <= kMaxWordBytes) {
+        return encode_chunk_common(word, token_to_id, merge_lookup);
+    }
+    std::vector<TokenID> out;
+    size_t pos = 0;
+    while (pos < word.size()) {
+        size_t take = std::min(kMaxWordBytes, word.size() - pos);
+        if (pos + take < word.size()) {
+            while (take > 1 &&
+                   (static_cast<unsigned char>(word[pos + take]) & 0xC0) == 0x80)
+                --take;
+        }
+        auto part = encode_chunk_common(word.substr(pos, take), token_to_id, merge_lookup);
+        out.insert(out.end(), part.begin(), part.end());
+        pos += take;
+    }
+    return out;
+}
+
+static std::vector<TokenID> encode_text_common(
+    const std::string& text,
+    bool add_bos,
+    bool add_eos,
+    const std::unordered_map<std::string_view, TokenID>& token_to_id,
+    const std::unordered_map<SymbolPair, TokenID, PairHash>& merge_lookup)
+{
+    std::vector<TokenID> result;
+    if (add_bos) {
+        auto it = token_to_id.find(SpecialTokens::ENDOFTEXT);
+        if (it != token_to_id.end()) result.push_back(it->second);
+    }
+
+    const char* p   = text.data();
+    const char* end = p + text.size();
+
+    while (p < end) {
+        if (end - p >= 3 && p[0] == '<' && p[1] == '|') {
+            const char* sp_end = nullptr;
+            const char* scan_end = (end - p < 128) ? end : p + 128;
+            for (const char* q = p + 2; q + 1 < scan_end; ++q) {
+                if (q[0] == '|' && q[1] == '>') { sp_end = q + 2; break; }
             }
-            seq = std::move(ns);
+            if (sp_end) {
+                std::string_view special(p, (size_t)(sp_end - p));
+                auto it = token_to_id.find(special);
+                if (it != token_to_id.end()) {
+                    result.push_back(it->second);
+                    p = sp_end;
+                    continue;
+                }
+            }
         }
-        result.insert(result.end(), seq.begin(), seq.end());
+
+        const char* seg_start = p;
+        if (end - p >= 2 && p[0] == '<' && p[1] == '|') p += 2;
+        while (p < end) {
+            if (end - p >= 2 && p[0] == '<' && p[1] == '|') break;
+            ++p;
+        }
+        std::string_view segment(seg_start, (size_t)(p - seg_start));
+        for (const auto& word : pretokenize_whitespace(segment)) {
+            auto toks = encode_word_common(word, token_to_id, merge_lookup);
+            result.insert(result.end(), toks.begin(), toks.end());
+        }
+    }
+
+    if (add_eos) {
+        auto it = token_to_id.find(SpecialTokens::END);
+        if (it != token_to_id.end()) result.push_back(it->second);
     }
     return result;
+}
+
+// ---------------------------------------------------------------------------
+// Encode (parity-locked with BPEEncoder::encode)
+// ---------------------------------------------------------------------------
+std::vector<TokenID> BPETrainer::encode(const std::string& text, bool add_special) const {
+    return encode_text_common(text, add_special, false, token_to_id_, merge_lookup_);
 }
 
 // ---------------------------------------------------------------------------
@@ -1357,9 +1661,8 @@ std::string BPETrainer::decode(const std::vector<TokenID>& ids) const {
     std::string encoded;
     for (TokenID id : ids) {
         if (id >= id_to_token_.size()) continue;
-        const auto& tok = id_to_token_[id];
-        if (tok.size() > 1 && tok[0] == '<' && tok[1] == '|') continue;
-        encoded += tok;
+        if (id < kNumSpecialTokens) continue;
+        encoded += id_to_token_[id];
     }
     std::string result;
     size_t pos = 0;
@@ -1406,14 +1709,21 @@ BPEEncoder::BPEEncoder(const std::string& vocab_path, const std::string& merges_
 }
 
 void BPEEncoder::load_text(const std::string& vocab_path, const std::string& merges_path) {
+    id_to_token_.clear();
+    token_to_id_.clear();
+    merge_lookup_.clear();
+    merges_ordered_.clear();
+
     {
         std::ifstream f(vocab_path);
         if (!f) throw std::runtime_error("Cannot open vocab: " + vocab_path);
         std::string line;
-        id_to_token_.reserve(66000);
+        id_to_token_.reserve(100000);
         while (std::getline(f, line)) {
+            if (!line.empty() && line.back() == '\r') line.pop_back();
             id_to_token_.push_back(std::move(line));
         }
+        token_to_id_.reserve(id_to_token_.size() * 2 + 16);
         for (size_t i = 0; i < id_to_token_.size(); ++i) {
             token_to_id_[id_to_token_[i]] = (TokenID)i;
         }
@@ -1423,11 +1733,9 @@ void BPEEncoder::load_text(const std::string& vocab_path, const std::string& mer
         if (!f) throw std::runtime_error("Cannot open merges: " + merges_path);
         std::string line;
         // Only the "#version:" banner is a comment. Treating every '#' line as a
-        // comment silently dropped 27 real merges in vocab_7 — '#!', '#!/usr/bin/env',
-        // '##'..'################', '# ãĥ' — i.e. exactly the shebang, markdown
-        // heading and CJK-comment tokens. That made --vocab_dir and --bpe (binary)
-        // produce DIFFERENT token ids for the same code, a train/inference mismatch.
+        // comment silently drops real '#' merges ('#!', '##', etc.).
         while (std::getline(f, line)) {
+            if (!line.empty() && line.back() == '\r') line.pop_back();
             if (line.empty()) continue;
             if (line.rfind("#version:", 0) == 0) continue;
             auto sp = line.find(' ');
@@ -1449,6 +1757,10 @@ void BPEEncoder::load_text(const std::string& vocab_path, const std::string& mer
 }
 
 void BPEEncoder::save_binary(const std::string& path) const {
+    std::error_code ec;
+    auto parent = std::filesystem::path(path).parent_path();
+    if (!parent.empty()) std::filesystem::create_directories(parent, ec);
+
     std::ofstream f(path, std::ios::binary);
     if (!f) throw std::runtime_error("[BPEEncoder] Cannot write binary: " + path);
     f.write("BP2\0", 4);
@@ -1472,29 +1784,33 @@ void BPEEncoder::save_binary(const std::string& path) const {
 bool BPEEncoder::load_binary(const std::string& path) {
     std::ifstream f(path, std::ios::binary);
     if (!f) return false;
-    char magic[4];
-    f.read(magic, 4);
-    if (std::string(magic, 3) != "BP2") return false;
+    char magic[4] = {};
+    if (!f.read(magic, 4) || std::string(magic, 3) != "BP2") return false;
 
     id_to_token_.clear(); token_to_id_.clear();
     merge_lookup_.clear(); merges_ordered_.clear();
 
-    int32_t vs = read_i32(f);
-    id_to_token_.reserve(vs);
-    token_to_id_.reserve(vs * 2);
+    int32_t vs = 0;
+    if (!read_i32_checked(f, vs) || vs < 0 || vs > 10000000) return false;
+    id_to_token_.reserve((size_t)vs);
+    token_to_id_.reserve((size_t)vs * 2 + 16);
     for (int32_t i = 0; i < vs; ++i) {
-        int32_t len = read_i32(f);
-        std::string tok(len, '\0');
-        f.read(tok.data(), len);
-        id_to_token_.push_back(tok);
+        int32_t len = 0;
+        if (!read_i32_checked(f, len) || len < 0 || len > 1000000) return false;
+        std::string tok((size_t)len, '\0');
+        if (len > 0 && !f.read(tok.data(), len)) return false;
+        id_to_token_.push_back(std::move(tok));
         token_to_id_[id_to_token_.back()] = (TokenID)i;
     }
 
-    int32_t nm = read_i32(f);
-    merges_ordered_.reserve(nm);
-    merge_lookup_.reserve(nm * 2);
+    int32_t nm = 0;
+    if (!read_i32_checked(f, nm) || nm < 0 || nm > 10000000) return false;
+    merges_ordered_.reserve((size_t)nm);
+    merge_lookup_.reserve((size_t)nm * 2 + 16);
     for (int32_t i = 0; i < nm; ++i) {
-        int32_t a = read_i32(f), b = read_i32(f);
+        int32_t a = 0, b = 0;
+        if (!read_i32_checked(f, a) || !read_i32_checked(f, b)) return false;
+        if (a < 0 || a >= vs || b < 0 || b >= vs) return false;
         SymbolPair p{(TokenID)a, (TokenID)b};
         std::string merged = id_to_token_[a] + id_to_token_[b];
         auto it = token_to_id_.find(merged);
@@ -1509,168 +1825,21 @@ bool BPEEncoder::load_binary(const std::string& path) {
     return true;
 }
 
-// MLX functions removed — CUDA-only build
-
 std::vector<std::string> BPEEncoder::pretokenize(const std::string& text) const {
-    // Must mirror BPETrainer::pretokenize exactly, including the one-space
-    // fusion rule, or encode() will not reproduce the training segmentation.
-    std::vector<std::string> tokens;
-    const char* p = text.data(), *end = p + text.size();
-    while (p < end) {
-        const char* ws_start = p;
-        while (p < end && (uint8_t)*p <= 0x20) ++p;
-        const char* ws_end = p;
-
-        const char* word_start = p;
-        while (p < end && (uint8_t)*p > 0x20) ++p;
-        const char* word_end = p;
-
-        if (ws_start == ws_end && word_start == word_end) break;
-
-        const char* ws_tail = ws_end;
-        if (word_start != word_end && ws_end > ws_start && *(ws_end - 1) == ' ')
-            ws_tail = ws_end - 1;
-
-        if (ws_tail > ws_start) {
-            std::string ws;
-            for (const char* c = ws_start; c < ws_tail; ++c)
-                ws += BYTE_ENCODER[(uint8_t)*c];
-            tokens.push_back(std::move(ws));
-        }
-
-        std::string encoded;
-        for (const char* c = ws_tail; c < ws_end; ++c)
-            encoded += BYTE_ENCODER[(uint8_t)*c];
-        for (const char* c = word_start; c < word_end; ++c)
-            encoded += BYTE_ENCODER[(uint8_t)*c];
-        if (!encoded.empty()) tokens.push_back(std::move(encoded));
-    }
-    return tokens;
+    return pretokenize_whitespace(text);
 }
 
-// Maximum bytes of a single byte-encoded pre-token handed to the merge loop.
-// The merge loop is O(n^2) in the number of symbols, so an unbounded word (a
-// base64 blob, a minified bundle) would stall the tokenizer. Note this counts
-// BYTE-ENCODED bytes: one Japanese character is 3 raw bytes and each of those
-// maps to a 2-byte glyph, so 512 here is only ~85 Japanese characters.
-static constexpr size_t kMaxWordBytes = 512;
-
 std::vector<TokenID> BPEEncoder::encode_chunk(std::string_view word) const {
-    std::vector<TokenID> seq;
-    size_t pos = 0;
-    while (pos < word.size()) {
-        bool found = false;
-        for (int len = std::min((int)(word.size()-pos), 8); len >= 1; --len) {
-            auto it = token_to_id_.find(word.substr(pos, len));
-            if (it != token_to_id_.end()) {
-                seq.push_back(it->second); pos += len; found = true; break;
-            }
-        }
-        if (!found) ++pos;
-    }
-    bool changed = true;
-    while (changed && seq.size() > 1) {
-        changed = false;
-        std::vector<TokenID> ns;
-        for (size_t i = 0; i < seq.size(); ) {
-            if (i + 1 < seq.size()) {
-                auto it = merge_lookup_.find({seq[i], seq[i+1]});
-                if (it != merge_lookup_.end()) {
-                    ns.push_back(it->second); i += 2; changed = true; continue;
-                }
-            }
-            ns.push_back(seq[i++]);
-        }
-        seq = std::move(ns);
-    }
-    return seq;
+    return encode_chunk_common(word, token_to_id_, merge_lookup_);
 }
 
 std::vector<TokenID> BPEEncoder::encode_word(const std::string& word_in) const {
-    std::string_view word(word_in);
-    if (word.size() <= kMaxWordBytes) return encode_chunk(word);
-
-    // Split, do not truncate. Japanese has no spaces, so a normal Wikipedia
-    // sentence is a single pre-token; truncating at kMaxWordBytes silently
-    // discarded 43% of the characters in a sample of wiki_ja and 19% of
-    // culturax_ja. Splitting costs at most one extra token per ~85 Japanese
-    // characters (merges cannot span a chunk boundary) and loses nothing.
-    std::vector<TokenID> out;
-    size_t pos = 0;
-    while (pos < word.size()) {
-        size_t take = std::min(kMaxWordBytes, word.size() - pos);
-        if (pos + take < word.size()) {
-            // Back up to a UTF-8 lead byte so no byte-encoder glyph is halved.
-            while (take > 1 &&
-                   (static_cast<unsigned char>(word[pos + take]) & 0xC0) == 0x80)
-                --take;
-        }
-        auto part = encode_chunk(word.substr(pos, take));
-        out.insert(out.end(), part.begin(), part.end());
-        pos += take;
-    }
-    return out;
+    return encode_word_common(word_in, token_to_id_, merge_lookup_);
 }
 
 std::vector<TokenID> BPEEncoder::encode(const std::string& text,
                                          bool add_bos, bool add_eos) const {
-    std::vector<TokenID> result;
-    if (add_bos) {
-        auto it = token_to_id_.find(SpecialTokens::ENDOFTEXT);
-        if (it != token_to_id_.end()) result.push_back(it->second);
-    }
-
-    // Split on <|...|> special tokens first so they always map to a single ID.
-    // Non-special segments are processed via the normal pretokenize + encode_word path.
-    const char* p   = text.data();
-    const char* end = p + text.size();
-
-    while (p < end) {
-        // Check for special token starting at current position
-        // Bounded scan: only look ahead 128 chars for |>. Without this bound,
-        // LaTeX/math lines with many <| sequences (e.g. "$a <| b$") trigger
-        // O(n²) scans from each occurrence to end of line.
-        if (end - p >= 3 && p[0] == '<' && p[1] == '|') {
-            const char* sp_end = nullptr;
-            const char* scan_end = (end - p < 128) ? end : p + 128;
-            for (const char* q = p + 2; q + 1 < scan_end; ++q) {
-                if (q[0] == '|' && q[1] == '>') { sp_end = q + 2; break; }
-            }
-            if (sp_end) {
-                std::string special(p, sp_end - p);
-                auto it = token_to_id_.find(special);
-                if (it != token_to_id_.end()) {
-                    result.push_back(it->second);
-                    p = sp_end;
-                    continue;
-                }
-                // Unknown <|...|> — fall through to normal encoding
-            }
-        }
-
-        // Collect non-special segment up to next '<|' or end
-        const char* seg_start = p;
-        // A '<|' that is not a known special is ordinary text. Step over the
-        // two characters first so the scan below can make progress, but keep
-        // them in the segment — dropping them (the previous `p += 2` with no
-        // segment) silently deleted characters from the input.
-        if (end - p >= 2 && p[0] == '<' && p[1] == '|') p += 2;
-        while (p < end) {
-            if (end - p >= 2 && p[0] == '<' && p[1] == '|') break;
-            ++p;
-        }
-        std::string segment(seg_start, p - seg_start);
-        for (const auto& word : pretokenize(segment)) {
-            auto toks = encode_word(word);
-            result.insert(result.end(), toks.begin(), toks.end());
-        }
-    }
-
-    if (add_eos) {
-        auto it = token_to_id_.find(SpecialTokens::END);
-        if (it != token_to_id_.end()) result.push_back(it->second);
-    }
-    return result;
+    return encode_text_common(text, add_bos, add_eos, token_to_id_, merge_lookup_);
 }
 
 std::string BPEEncoder::decode(const std::vector<TokenID>& ids, bool skip_special) const {
@@ -1678,9 +1847,8 @@ std::string BPEEncoder::decode(const std::vector<TokenID>& ids, bool skip_specia
     std::string encoded;
     for (TokenID id : ids) {
         if (id >= id_to_token_.size()) continue;
-        const auto& tok = id_to_token_[id];
-        if (skip_special && tok.size() > 2 && tok[0] == '<' && tok[1] == '|') continue;
-        encoded += tok;
+        if (skip_special && id < kNumSpecialTokens) continue;
+        encoded += id_to_token_[id];
     }
     std::string result;
     size_t pos = 0;

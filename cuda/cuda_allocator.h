@@ -33,6 +33,10 @@ public:
     // Initialize pool with given capacity (bytes). Call once before training.
     bool init(size_t bytes) {
         if (base_) return true; // already initialized
+        if (bytes == 0) {
+            fprintf(stderr, "[POOL] refusing to initialize 0-byte arena\n");
+            return false;
+        }
         cudaError_t err = cudaMalloc(&base_, bytes);
         if (err != cudaSuccess) {
             fprintf(stderr, "[POOL] cudaMalloc failed for %.1f MB pool: %s\n",
@@ -50,11 +54,18 @@ public:
     // Auto-init: query free VRAM, allocate fraction of it
     bool init_auto(float fraction = 0.75f) {
         size_t free_bytes = 0, total_bytes = 0;
-        cudaMemGetInfo(&free_bytes, &total_bytes);
-        // Reserve some for cuBLAS workspace and other system use
-        size_t pool_bytes = (size_t)(free_bytes * fraction);
+        cudaError_t err = cudaMemGetInfo(&free_bytes, &total_bytes);
+        if (err != cudaSuccess || free_bytes == 0) {
+            fprintf(stderr, "[POOL] cudaMemGetInfo failed (%s) — arena disabled\n",
+                    cudaGetErrorString(err));
+            return false;
+        }
+        if (fraction <= 0.0f || fraction > 1.0f) fraction = 0.75f;
+        // Reserve some for cuBLAS workspace and other system use (double avoids float32 rounding)
+        size_t pool_bytes = (size_t)((double)free_bytes * (double)fraction);
         // Align to 1MB
-        pool_bytes = pool_bytes & ~((size_t)(1024*1024 - 1));
+        pool_bytes = pool_bytes & ~((size_t)(1024 * 1024 - 1));
+        if (pool_bytes == 0) return false;
         printf("[POOL] VRAM free=%.1f MB, allocating pool=%.1f MB (%.0f%%)\n",
                free_bytes / 1e6, pool_bytes / 1e6, fraction * 100.0f);
         return init(pool_bytes);
@@ -63,10 +74,11 @@ public:
     // Allocate bytes from the pool. Returns nullptr if not enough space.
     // Alignment: 256 bytes (satisfies all CUDA alignment requirements).
     void* alloc(size_t bytes) {
-        if (!active_ || bytes == 0) return nullptr;
-        // Align offset to 256 bytes
+        if (!active_ || bytes == 0 || bytes > capacity_) return nullptr;
+        // Overflow-safe 256-byte alignment check
+        if (offset_ > SIZE_MAX - 255) return nullptr;
         size_t aligned_offset = (offset_ + 255) & ~(size_t)255;
-        if (aligned_offset + bytes > capacity_) {
+        if (aligned_offset > capacity_ || bytes > capacity_ - aligned_offset) {
             return nullptr; // caller should fallback to cudaMalloc
         }
         void* ptr = (char*)base_ + aligned_offset;
@@ -108,7 +120,12 @@ public:
     }
 
     void destroy() {
-        if (base_) { cudaFree(base_); base_ = nullptr; }
+        if (base_) {
+            if (cudaPeekAtLastError() != cudaErrorCudartUnloading) {
+                cudaFree(base_);
+            }
+            base_ = nullptr;
+        }
         capacity_ = 0; offset_ = 0; peak_ = 0; active_ = false;
     }
 
@@ -127,30 +144,6 @@ struct ArenaScope {
     ~ArenaScope() { arena.rewind(saved_offset); }
     ArenaScope(const ArenaScope&) = delete;
     ArenaScope& operator=(const ArenaScope&) = delete;
-};
-
-// Legacy stubs (unused)
-inline void set_memory_limit(size_t) {}
-inline size_t get_active_bytes() { return arena.used(); }
-inline void clear_cache() { arena.reset(); }
-
-// =============================================================================
-// Host-pinned buffer for async DMA
-// =============================================================================
-template<typename T>
-class PinnedBuffer {
-    T*   ptr  = nullptr;
-    size_t len = 0;
-public:
-    explicit PinnedBuffer(size_t n) : len(n) {
-        cudaHostAlloc(&ptr, n * sizeof(T), cudaHostAllocDefault);
-    }
-    ~PinnedBuffer() { if (ptr) cudaFreeHost(ptr); }
-    T* data() { return ptr; }
-    const T* data() const { return ptr; }
-    size_t size() const { return len; }
-    PinnedBuffer(const PinnedBuffer&) = delete;
-    PinnedBuffer& operator=(const PinnedBuffer&) = delete;
 };
 
 } // namespace cuda

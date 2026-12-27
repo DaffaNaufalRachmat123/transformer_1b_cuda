@@ -307,15 +307,32 @@ def scrub_prose_attributes(text: str, lang: str, counters: dict) -> str | None:
         return None
 
     # Strip Unicode PUA chars in prose (broken PDF math glyphs)
+    # Strip Unicode PUA chars in prose (broken PDF math glyphs)
     if RE_PUA.search(text):
         text = RE_PUA.sub("", text)
+
+    # V4 L1/L2/L3 upgrades: strip unknown special tags (e.g. 01f_interdisciplinary),
+    # unsafe Bidi controls, excessive Arabic tatweel, truncated HTML tags & unclosed comments
+    text = re.sub(r"<\|[A-Za-z0-9_/-]{1,40}\|>", "", text)
+    text = re.sub(r"[\u202a-\u202e\u2066-\u2069]", "", text)
+    text = re.sub(r"\u0640{3,}", "\u0640", text)
+    text = re.sub(r"<!--(?![\s\S]*?-->)[\s\S]*$", "", text)
+    text = re.sub(r"(?m)<[a-zA-Z]{2,16}\s+[^<>\n]{0,120}$", "", text)
+    text = text.replace("ﬁ", "fi").replace("ﬂ", "fl").replace("ﬀ", "ff").replace("ﬃ", "ffi").replace("ﬄ", "ffl")
+
+    # V4 L3: close odd markdown code fences
+    if "```" in text:
+        fences = list(re.finditer(r"(?m)^\s*```", text))
+        if len(fences) % 2 == 1:
+            last_m = fences[-1]
+            text = text[:last_m.start()].rstrip() if not text[last_m.end():].strip() else (text + "\n```")
 
     # True Aozora editorial brackets & furigana (JA only; keeps 《emphasis》!)
     if lang == "ja":
         text = RE_AOZORA_NOTE.sub("", text)
         text = RE_AOZORA_RUBY.sub(lambda m: m.group(1) or m.group(3) or "", text)
 
-    # Line-by-line boilerplate & MS-Word CSS filter
+    # Line-by-line boilerplate & MS-Word CSS filter + trailing whitespace strip
     lines = text.splitlines()
     clean_lines = []
     for ln in lines:
@@ -326,7 +343,7 @@ def scrub_prose_attributes(text: str, lang: str, counters: dict) -> str | None:
         if RE_BOILER_LINE.search(ls) or RE_MSO_STYLE_LINE.search(ls):
             counters["boiler_lines_removed"] += 1
             continue
-        clean_lines.append(ln)
+        clean_lines.append(ln.rstrip())
 
     # Trim clearly broken / truncated leading lines (up to first 3 lines)
     trimmed = 0
@@ -352,6 +369,25 @@ def scrub_prose_attributes(text: str, lang: str, counters: dict) -> str | None:
 
     text = "\n".join(clean_lines)
     text = re.sub(r"\n{3,}", "\n\n", text).strip()
+
+    # V4 L3/L4: LaTeX $$ parity & dangling EOF comma/punct clean sentence trim
+    if "$$" in text and text.count("$$") % 2 == 1:
+        last_dd = text.rfind("$$")
+        if last_dd > len(text) * 0.85:
+            text = text[:last_dd].rstrip()
+        else:
+            counters["drop_unclosed_latex"] += 1
+            return None
+    if text and text[-1] in (",", "、", "，", "،", ";", "(") and not text.endswith("```"):
+        tail_s = max(0, len(text) - 500)
+        ms = list(re.finditer(r"[.!?。！？؟”」』»]+(?:\s|$)", text[tail_s:]))
+        if ms and (tail_s + ms[-1].end()) >= len(text) * 0.65:
+            text = text[: tail_s + ms[-1].end()].strip()
+        else:
+            text = text.rstrip(",、，،;(").rstrip()
+        counters["v4_eof_trimmed"] += 1
+
+    text = unicodedata.normalize("NFC", text)
     if len(text) < 80:
         counters["drop_stub_short"] += 1
         return None
@@ -495,7 +531,13 @@ def scrub_intra_doc_repetition(text: str, is_code: bool, global_para_counts: dic
 
 def build_holdout_13gram_index(repo_root: Path) -> set[bytes]:
     grams: set[bytes] = set()
-    eval_dirs = [repo_root / "eval_data", repo_root / "data" / "gsm8k"]
+    eval_dirs = [
+        repo_root / "eval_data",
+        repo_root / "data" / "gsm8k",
+        Path(r"D:\transformer_175b_data\cyberlab_6l\holdout_eval"),
+        Path(r"D:\transformer_175b_data\cyberlab_6l\korpus_bahasa_holdout"),
+        Path(r"D:\transformer_175b_data\cyberlab_6l\ctf_archives_holdout"),
+    ]
     for ed in eval_dirs:
         if not ed.exists():
             continue
@@ -503,12 +545,14 @@ def build_holdout_13gram_index(repo_root: Path) -> set[bytes]:
             try:
                 for line in fp.read_text(encoding="utf-8", errors="ignore").splitlines():
                     row = json.loads(line)
-                    for k in ("question", "prompt", "text", "problem"):
-                        v = row.get(k)
-                        if isinstance(v, str):
-                            ws = RE_WS.sub(" ", v.lower()).split()
-                            for i in range(max(0, len(ws) - 12)):
-                                grams.add(hashlib.md5(" ".join(ws[i : i + 13]).encode()).digest()[:8])
+                    texts = [row.get(k) for k in ("question", "prompt", "text", "problem", "answer") if isinstance(row.get(k), str)]
+                    for m in row.get("messages") or []:
+                        if isinstance(m.get("content"), str):
+                            texts.append(m["content"])
+                    for v in texts:
+                        ws = RE_WS.sub(" ", v.lower()).split()
+                        for i in range(0, max(0, len(ws) - 12), 4):
+                            grams.add(hashlib.md5(" ".join(ws[i : i + 13]).encode()).digest()[:8])
             except Exception:
                 continue
     return grams
@@ -534,7 +578,7 @@ def iter_zst_docs(shard_path: Path, tok_bytes: list, max_raw_bytes: int):
     read_total = 0
     leftover = b""
     with shard_path.open("rb") as fh:
-        with dctx.stream_reader(fh) as reader:
+        with dctx.stream_reader(fh, read_across_frames=True, read_size=2 * MB) as reader:
             while read_total < max_raw_bytes:
                 chunk = reader.read(512 * 1024)
                 if not chunk:
@@ -566,7 +610,7 @@ def iter_zst_docs(shard_path: Path, tok_bytes: list, max_raw_bytes: int):
                         start = i + 1
                 if seen_first and start < n:
                     buf_ids.extend(ids[start:n])
-                    if len(buf_ids) > 200_000:
+                    if len(buf_ids) > 400_000:
                         buf_ids = array.array("H")
 
 
@@ -579,7 +623,7 @@ def route_bucket(branch: str, text: str, lang: str) -> str | None:
     if branch in ("01b_natural_sciences", "01c_social_sciences", "01d_humanities", "01e_applied_sciences", "01f_interdisciplinary"):
         return {"en": "english", "ja": "japanese", "id": "indonesian", "ko": "korean", "zh": "chinese", "ar": "arabic"}.get(lang)
     if branch == "02b_id_fineweb":
-        return "indonesian" if lang in ("id", "en") else None
+        return "indonesian" if lang == "id" else None
     if branch in ("02b_ja_fineweb", "02b_ja_fineweb_b"):
         return "japanese" if lang == "ja" else None
     if branch == "02b_ko_fineweb":
@@ -594,7 +638,12 @@ def main() -> int:
     ap.add_argument("--mode", choices=["pilot", "full"], default="pilot")
     ap.add_argument("--out_dir", type=Path, default=Path(r"D:\transformer_175b_data\corpus_clean_pilot_98k"))
     ap.add_argument("--pilot_raw_mb_per_branch", type=int, default=24)
+    ap.add_argument("--split_context_tiers", action="store_true", default=True,
+                    help="Emit 6 context-size-matched files per bucket (_ctx4k.._ctx128k) for 4K->128K curriculum.")
+    ap.add_argument("--flat_output", action="store_true",
+                    help="Disable 6-tier splitting and write one flat file per bucket.")
     args = ap.parse_args()
+    split_tiers = args.split_context_tiers and (not args.flat_output)
 
     t0 = time.time()
     repo_root = Path(r"C:\Users\naufa\Documents\transformer_1b_cuda")
@@ -634,11 +683,21 @@ def main() -> int:
 
     args.out_dir.mkdir(parents=True, exist_ok=True)
     buckets = ["english", "japanese", "indonesian", "korean", "chinese", "arabic", "code", "math", "mixed"]
+    tiers = ["ctx4k", "ctx8k", "ctx16k", "ctx32k", "ctx64k", "ctx128k"]
+    bpt_by_bucket = {
+        "english": 3.643, "japanese": 3.752, "indonesian": 4.168, "korean": 3.426,
+        "chinese": 2.849, "arabic": 3.244, "code": 3.040, "math": 3.562, "mixed": 3.500,
+    }
     out_files = {}
     for b in buckets:
-        p = args.out_dir / b / f"{b}_clean_{args.mode}.txt"
-        p.parent.mkdir(parents=True, exist_ok=True)
-        out_files[b] = p.open("w", encoding="utf-8", buffering=4 * MB)
+        (args.out_dir / b).mkdir(parents=True, exist_ok=True)
+        if split_tiers:
+            for t in tiers:
+                p = args.out_dir / b / f"{b}_clean_{args.mode}_{t}.txt"
+                out_files[(b, t)] = p.open("w", encoding="utf-8", buffering=2 * MB)
+        else:
+            p = args.out_dir / b / f"{b}_clean_{args.mode}.txt"
+            out_files[(b, "all")] = p.open("w", encoding="utf-8", buffering=4 * MB)
 
     exact_seen: set[bytes] = set()
     lsh_by_bucket = {b: FastMinHashLSH(jaccard_threshold=0.80) for b in buckets}
@@ -646,6 +705,8 @@ def main() -> int:
     counters = collections.Counter()
     bucket_bytes = collections.Counter()
     bucket_docs = collections.Counter()
+    tier_bytes = collections.Counter()
+    tier_docs = collections.Counter()
 
     try:
         for corpus_tag, bdir in active_branches:
@@ -739,16 +800,28 @@ def main() -> int:
                         counters["drop_holdout_contam"] += 1
                         continue
 
-                    # Stage 7: Emit spotless document
+                    # Stage 7: Emit spotless document routed to exact vocab_10 context-size tier!
                     if "<|endoftext|>" in txt:
                         txt = txt.replace("<|endoftext|>", "")
                     if "<|end|>" in txt:
                         txt = txt.replace("<|end|>", "")
                     rec = txt + DOC_SEP
                     nb = len(rec.encode("utf-8"))
-                    out_files[bucket].write(rec)
+                    if split_tiers:
+                        est_tok = nb / bpt_by_bucket.get(bucket, 3.5)
+                        if est_tok <= 4096: tkey = "ctx4k"
+                        elif est_tok <= 8192: tkey = "ctx8k"
+                        elif est_tok <= 16384: tkey = "ctx16k"
+                        elif est_tok <= 32768: tkey = "ctx32k"
+                        elif est_tok <= 65536: tkey = "ctx64k"
+                        else: tkey = "ctx128k"
+                    else:
+                        tkey = "all"
+                    out_files[(bucket, tkey)].write(rec)
                     bucket_bytes[bucket] += nb
                     bucket_docs[bucket] += 1
+                    tier_bytes[(bucket, tkey)] += nb
+                    tier_docs[(bucket, tkey)] += 1
                     counters["docs_kept"] += 1
                     b_kept += 1
 
@@ -764,7 +837,14 @@ def main() -> int:
         "nsfw_filtered_docs": 0,
         "counters": dict(counters),
         "buckets": {
-            b: {"docs": bucket_docs[b], "mib": round(bucket_bytes[b] / MB, 2)}
+            b: {
+                "docs": bucket_docs[b],
+                "mib": round(bucket_bytes[b] / MB, 2),
+                "tiers": {
+                    t: {"docs": tier_docs[(b, t)], "mib": round(tier_bytes[(b, t)] / MB, 2)}
+                    for t in (tiers if split_tiers else ["all"])
+                },
+            }
             for b in buckets
         },
         "total_clean_mib": round(sum(bucket_bytes.values()) / MB, 2),

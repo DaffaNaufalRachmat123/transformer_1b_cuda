@@ -1,18 +1,18 @@
 import Foundation
 
-/// Port of bpe/bpe_tokenizer.cpp (BPEEncoder).
+/// Port of bpe/bpe_tokenizer.cpp (BPEEncoder) for Tier A 1.37B 6-language vocab_10.
 ///
 /// This model's BPE is NOT GPT-2 compatible, so llama.cpp cannot encode prompts
 /// for it. Encode here, then hand the ids to `LlamaRunner`.
 ///
-/// Deliberate deviations from classic BPE (they match the trained model):
-///  1. Pre-tokenizer splits on runs of bytes <= 0x20 and COLLAPSES them; only
-///     the first word of a segment lacks the "Ġ" prefix.
-///  2. Word seeding is greedy longest-match over up to 8 BYTES.
-///  3. Merges are repeated left-to-right passes, not lowest-rank-first.
-///  4. "<|...|>" specials are split out first.
-///  5. merges.txt lines starting with '#' are skipped, matching the C++ loader
-///     (which silently drops 42 real merges).
+/// Exact rules matching bpe/bpe_tokenizer.cpp & scripts/bpe_reference.py:
+///  1. Pre-tokenizer splits on runs of bytes <= 0x20 and KEEPS whitespace verbatim;
+///     at most ONE space (0x20) fuses to the following word (GPT-2 style).
+///  2. Words > 512 byte-encoded bytes are SPLIT at UTF-8 lead boundaries (never truncated).
+///  3. Word seeding is greedy longest-match over up to 8 BYTES.
+///  4. Merges are repeated left-to-right passes, not lowest-rank-first.
+///  5. "<|...|>" known specials are split out first; unknown "<|" stays verbatim.
+///  6. Only the leading '#version:' line in merges.txt is a comment; real '#' merges are kept.
 public final class BpeTokenizer {
 
     private let tokens: [String]
@@ -56,7 +56,10 @@ public final class BpeTokenizer {
 
     public init(vocabURL: URL, mergesURL: URL) throws {
         let vocabText = try String(contentsOf: vocabURL, encoding: .utf8)
-        var lines = vocabText.components(separatedBy: "\n")
+            .replacingOccurrences(of: "\r\n", with: "\n")
+        var lines = vocabText.components(separatedBy: "\n").map {
+            $0.hasSuffix("\r") ? String($0.dropLast()) : $0
+        }
         if lines.last == "" { lines.removeLast() }
         tokens = lines
 
@@ -68,9 +71,11 @@ public final class BpeTokenizer {
         }
 
         let mergesText = try String(contentsOf: mergesURL, encoding: .utf8)
-        merges.reserveCapacity(70000)
-        for line in mergesText.split(separator: "\n", omittingEmptySubsequences: true) {
-            if line.first == "#" { continue }
+            .replacingOccurrences(of: "\r\n", with: "\n")
+        merges.reserveCapacity(100000)
+        for rawLine in mergesText.split(separator: "\n", omittingEmptySubsequences: true) {
+            let line = rawLine.hasSuffix("\r") ? rawLine.dropLast() : rawLine
+            if line.isEmpty || line.hasPrefix("#version:") { continue }
             guard let sp = line.firstIndex(of: " ") else { continue }
             let l = String(line[line.startIndex..<sp])
             let r = String(line[line.index(after: sp)...])
@@ -128,17 +133,15 @@ public final class BpeTokenizer {
         return out
     }
 
-    /// Stage 2: longest-match seeding, then left-to-right merge passes.
-    private func encodeWord(_ wordIn: [UInt8], into out: inout [Int]) {
-        let wb = wordIn.count > Self.maxWordBytes
-            ? Array(wordIn[0..<Self.maxWordBytes]) : wordIn
-
+    /// Stage 2a: longest-match seeding + left-to-right merge passes on <= 512-byte chunk.
+    private func encodeChunk(_ wb: ArraySlice<UInt8>, into out: inout [Int]) {
         var seq: [Int] = []
         seq.reserveCapacity(wb.count)
-        var pos = 0
-        while pos < wb.count {
+        var pos = wb.startIndex
+        let endIdx = wb.endIndex
+        while pos < endIdx {
             var hit = false
-            var len = min(wb.count - pos, Self.maxMatchBytes)
+            var len = min(endIdx - pos, Self.maxMatchBytes)
             while len >= 1 {
                 if let id = byteKeyToId[Array(wb[pos..<(pos + len)])] {
                     seq.append(id); pos += len; hit = true; break
@@ -165,7 +168,26 @@ public final class BpeTokenizer {
         out.append(contentsOf: seq)
     }
 
-    /// Stage 3: split "<|...|>" specials, encode the rest.
+    /// Stage 2b: split long pre-tokens (> 512 byte-encoded bytes) at UTF-8 lead boundaries.
+    private func encodeWord(_ wordIn: [UInt8], into out: inout [Int]) {
+        if wordIn.count <= Self.maxWordBytes {
+            encodeChunk(wordIn[...], into: &out)
+            return
+        }
+        var pos = 0
+        while pos < wordIn.count {
+            var take = min(Self.maxWordBytes, wordIn.count - pos)
+            if pos + take < wordIn.count {
+                while take > 1 && (wordIn[pos + take] & 0xC0) == 0x80 {
+                    take -= 1
+                }
+            }
+            encodeChunk(wordIn[pos..<(pos + take)], into: &out)
+            pos += take
+        }
+    }
+
+    /// Stage 3: split "<|...|>" specials, encode the rest (preserving unknown "<|").
     public func encode(_ text: String, addBos: Bool = false, addEos: Bool = false) -> [Int32] {
         var res: [Int] = []
         if addBos { res.append(bosId) }
@@ -191,23 +213,21 @@ public final class BpeTokenizer {
                 }
             }
             let segStart = p
+            // Preserve unmatched "<|" as ordinary text while still advancing scan.
+            if end - p >= 2 && bb[p] == lt && bb[p + 1] == pipe { p += 2 }
             while p < end {
                 if end - p >= 2 && bb[p] == lt && bb[p + 1] == pipe { break }
                 p += 1
             }
-            if p > segStart {
-                for w in pretokenize(bb, segStart, p) { encodeWord(w, into: &res) }
-            } else {
-                p += 2                    // unmatched "<|", avoid infinite loop
-            }
+            for w in pretokenize(bb, segStart, p) { encodeWord(w, into: &res) }
         }
 
         if addEos { res.append(eosId) }
         return res.map { Int32($0) }
     }
 
-    /// Map ids back to text (byte-level decode).
-    public func decode(_ ids: [Int32], skipSpecial: Bool = true) -> String {
+    /// Map ids back to raw UTF-8 bytes (for stateful streaming decode).
+    public func decodeBytes(_ ids: [Int32], skipSpecial: Bool = true) -> [UInt8] {
         var glyphs = ""
         for id in ids {
             let i = Int(id)
@@ -218,9 +238,66 @@ public final class BpeTokenizer {
         var bytes: [UInt8] = []
         bytes.reserveCapacity(glyphs.count)
         for c in glyphs { if let b = Self.byteDecoder[c] { bytes.append(b) } }
-        return String(decoding: bytes, as: UTF8.self)
+        return bytes
     }
 
-    /// Single token -> text, for streaming output.
+    /// Map ids back to text (byte-level decode).
+    public func decode(_ ids: [Int32], skipSpecial: Bool = true) -> String {
+        String(decoding: decodeBytes(ids, skipSpecial: skipSpecial), as: UTF8.self)
+    }
+
+    /// Single token -> text (use `Utf8StreamDecoder` when streaming CJK/Arabic).
     public func decodeToken(_ id: Int32) -> String { decode([id]) }
+
+    /// Stateful streaming UTF-8 decoder buffering incomplete multi-byte sequences
+    /// across byte-BPE tokens so JA/KO/ZH/AR never split into U+FFFD.
+    public final class Utf8StreamDecoder {
+        private let tokenizer: BpeTokenizer
+        private let skipSpecial: Bool
+        private var pending: [UInt8] = []
+
+        public init(tokenizer: BpeTokenizer, skipSpecial: Bool = true) {
+            self.tokenizer = tokenizer
+            self.skipSpecial = skipSpecial
+        }
+
+        public func push(_ id: Int32) -> String {
+            let chunk = tokenizer.decodeBytes([id], skipSpecial: skipSpecial)
+            if chunk.isEmpty { return "" }
+            pending.append(contentsOf: chunk)
+            let validLen = Self.utf8CompletePrefixLen(pending)
+            if validLen == 0 { return "" }
+            let out = String(decoding: pending[0..<validLen], as: UTF8.self)
+            pending.removeFirst(validLen)
+            return out
+        }
+
+        public func flush() -> String {
+            if pending.isEmpty { return "" }
+            let out = String(decoding: pending, as: UTF8.self)
+            pending.removeAll(keepingCapacity: false)
+            return out
+        }
+
+        private static func utf8CompletePrefixLen(_ b: [UInt8]) -> Int {
+            var i = 0
+            let n = b.count
+            while i < n {
+                let c = b[i]
+                let need: Int
+                if c < 0x80 { need = 1 }
+                else if (c & 0xE0) == 0xC0 { need = 2 }
+                else if (c & 0xF0) == 0xE0 { need = 3 }
+                else if (c & 0xF8) == 0xF0 { need = 4 }
+                else { i += 1; continue }
+                if i + need > n { break }
+                var valid = true
+                for k in 1..<need where (b[i + k] & 0xC0) != 0x80 {
+                    valid = false; break
+                }
+                i += valid ? need : 1
+            }
+            return i
+        }
+    }
 }

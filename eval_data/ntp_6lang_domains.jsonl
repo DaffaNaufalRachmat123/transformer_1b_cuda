@@ -1,0 +1,42 @@
+{"id":"ntp_sci_en","domain":"science","lang":"en","min_seq":4096,"prompt":"In cellular respiration, mitochondria generate ATP primarily through oxidative","expected_any":["phosphorylation"]}
+{"id":"ntp_sci_ja","domain":"science","lang":"ja","min_seq":4096,"prompt":"植物の光合成において、葉緑体は光エネルギーを使って二酸化炭素と水からグルコースと","expected_any":["酸素"]}
+{"id":"ntp_sci_id","domain":"science","lang":"id","min_seq":4096,"prompt":"Dalam sistem tata surya, planet terbesar yang memiliki Bintik Merah Besar adalah","expected_any":["Jupiter","Yupiter"]}
+{"id":"ntp_sci_ko","domain":"science","lang":"ko","min_seq":4096,"prompt":"물 분자 하나는 수소 원자 두 개와 산소 원자 한 개가 결합하여 이루어지며 화학식은","expected_any":["H2O","H₂O"]}
+{"id":"ntp_sci_zh","domain":"science","lang":"zh","min_seq":4096,"prompt":"在热力学中，孤立系统的熵永远不会减少，这一定律被称为热力学第","expected_any":["二"]}
+{"id":"ntp_sci_ar","domain":"science","lang":"ar","min_seq":4096,"prompt":"في علم الأحياء، يحمل الحمض النووي الريبوزي منقوص الأكسجين المعلومات الوراثية ويُختصر بالرمز","expected_any":["DNA"]}
+{"id":"ntp_math_en","domain":"math","lang":"en","min_seq":4096,"prompt":"By the Pythagorean theorem, for a right triangle with legs a and b and hypotenuse c, we have a^2 + b^2 =","expected_any":["c^2","c²"]}
+{"id":"ntp_math_ja","domain":"math","lang":"ja","min_seq":4096,"prompt":"微積分学において、関数 f(x) = x^3 の導関数 f'(x) は","expected_any":["3x^2","3x²"]}
+{"id":"ntp_math_id","domain":"math","lang":"id","min_seq":4096,"prompt":"Dalam aljabar linear, sebuah matriks persegi memiliki invers jika dan hanya jika determinannya tidak sama dengan","expected_any":["nol","0"]}
+{"id":"ntp_math_ko","domain":"math","lang":"ko","min_seq":4096,"prompt":"자연수 중에서 1과 자기 자신만을 약수로 가지는 1보다 큰 수를","expected_any":["소수"]}
+{"id":"ntp_math_zh","domain":"math","lang":"zh","min_seq":4096,"prompt":"在概率论中，如果两个事件 A 和 B 相互独立，则 P(A ∩ B) 等于 P(A) 乘以","expected_any":["P(B)"]}
+{"id":"ntp_math_ar","domain":"math","lang":"ar","min_seq":4096,"prompt":"في الهندسة الإقليدية، يساوي مجموع قياسات الزوايا الداخلية لأي مثلث بالدرجات","expected_any":["180","١٨٠"]}
+{"id":"ntp_code_en","domain":"code","lang":"en","min_seq":4096,"prompt":"def binary_search(arr, target):\n    lo, hi = 0, len(arr) - 1\n    while lo <= hi:\n        mid = (lo + hi) //","expected_any":["2"]}
+{"id":"ntp_code_ja","domain":"code","lang":"ja","min_seq":4096,"prompt":"# Rust 言語では、所有権システムによりデータ競合をコンパイル時に防ぐため、可変参照を宣言するキーワードは","expected_any":["mut","&mut"]}
+{"id":"ntp_code_id","domain":"code","lang":"id","min_seq":4096,"prompt":"// Dalam Git, perintah untuk menggabungkan perubahan dari branch lain ke branch aktif saat ini adalah git","expected_any":["merge"]}
+{"id":"ntp_code_ko","domain":"code","lang":"ko","min_seq":4096,"prompt":"# SQL에서 테이블의 조건에 맞는 행을 조회할 때 사용하는 기본 명령어는","expected_any":["SELECT"]}
+{"id":"ntp_code_zh","domain":"code","lang":"zh","min_seq":4096,"prompt":"# 在 Python 中，为了在读取文件后自动关闭文件句柄，通常使用上下文管理器关键字","expected_any":["with"]}
+{"id":"ntp_code_ar","domain":"code","lang":"ar","min_seq":4096,"prompt":"// في بروتوكول HTTP، يشير رمز الحالة 404 إلى أن المورد المطلوب غير","expected_any":["موجود","متاح"]}
+{"id":"ntp_sec_en","domain":"cybersec","lang":"en","min_seq":4096,"prompt":"To prevent SQL injection vulnerabilities when querying a relational database, developers should use parameterized queries or prepared","expected_any":["statements"]}
+{"id":"ntp_sec_ja","domain":"cybersec","lang":"ja","min_seq":4096,"prompt":"Web アプリケーションでクロスサイトスクリプティング（XSS）を防ぐ基本対策の一つは、出力時の適切な HTML エスケープと","expected_any":["CSP","Content-Security-Policy","サニタイズ"]}
+{"id":"ntp_sec_id","domain":"cybersec","lang":"id","min_seq":4096,"prompt":"Dalam keamanan jaringan, protokol yang mengenkripsi komunikasi HTTP antara klien dan server adalah","expected_any":["TLS","HTTPS","SSL"]}
+{"id":"ntp_sec_ko","domain":"cybersec","lang":"ko","min_seq":4096,"prompt":"시스템에 침입한 악성 파일의 문자열 및 바이너리 패턴을 탐지하기 위해 보안 분석가들이 작성하는 대표적인 규칙 형식은","expected_any":["YARA","Sigma"]}
+{"id":"ntp_sec_zh","domain":"cybersec","lang":"zh","min_seq":4096,"prompt":"在 OWASP Top 10 安全标准中，防止跨站请求伪造（CSRF）的常用措施是在表单中加入随机生成的","expected_any":["Token","令牌","CSRF"]}
+{"id":"ntp_sec_ar","domain":"cybersec","lang":"ar","min_seq":4096,"prompt":"في معيار OWASP ASVS، يُنصح بتخزين كلمات المرور باستخدام دالة تجزئة بطيئة مخصصة مع إضافة قيمة عشوائية تُسمى","expected_any":["salt","ملح","Salt"]}
+{"id":"ntp_gen_en","domain":"general","lang":"en","min_seq":4096,"prompt":"The Renaissance began in Italy during the fourteenth century and sparked a revival of art, science, and classical","expected_any":["learning","culture","antiquity","literature"]}
+{"id":"ntp_gen_ja","domain":"general","lang":"ja","min_seq":4096,"prompt":"日本の首都は東京であり、法定通貨の単位は","expected_any":["円"]}
+{"id":"ntp_gen_id","domain":"general","lang":"id","min_seq":4096,"prompt":"Indonesia adalah negara kepulauan di Asia Tenggara dengan bahasa resmi Bahasa Indonesia dan mata uang","expected_any":["Rupiah","rupiah"]}
+{"id":"ntp_gen_ko","domain":"general","lang":"ko","min_seq":4096,"prompt":"대한민국의 수도는 서울이며, 15세기 세종대왕이 창제한 고유 문자는","expected_any":["한글","훈민정음"]}
+{"id":"ntp_gen_zh","domain":"general","lang":"zh","min_seq":4096,"prompt":"丝绸之路是古代连接中国与中亚、地中海地区的重要贸易和文化交流","expected_any":["通道","路线","桥梁","网络"]}
+{"id":"ntp_gen_ar","domain":"general","lang":"ar","min_seq":4096,"prompt":"تُعدّ اللغة العربية من اللغات السامية وتُكتب أبجديتها من اليمين إلى","expected_any":["اليسار"]}
+{"id":"ntp_tr_en_ja","domain":"translation","lang":"ja","min_seq":4096,"prompt":"<|lang_en|>\nMemory safety prevents buffer overflow vulnerabilities.\n<|translate|><|lang_ja|>\nメモリ安全性は","expected_any":["バッファ","脆弱性"]}
+{"id":"ntp_tr_en_id","domain":"translation","lang":"id","min_seq":4096,"prompt":"<|lang_en|>\nEncryption protects sensitive data during transmission.\n<|translate|><|lang_id|>\nEnkripsi melindungi data","expected_any":["sensitif","penting"]}
+{"id":"ntp_tr_en_ko","domain":"translation","lang":"ko","min_seq":4096,"prompt":"<|lang_en|>\nThe compiler translates source code into machine code.\n<|translate|><|lang_ko|>\n컴파일러는 소스 코드를","expected_any":["기계어","머신"]}
+{"id":"ntp_tr_en_zh","domain":"translation","lang":"zh","min_seq":4096,"prompt":"<|lang_en|>\nQuantum mechanics describes the behavior of atoms and subatomic particles.\n<|translate|>[ZH]\n量子力学描述了原子和","expected_any":["亚原子","微观","基本粒子"]}
+{"id":"ntp_tr_en_ar","domain":"translation","lang":"ar","min_seq":4096,"prompt":"<|lang_en|>\nArtificial intelligence assists scientists in analyzing complex datasets.\n<|translate|>[AR]\nيساعد الذكاء الاصطناعي العلماء في","expected_any":["تحليل"]}
+{"id":"ntp_tr_ja_en","domain":"translation","lang":"en","min_seq":4096,"prompt":"<|lang_ja|>\nアルゴリズムの時間計算量は入力サイズに応じて増加します。\n<|translate|><|lang_en|>\nThe time complexity of an algorithm increases with","expected_any":["the","input"]}
+{"id":"ntp_long_en","domain":"longctx_recall","lang":"en","min_seq":8192,"needle":"Project Horizon telemetry record: the primary verification code for Observatory Station Omega-7 is AURORA-4921.","question":"Based on the earlier Project Horizon telemetry record, the primary verification code for Observatory Station Omega-7 is","expected_any":["AURORA-4921","AURORA"]}
+{"id":"ntp_long_ja","domain":"longctx_recall","lang":"ja","min_seq":8192,"needle":"観測計画ホライズンの記録：観測所オメガ7の一次確認コードは「サクラ-8314」です。","question":"先ほどの観測計画ホライズンの記録によれば、観測所オメガ7の一次確認コードは","expected_any":["サクラ-8314","サクラ"]}
+{"id":"ntp_long_id","domain":"longctx_recall","lang":"id","min_seq":8192,"needle":"Catatan telemetri Proyek Horizon: kode verifikasi utama untuk Stasiun Observatorium Omega-7 adalah GARUDA-7502.","question":"Berdasarkan catatan telemetri Proyek Horizon sebelumnya, kode verifikasi utama untuk Stasiun Observatorium Omega-7 adalah","expected_any":["GARUDA-7502","GARUDA"]}
+{"id":"ntp_long_ko","domain":"longctx_recall","lang":"ko","min_seq":8192,"needle":"호라이즌 프로젝트 원격 측정 기록: 오메가-7 관측소의 기본 확인 코드는 '무궁화-6190'입니다.","question":"앞선 호라이즌 프로젝트 원격 측정 기록에 따르면 오메가-7 관측소의 기본 확인 코드는","expected_any":["무궁화-6190","무궁화"]}
+{"id":"ntp_long_zh","domain":"longctx_recall","lang":"zh","min_seq":8192,"needle":"地平线计划遥测记录：欧米茄七号观测站的主验证码为「星辰-3847」。","question":"根据前文的地平线计划遥测记录，欧米茄七号观测站的主验证码为","expected_any":["星辰-3847","星辰"]}
+{"id":"ntp_long_ar","domain":"longctx_recall","lang":"ar","min_seq":8192,"needle":"سجل قياس مشروع الأفق: رمز التحقق الأساسي لمحطة المرصد أوميغا-7 هو «نجم-5268».","question":"وفقًا لسجل قياس مشروع الأفق السابق، فإن رمز التحقق الأساسي لمحطة المرصد أوميغا-7 هو","expected_any":["نجم-5268","نجم"]}

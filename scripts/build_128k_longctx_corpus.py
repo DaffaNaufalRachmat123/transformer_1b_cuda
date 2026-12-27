@@ -37,7 +37,6 @@ DOC_SEP = "\n<|endoftext|>\n"
 MB = 1024 * 1024
 KB = 1024
 RE_REPEAT = re.compile(r"(.)\1{9,}")
-AR_NSFW = ("سكس", "إباحي", "اباحي", "نيك", "بورن", "شرموطة", "قحبة", "جنس ", "الجنس", "أفلام سكس", "افلام سكس")
 
 # Empirically measured UTF-8 bytes/token on vocab_10 (98,304) per bucket,
 # used to pack each document to target ~96K-128K tokens cleanly:
@@ -87,7 +86,7 @@ def is_clean(s: str) -> bool:
 def is_clean_ar(s: str) -> bool:
     if not is_clean(s) or not has_arabic(s) or has_hangul(s) or has_japanese(s):
         return False
-    return not any(w in s for w in AR_NSFW)
+    return True
 
 
 def is_clean_zh(s: str) -> bool:
@@ -118,7 +117,7 @@ def iter_long_docs_from_zst(shard_path: Path, tok_bytes: list, min_chars: int = 
     yielded = 0
     leftover = b""
     with shard_path.open("rb") as fh:
-        with dctx.stream_reader(fh) as reader:
+        with dctx.stream_reader(fh, read_across_frames=True, read_size=2 * MB) as reader:
             while yielded < max_docs:
                 chunk = reader.read(512 * 1024)
                 if not chunk:
@@ -139,8 +138,10 @@ def iter_long_docs_from_zst(shard_path: Path, tok_bytes: list, min_chars: int = 
                             continue
                         if start < i:
                             buf_ids.extend(ids[start:i])
+                        while buf_ids and buf_ids[-1] == 4:
+                            buf_ids.pop()
                         if len(buf_ids) >= 350:
-                            raw = b"".join(tok_bytes[t] for t in buf_ids)
+                            raw = b"".join(tok_bytes[t] for t in buf_ids if t != 4)
                             txt = raw.decode("utf-8", errors="replace").strip()
                             if len(txt) >= min_chars and "\ufffd" not in txt:
                                 yield txt
@@ -151,7 +152,7 @@ def iter_long_docs_from_zst(shard_path: Path, tok_bytes: list, min_chars: int = 
                         start = i + 1
                 if seen_first and start < n:
                     buf_ids.extend(ids[start:n])
-                    if len(buf_ids) > 140000:
+                    if len(buf_ids) > 300000:
                         buf_ids = array.array("H")
 
 

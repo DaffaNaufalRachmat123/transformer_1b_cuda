@@ -13,24 +13,25 @@
 
 // ─── RMSNorm & Fused Residual + RMSNorm (forward + backward) ───────────────
 // Forward:  y[i] = x[i] * rsqrt(mean(x²) + eps) * gamma[col]
+// saved_rsqrt is stored in FP32 to prevent BF16 mantissa quantization drift on dx.
 void rms_norm_fused_kernel_forward(
     const act_t* x, const act_t* gamma,
-    act_t* y, act_t* saved_rsqrt, act_t* saved_normed,
+    act_t* y, float* saved_rsqrt, act_t* saved_normed,
     int B, int S, int D, float eps,
     cudaStream_t stream);
 
 // Fused Add + RMSNorm Forward:
-//   x_inout[i] = x_inout[i] + residual_add[i]   (in-place FP16 residual update)
+//   x_inout[i] = x_inout[i] + residual_add[i]   (in-place active-precision residual update)
 //   y[i]       = rms_norm(x_inout)[i] * gamma[col]
 void fused_add_rms_norm_kernel_forward(
     act_t* x_inout, const act_t* residual_add, const act_t* gamma,
-    act_t* y, act_t* saved_rsqrt, act_t* saved_normed,
+    act_t* y, float* saved_rsqrt, act_t* saved_normed,
     int B, int S, int D, float eps,
     cudaStream_t stream);
 
 void rms_norm_fused_kernel_backward(
     const act_t* dy, const act_t* gamma,
-    const act_t* saved_rsqrt, const act_t* saved_normed,
+    const float* saved_rsqrt, const act_t* saved_normed,
     act_t* dx, act_t* dgamma,
     int B, int S, int D, float eps,
     cudaStream_t stream,
@@ -41,7 +42,7 @@ void rms_norm_fused_kernel_backward(
 //   dgamma[col]  = sum_rows(dy * saved_normed)  (or += when accum_dgamma=true)
 void rms_norm_fused_kernel_backward_add(
     const act_t* dy, const act_t* gamma,
-    const act_t* saved_rsqrt, const act_t* saved_normed,
+    const float* saved_rsqrt, const act_t* saved_normed,
     act_t* dx_inout, act_t* dgamma,
     int B, int S, int D, float eps,
     cudaStream_t stream,
@@ -50,17 +51,20 @@ void rms_norm_fused_kernel_backward_add(
 // ─── RoPE fused (in-place Q and K rotation, vectorized uint4 + __ldg) ──────
 // Optional `pos_ids` ([B, S] int32): when non-null, uses pos_ids[b*S + s] for
 // packed multi-document position reset instead of linear (s + offset).
+// Optional `max_pos` (>0): clamps pos to [0, max_pos - 1] to prevent OOB table reads.
 void rope_fused_forward(
     act_t* x, const float* cos_table, const float* sin_table,
     int B, int S, int num_heads, int d_head, int offset,
     cudaStream_t stream,
-    const int* pos_ids = nullptr);
+    const int* pos_ids = nullptr,
+    int max_pos = 0);
 
 void rope_fused_backward(
     act_t* dx, const float* cos_table, const float* sin_table,
     int B, int S, int num_heads, int d_head, int offset,
     cudaStream_t stream,
-    const int* pos_ids = nullptr);
+    const int* pos_ids = nullptr,
+    int max_pos = 0);
 
 // ─── Vectorized Transpose [B, S, H, DH] <-> [B, H, S, DH] (0, 2, 1, 3) ─────
 void transpose_0213_fp16(
@@ -80,17 +84,6 @@ void swiglu_fused_backward(
     const act_t* saved_silu,
     act_t* dgate, act_t* dup,
     int B, int S, int FD,
-    cudaStream_t stream);
-
-// ─── Cross-entropy fused (log_softmax + NLL + mask + mean) ─────────────────
-void cross_entropy_fused_forward(
-    const act_t* logits, const int* targets, const float* mask,
-    float* loss_out, int B, int S, int V,
-    cudaStream_t stream);
-
-void cross_entropy_fused_backward(
-    const act_t* logits, const int* targets, const float* mask,
-    act_t* d_logits, int B, int S, int V,
     cudaStream_t stream);
 
 // ─── AdamW fused update (host-precomputed bias correction, 0 GPU powf) ─────
@@ -148,15 +141,6 @@ void multi_tensor_adamw_launch(
     const unsigned int*         d_nan_inf,     // [2]: non-zero -> no-op skip on GPU
     cudaStream_t                stream);
 
-// ─── Adafactor fused update ────────────────────────────────────────────────
-void adafactor_fused_update_2d(
-    act_t* param, float* master_param,
-    float* Vr, float* Vc,
-    const act_t* grad,
-    int rows, int cols, float lr, float beta2, float eps1,
-    float rms_scale, int step,
-    cudaStream_t stream);
-
 // ─── Embedding gather (warp-per-token vectorized uint4) ────────────────────
 void embedding_gather_forward(
     const act_t* embed, const int* token_ids,
@@ -181,4 +165,3 @@ void elementwise_sqrt_fp16(
 
 // ─── Reduction ─────────────────────────────────────────────────────────────
 void sum_all_fp16(const act_t* in, float* out, size_t n, cudaStream_t stream);
-void row_sum_fp16(const act_t* in, float* out, int rows, int cols, cudaStream_t stream);

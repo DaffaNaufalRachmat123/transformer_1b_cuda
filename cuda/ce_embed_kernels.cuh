@@ -77,8 +77,8 @@ __device__ __forceinline__ void ce_zero_row_fp16(
 //   d_loss_sum   : optional [1] float32 GPU scalar pure-CE loss sum accumulator (nullptr to skip; caller zeroes)
 //   d_logits     : optional [BS, V] FP16 scaled gradient output (nullptr for 1-pass forward-only CE)
 //   z_loss_coeff : optional PaLM/Gemma Z-loss coefficient (e.g. 1e-4f); 0.0f disables Z-loss.
-//                  Adds lambda * (log Z)^2 penalty to gradient: dL/dz_j = p_j*(1 + 2*lambda*logZ) - 1[j==tgt]
-//   d_z_loss_sum : optional [1] float32 GPU scalar Z-loss sum accumulator (nullptr to skip; caller zeroes)
+//                  Adds lambda * (log Z)^2 penalty to gradient (always positive penalty even if row_scales < 0).
+//   d_z_loss_sum : optional [1] float32 GPU scalar accumulating sum(z_loss_coeff * log_z^2 * mask) (nullptr to skip; caller zeroes)
 //
 // Pass count over [BS, V]:
 //   - Masked / zero-scale rows : 0 reads of logits (coalesced uint4 zero-fill if d_logits != nullptr)
@@ -108,7 +108,7 @@ __global__ void ce_fwd_bwd_kernel(
     const float eff_scale = m * rscale * grad_scale;
     const bool  valid_tgt = (tgt >= 0 && tgt < V);
     const bool  need_loss = (losses != nullptr || d_loss_sum != nullptr || d_z_loss_sum != nullptr) && (m > 0.0f) && valid_tgt;
-    const bool  need_grad = (d_logits != nullptr) && (eff_scale != 0.0f);
+    const bool  need_grad = (d_logits != nullptr) && (eff_scale != 0.0f) && valid_tgt;
 
     act_t* drow = d_logits ? (d_logits + (size_t)pos * V) : nullptr;
 
@@ -209,21 +209,22 @@ __global__ void ce_fwd_bwd_kernel(
     }
 
     if (drow == nullptr) return;
-    if (eff_scale == 0.0f) {
+    if (!need_grad) {
         ce_zero_row_fp16(drow, V, tid, blockDim.x);
         return;
     }
 
     // ── Pass 2: 128-bit vectorized scaled gradient writeback ────────────────
+    // Z-loss term uses fabsf(eff_scale) so negative DPO/RL row_scales never flip Z-loss into a Z-reward.
     const float inv_sum_exp = 1.0f / sum_exp;
-    const float prob_mult   = (z_loss_coeff > 0.0f && valid_tgt)
-                            ? (1.0f + 2.0f * z_loss_coeff * log_z)
-                            : 1.0f;
+    const float z_grad_mult = (z_loss_coeff > 0.0f)
+                            ? (2.0f * z_loss_coeff * log_z * fabsf(eff_scale))
+                            : 0.0f;
     const bool  d_aligned   = row_aligned && ((((uintptr_t)drow) & 15u) == 0u);
 
     if (d_aligned && V >= 8) {
         const int vec_V    = V >> 3;
-        const int tgt_vec  = valid_tgt ? (tgt >> 3) : -1;
+        const int tgt_vec  = tgt >> 3;
         const int tgt_lane = tgt & 7;
         const uint4* row_v8 = reinterpret_cast<const uint4*>(row);
         uint4* drow_v8      = reinterpret_cast<uint4*>(drow);
@@ -238,29 +239,29 @@ __global__ void ce_fwd_bwd_kernel(
                 #pragma unroll
                 for (int k = 0; k < 8; k++) {
                     float prob = expf(act2float(h_in[k]) - max_val) * inv_sum_exp;
-                    float g    = (prob * prob_mult) * eff_scale;
-                    h_out[k]   = float2act(isfinite(g) ? g : 0.0f);
+                    float g    = prob * (eff_scale + z_grad_mult);
+                    h_out[k]   = float2act(g);
                 }
             } else {
                 #pragma unroll
                 for (int k = 0; k < 8; k++) {
                     float prob = expf(act2float(h_in[k]) - max_val) * inv_sum_exp;
-                    float g    = (prob * prob_mult - ((k == tgt_lane) ? 1.0f : 0.0f)) * eff_scale;
-                    h_out[k]   = float2act(isfinite(g) ? g : 0.0f);
+                    float g    = (prob - ((k == tgt_lane) ? 1.0f : 0.0f)) * eff_scale + prob * z_grad_mult;
+                    h_out[k]   = float2act(g);
                 }
             }
             drow_v8[idx] = out_pack;
         }
         for (int j = (vec_V << 3) + tid; j < V; j += blockDim.x) {
             float prob = expf(act2float(__ldg(&row[j])) - max_val) * inv_sum_exp;
-            float g    = (prob * prob_mult - ((j == tgt) ? 1.0f : 0.0f)) * eff_scale;
-            drow[j]    = float2act(isfinite(g) ? g : 0.0f);
+            float g    = (prob - ((j == tgt) ? 1.0f : 0.0f)) * eff_scale + prob * z_grad_mult;
+            drow[j]    = float2act(g);
         }
     } else {
         for (int j = tid; j < V; j += blockDim.x) {
             float prob = expf(act2float(__ldg(&row[j])) - max_val) * inv_sum_exp;
-            float g    = (prob * prob_mult - ((j == tgt) ? 1.0f : 0.0f)) * eff_scale;
-            drow[j]    = float2act(isfinite(g) ? g : 0.0f);
+            float g    = (prob - ((j == tgt) ? 1.0f : 0.0f)) * eff_scale + prob * z_grad_mult;
+            drow[j]    = float2act(g);
         }
     }
 }
@@ -298,7 +299,7 @@ static inline void launch_ce_fwd_bwd(
         losses, nullptr, d_logits, BS, V, stream);
 }
 
-// ─── Scale fp16 buffer in place by scalar (vectorized uint4 + tail) ────────
+// ─── Scale act_t buffer in place by scalar (vectorized uint4 + tail) ───────
 __global__ void scale_inplace_fp16_vec8_kernel(act_t* __restrict__ d, float s, size_t n) {
     size_t vec_n = n >> 3;
     size_t idx = (size_t)blockIdx.x * blockDim.x + threadIdx.x;
@@ -307,8 +308,7 @@ __global__ void scale_inplace_fp16_vec8_kernel(act_t* __restrict__ d, float s, s
         act_t* h = reinterpret_cast<act_t*>(&pack);
         #pragma unroll
         for (int k = 0; k < 8; k++) {
-            float v = act2float(h[k]);
-            h[k] = float2act(isfinite(v) ? v * s : 0.0f);
+            h[k] = float2act(act2float(h[k]) * s);
         }
         reinterpret_cast<uint4*>(d)[idx] = pack;
     }
@@ -316,8 +316,7 @@ __global__ void scale_inplace_fp16_vec8_kernel(act_t* __restrict__ d, float s, s
     if (blockIdx.x == 0 && threadIdx.x < 8) {
         size_t tail = (vec_n << 3) + threadIdx.x;
         if (tail < n) {
-            float v = act2float(d[tail]);
-            d[tail] = float2act(isfinite(v) ? v * s : 0.0f);
+            d[tail] = float2act(act2float(d[tail]) * s);
         }
     }
 }
@@ -325,8 +324,7 @@ __global__ void scale_inplace_fp16_vec8_kernel(act_t* __restrict__ d, float s, s
 __global__ void scale_inplace_fp16_kernel(act_t* d, float s, size_t n) {
     size_t i = (size_t)blockIdx.x * blockDim.x + threadIdx.x;
     if (i < n) {
-        float v = act2float(d[i]);
-        d[i] = float2act(isfinite(v) ? v * s : 0.0f);
+        d[i] = float2act(act2float(d[i]) * s);
     }
 }
 
@@ -346,23 +344,23 @@ static inline void launch_scale_fp16(act_t* d, float s, size_t n, cudaStream_t s
 
 // ─── Scale f32 buffer in place by scalar ────────────────────────────────────
 __global__ void scale_inplace_f32_kernel(float* d, float s, size_t n) {
-    size_t i = blockIdx.x * blockDim.x + threadIdx.x;
+    size_t i = (size_t)blockIdx.x * blockDim.x + threadIdx.x;
     if (i < n) {
-        float v = d[i];
-        d[i] = std::isfinite(v) ? v * s : 0.0f;
+        d[i] = d[i] * s;
     }
 }
 
 static inline void launch_scale_f32(float* d, float s, size_t n, cudaStream_t stream) {
+    if (n == 0) return;
     int block = 256;
-    int grid = (int)((n + block - 1) / block);
+    int grid = (int)((n + (size_t)block - 1) / (size_t)block);
     scale_inplace_f32_kernel<<<grid, block, 0, stream>>>(d, s, n);
 }
 
-// ─── Clamp fp16 buffer in place to [-max_val, +max_val] ─────────────────────
+// ─── Clamp act_t buffer in place to [-max_val, +max_val] ────────────────────
 // Available as utility; not used in default forward pass.
 __global__ void clamp_inplace_fp16_kernel(act_t* d, float max_val, size_t n) {
-    size_t i = blockIdx.x * blockDim.x + threadIdx.x;
+    size_t i = (size_t)blockIdx.x * blockDim.x + threadIdx.x;
     if (i < n) {
         float v = act2float(d[i]);
         v = fminf(fmaxf(v, -max_val), max_val);
@@ -371,8 +369,9 @@ __global__ void clamp_inplace_fp16_kernel(act_t* d, float max_val, size_t n) {
 }
 
 static inline void launch_clamp_fp16(act_t* d, float max_val, size_t n, cudaStream_t stream) {
+    if (n == 0) return;
     int block = 256;
-    int grid = (int)((n + block - 1) / block);
+    int grid = (int)((n + (size_t)block - 1) / (size_t)block);
     clamp_inplace_fp16_kernel<<<grid, block, 0, stream>>>(d, max_val, n);
 }
 
@@ -576,7 +575,7 @@ static inline void launch_f32_add(const float* src, float* dst, size_t n, cudaSt
 __global__ void l2_norm_sq_fp16_kernel(const act_t* __restrict__ d, float* out, size_t n) {
     extern __shared__ float shmem[];
     float val = 0.0f;
-    for (size_t idx = blockIdx.x * blockDim.x + threadIdx.x; idx < n;
+    for (size_t idx = (size_t)blockIdx.x * blockDim.x + threadIdx.x; idx < n;
          idx += (size_t)gridDim.x * blockDim.x) {
         float v = act2float(d[idx]);
         val += v * v;
@@ -597,35 +596,64 @@ static inline void launch_l2_norm_sq(const act_t* d, float* out_sq, size_t n, cu
     l2_norm_sq_fp16_kernel<<<grid, block, block * sizeof(float), stream>>>(d, out_sq, n);
 }
 
-// ─── NaN/Inf detection kernels ──────────────────────────────────────────────
-__global__ void count_nan_inf_kernel(const act_t* d, unsigned int* nan_cnt,
-                                      unsigned int* inf_cnt, size_t n) {
-    size_t i = blockIdx.x * blockDim.x + threadIdx.x;
-    if (i >= n) return;
-    float v = act2float(d[i]);
-    if (isnan(v)) atomicAdd(nan_cnt, 1);
-    else if (isinf(v)) atomicAdd(inf_cnt, 1);
+// ─── NaN/Inf detection kernels (grid-stride + shared-mem block reduction) ───
+__global__ void count_nan_inf_kernel(const act_t* __restrict__ d,
+                                      unsigned int* __restrict__ nan_cnt,
+                                      unsigned int* __restrict__ inf_cnt,
+                                      size_t n) {
+    __shared__ unsigned int sm_buf[256];
+    const int tid = threadIdx.x;
+    unsigned int local_nan = 0u;
+    unsigned int local_inf = 0u;
+
+    for (size_t i = (size_t)blockIdx.x * blockDim.x + tid; i < n;
+         i += (size_t)gridDim.x * blockDim.x) {
+        float v = act2float(d[i]);
+        if (isnan(v))      local_nan++;
+        else if (isinf(v)) local_inf++;
+    }
+
+    if (__syncthreads_or(local_nan != 0u)) {
+        sm_buf[tid] = local_nan;
+        __syncthreads();
+        for (int s = blockDim.x >> 1; s > 0; s >>= 1) {
+            if (tid < s) sm_buf[tid] += sm_buf[tid + s];
+            __syncthreads();
+        }
+        if (tid == 0 && sm_buf[0] > 0u) atomicAdd(nan_cnt, sm_buf[0]);
+    }
+    if (__syncthreads_or(local_inf != 0u)) {
+        sm_buf[tid] = local_inf;
+        __syncthreads();
+        for (int s = blockDim.x >> 1; s > 0; s >>= 1) {
+            if (tid < s) sm_buf[tid] += sm_buf[tid + s];
+            __syncthreads();
+        }
+        if (tid == 0 && sm_buf[0] > 0u) atomicAdd(inf_cnt, sm_buf[0]);
+    }
 }
 
 static inline void launch_count_nan_inf(const act_t* d, unsigned int* nan_out,
                                          unsigned int* inf_out, size_t n,
                                          cudaStream_t stream) {
-    if (n == 0) return;
     cudaMemsetAsync(nan_out, 0, sizeof(unsigned int), stream);
     cudaMemsetAsync(inf_out, 0, sizeof(unsigned int), stream);
-    int block = 256;
-    int grid = (int)((n + block - 1) / block);
+    if (n == 0) return;
+    const int block = 256;
+    size_t blocks = (n + (size_t)block - 1) / (size_t)block;
+    int grid = (int)(blocks < 1024 ? blocks : 1024);
     count_nan_inf_kernel<<<grid, block, 0, stream>>>(d, nan_out, inf_out, n);
 }
 
 // Same, but without zeroing the counters, so one pair of counters can span all
-// 218 gradient tensors in a step. Caller memsets once up front.
+// gradient tensors in a step. Caller memsets once up front.
 static inline void launch_count_nan_inf_accum(const act_t* d, unsigned int* nan_out,
                                               unsigned int* inf_out, size_t n,
                                               cudaStream_t stream) {
     if (n == 0) return;
-    int block = 256;
-    int grid = (int)((n + block - 1) / block);
+    const int block = 256;
+    size_t blocks = (n + (size_t)block - 1) / (size_t)block;
+    int grid = (int)(blocks < 1024 ? blocks : 1024);
     count_nan_inf_kernel<<<grid, block, 0, stream>>>(d, nan_out, inf_out, n);
 }
 
@@ -652,14 +680,22 @@ __device__ inline void atomicMax_f32(float* addr, float val) {
     } while (old != assumed);
 }
 
-__global__ void min_max_fp16_kernel(const act_t* d, float* min_out,
-                                     float* max_out, size_t n) {
+__global__ void min_max_init_kernel(float* min_out, float* max_out) {
+    *min_out = 1e30f;
+    *max_out = -1e30f;
+}
+
+__global__ void min_max_fp16_kernel(const act_t* __restrict__ d,
+                                     float* __restrict__ min_out,
+                                     float* __restrict__ max_out,
+                                     size_t n) {
     extern __shared__ float sm[];
     float* sm_min = sm;
     float* sm_max = sm + blockDim.x;
-    int tid = threadIdx.x;
+    const int tid = threadIdx.x;
     float local_min = 1e30f, local_max = -1e30f;
-    for (size_t i = tid; i < n; i += blockDim.x) {
+    for (size_t i = (size_t)blockIdx.x * blockDim.x + tid; i < n;
+         i += (size_t)gridDim.x * blockDim.x) {
         float v = act2float(d[i]);
         if (v < local_min) local_min = v;
         if (v > local_max) local_max = v;
@@ -683,11 +719,11 @@ static inline void launch_min_max_fp16(const act_t* d, float* min_out,
                                         float* max_out, size_t n,
                                         cudaStream_t stream) {
     if (n == 0) return;
-    float init_min = 1e30f, init_max = -1e30f;
-    cudaMemcpyAsync(min_out, &init_min, sizeof(float), cudaMemcpyHostToDevice, stream);
-    cudaMemcpyAsync(max_out, &init_max, sizeof(float), cudaMemcpyHostToDevice, stream);
-    int block = 256;
-    int grid = (int)((n + block - 1) / block);
+    min_max_init_kernel<<<1, 1, 0, stream>>>(min_out, max_out);
+    const int block = 256;
+    size_t blocks = (n + (size_t)block - 1) / (size_t)block;
+    int grid = (int)(blocks < 1024 ? blocks : 1024);
+    if (grid < 1) grid = 1;
     min_max_fp16_kernel<<<grid, block, block * 2 * sizeof(float), stream>>>(
         d, min_out, max_out, n);
 }

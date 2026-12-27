@@ -24,13 +24,13 @@
 #    FORCE_RESTART=1 : wipe CKPT_DIR first
 # ═══════════════════════════════════════════════════════════════════════════
 
-set -e
+set -euo pipefail
 cd "$(dirname "$0")/.."
 
 BASE_MODEL="${BASE_MODEL:-checkpoints/ckpt_pretrain_final.safetensors}"
 ARCH_CONFIG="${ARCH_CONFIG:-config_1b.json}"
 CKPT_DIR="${CKPT_DIR:-checkpoints_mixed}"
-MIX_DIR="${MIX_DIR:-sft_data/sft_mixed_enja}"
+MIX_DIR="${MIX_DIR:-sft_data/sft_mixed_6lang}"
 MIX_TOTAL="${MIX_TOTAL:-400000}"
 MIX_RATIO="${MIX_RATIO:-translation=0.42,facts=0.21,math=0.20,coding=0.17}"
 STEPS="${STEPS:--1}"
@@ -39,15 +39,15 @@ EPOCHS="${EPOCHS:-2}"
 BATCH="${BATCH:-8}"
 MAX_SEQ="${MAX_SEQ:-1024}"
 WARMUP="${WARMUP:-200}"
-VOCAB_DIR="${VOCAB_DIR:-vocab_9}"
-BPE="${BPE:-bpe_v9.bin}"
+VOCAB_DIR="${VOCAB_DIR:-vocab_10}"
+BPE="${BPE:-bpe_v10.bin}"
 
 # ── Dataset ────────────────────────────────────────────────────────────────
 if [ ! -f "$MIX_DIR/train.jsonl" ]; then
-    echo "═══ Building mixed EN/JA dataset ═══"
+    echo "═══ Building mixed multi-task SFT dataset ═══"
     python3 scripts/build_mixed_sft.py \
-        --out "$MIX_DIR" --total "$MIX_TOTAL" \
-        --ratio "$MIX_RATIO" --strict_ratio
+        --out "$MIX_DIR" --vocab_dir "$VOCAB_DIR" \
+        --total "$MIX_TOTAL" --ratio "$MIX_RATIO" --strict_ratio
 else
     echo "  [reuse] $MIX_DIR ($(wc -l < "$MIX_DIR/train.jsonl") train rows)"
 fi
@@ -59,7 +59,12 @@ fi
 
 # ── Checkpoint dir: keep state so an interrupted run can --resume ──────────
 if [ "${FORCE_RESTART:-0}" = "1" ]; then
-    rm -rf "$CKPT_DIR"; mkdir -p "$CKPT_DIR"
+    if [ -z "$CKPT_DIR" ] || [ "$CKPT_DIR" = "/" ] || [ "$CKPT_DIR" = "." ] || [ "$CKPT_DIR" = ".." ]; then
+        echo "[ERROR] Refusing FORCE_RESTART rm -rf on unsafe CKPT_DIR='$CKPT_DIR'"
+        exit 1
+    fi
+    rm -rf -- "$CKPT_DIR"
+    mkdir -p "$CKPT_DIR"
     echo "  [force restart] cleared $CKPT_DIR"
 elif [ -f "$CKPT_DIR/train_state_sft.txt" ]; then
     echo "  [resume] keeping existing state in $CKPT_DIR"
@@ -69,11 +74,14 @@ fi
 
 ARCH_ARGS=()
 [ -n "$ARCH_CONFIG" ] && ARCH_ARGS=(--arch_config "$ARCH_CONFIG")
+BPE_ARGS=()
+[ -f "$BPE" ] && BPE_ARGS=(--bpe "$BPE")
 
 echo ""
-echo "═══ Mixed SFT ═══"
+echo "═══ Mixed SFT (Tier A 1.37B) ═══"
 echo "  base model : $BASE_MODEL"
 echo "  arch       : ${ARCH_CONFIG:-<trainer default>}"
+echo "  vocab      : $VOCAB_DIR (${BPE})"
 echo "  data       : $MIX_DIR"
 echo "  ckpt dir   : $CKPT_DIR"
 echo "  lr=$LR epochs=$EPOCHS batch=$BATCH seq=$MAX_SEQ steps=$STEPS"
@@ -83,7 +91,7 @@ python3 scripts/train_pipeline.py \
     --no_skip_done \
     --checkpoint_dir "$CKPT_DIR" \
     --vocab_dir "$VOCAB_DIR" \
-    --bpe "$BPE" \
+    "${BPE_ARGS[@]}" \
     --sft_dir "$MIX_DIR" \
     --sft_base_model "$BASE_MODEL" \
     --sft_lr "$LR" \
@@ -93,7 +101,8 @@ python3 scripts/train_pipeline.py \
     --sft_warmup "$WARMUP" \
     --sft_max_steps "$STEPS" \
     --sft_save_every 200 \
-    "${ARCH_ARGS[@]}"
+    "${ARCH_ARGS[@]}" \
+    "$@"
 
 OUT="$CKPT_DIR/ckpt_sft_final.safetensors"
 if [ ! -f "$OUT" ]; then
@@ -103,8 +112,10 @@ fi
 
 echo ""
 echo "═══ Multi-skill eval (the point: ONE checkpoint must pass ALL skills) ═══"
+mkdir -p results
 python3 scripts/eval_multiskill.py \
     --model "$OUT" \
+    --vocab "$VOCAB_DIR" \
     --mix_dir "$MIX_DIR" \
     ${ARCH_CONFIG:+--config "$ARCH_CONFIG"} \
     --out "results/mixed_sft_$(basename "$CKPT_DIR").json"

@@ -1,49 +1,83 @@
 #!/usr/bin/env python3
 """
 Upload checkpoint files to Google Drive via OAuth2.
-Works on Kaggle (no mount needed) and Colab.
+Works on Vast.ai, Kaggle (no mount needed), and Colab.
 
-Usage (called automatically by train_pretrain_cuda):
-  python3 scripts/upload_gdrive.py --ckpt_dir /kaggle/working/checkpoints --step 5000 --tokens 192000000
+Usage (called automatically by train_pretrain_cuda / train_sft_cuda):
+  GDRIVE_FOLDER_ID=<folder_id> python3 scripts/upload_gdrive.py \
+      --ckpt_dir /workspace/checkpoints --step 5000 --tokens 192000000 --zip
 
 Setup (one-time, run locally):
-  1. Go to https://console.cloud.google.com/ → project suberes-414115
-  2. APIs & Services → Credentials → Create OAuth Client ID → Desktop App
-  3. Download the client_secret JSON
+  1. Go to https://console.cloud.google.com/ -> your GCP project
+  2. APIs & Services -> Credentials -> Create OAuth Client ID -> Desktop App
+  3. Download the client_secret_*.json file into the repo root
   4. Run: python3 scripts/upload_gdrive.py --auth (follow browser prompt)
-  5. This saves a refresh token to gdrive_token.json — include in your dataset
+  5. Export GDRIVE_FOLDER_ID=<your_drive_folder_id> (or pass --folder_id)
 """
-import argparse, json, os, sys, time, zipfile, shutil, tempfile
+import argparse, glob, json, os, sys, time, zipfile, shutil, tempfile
 
-# ─── HARDCODED CONFIG ─────────────────────────────────────────────────────────
-GDRIVE_FOLDER_ID = '1tVYqa2W5lxloMEE6yXQhc_vpj6q6O18Y'
-# OAuth2 credentials (from Google Cloud Console → OAuth 2.0 Client ID → Desktop)
-OAUTH_CLIENT_ID     = '117015903667205033756'
-OAUTH_CLIENT_SECRET = ''  # Fill after creating OAuth Desktop client
-TOKEN_FILENAME      = 'gdrive_token.json'
+# ─── CONFIG (env-driven; override via GDRIVE_FOLDER_ID or --folder_id) ───────
+GDRIVE_FOLDER_ID = os.environ.get('GDRIVE_FOLDER_ID', '')
+TOKEN_FILENAME   = 'gdrive_token.json'
 SCOPES = ['https://www.googleapis.com/auth/drive.file']
 # ──────────────────────────────────────────────────────────────────────────────
 
 def find_token_file():
-    """Find OAuth2 token file in common locations."""
-    candidates = [
+    """Find OAuth2 token file in common locations (GDRIVE_TOKEN env checked first)."""
+    candidates = []
+    env_tok = os.environ.get('GDRIVE_TOKEN', '').strip()
+    if env_tok:
+        candidates.append(env_tok)
+    env_cache = os.environ.get('GDRIVE_TOKEN_CACHE', '').strip()
+    if env_cache:
+        candidates.append(env_cache)
+    candidates.extend([
         TOKEN_FILENAME,
+        os.path.join('/kaggle/working/transformer_1b_cuda', TOKEN_FILENAME),
         os.path.join('/kaggle/working/transformer_500m_cuda', TOKEN_FILENAME),
-        os.path.join('/kaggle/working/transformer_100m_cuda', TOKEN_FILENAME),
         os.path.join('/kaggle/working', TOKEN_FILENAME),
         os.path.join(os.path.dirname(__file__), '..', TOKEN_FILENAME),
-    ]
-    # Also search kaggle input datasets
+    ])
+    # Also search kaggle input datasets (read-only)
     kaggle_input = '/kaggle/input'
     if os.path.isdir(kaggle_input):
-        for ds in os.listdir(kaggle_input):
+        for ds in sorted(os.listdir(kaggle_input)):
             candidates.append(os.path.join(kaggle_input, ds, TOKEN_FILENAME))
+            candidates.append(os.path.join(kaggle_input, ds, 'transformer_1b_cuda', TOKEN_FILENAME))
             candidates.append(os.path.join(kaggle_input, ds, 'transformer_500m_cuda', TOKEN_FILENAME))
-            candidates.append(os.path.join(kaggle_input, ds, 'transformer_100m_cuda', TOKEN_FILENAME))
     for p in candidates:
-        if os.path.isfile(p):
+        if p and os.path.isfile(p):
             return p
     return None
+
+def _write_token_safely(token_path, token_json):
+    """Write refreshed OAuth token, falling back to a writable location on EROFS."""
+    targets = [token_path]
+    env_cache = os.environ.get('GDRIVE_TOKEN_CACHE', '').strip()
+    if env_cache:
+        targets.append(env_cache)
+    if os.path.isdir('/kaggle/working'):
+        targets.append(os.path.join('/kaggle/working', TOKEN_FILENAME))
+    targets.append(os.path.join(tempfile.gettempdir(), TOKEN_FILENAME))
+
+    for dst in targets:
+        try:
+            parent = os.path.dirname(os.path.abspath(dst))
+            if parent:
+                os.makedirs(parent, exist_ok=True)
+            with open(dst, 'w', encoding='utf-8') as f:
+                f.write(token_json)
+            try:
+                os.chmod(dst, 0o600)
+            except OSError:
+                pass
+            if dst != token_path:
+                print(f"[UPLOAD] Token source read-only; cached refreshed token to {dst}", file=sys.stderr)
+            return True
+        except OSError:
+            continue
+    print("[UPLOAD] WARN: could not persist refreshed token to disk (continuing in-memory)", file=sys.stderr)
+    return False
 
 def get_credentials():
     """Get OAuth2 credentials from saved token file (refresh token flow)."""
@@ -59,9 +93,7 @@ def get_credentials():
     creds = Credentials.from_authorized_user_file(token_path, SCOPES)
     if creds and creds.expired and creds.refresh_token:
         creds.refresh(Request())
-        # Save refreshed token
-        with open(token_path, 'w') as f:
-            f.write(creds.to_json())
+        _write_token_safely(token_path, creds.to_json())
     return creds
 
 def do_auth_flow():
@@ -72,30 +104,27 @@ def do_auth_flow():
         print("Install: pip install google-auth-oauthlib")
         sys.exit(1)
 
-    # Look for client_secret file
     client_secret = None
-    for name in os.listdir('.'):
+    for name in sorted(os.listdir('.')):
         if name.startswith('client_secret') and name.endswith('.json'):
             client_secret = name
             break
     if not client_secret:
         print("ERROR: Download OAuth Desktop client JSON from Google Cloud Console")
-        print("       (APIs & Services → Credentials → OAuth 2.0 Client IDs → Download)")
+        print("       (APIs & Services -> Credentials -> OAuth 2.0 Client IDs -> Download)")
         print("       Place it in this directory as client_secret_*.json")
         sys.exit(1)
 
     flow = InstalledAppFlow.from_client_secrets_file(client_secret, SCOPES)
-    # Force the Google account picker: without prompt=select_account, the
-    # browser silently reuses whatever account is already logged in, so a
-    # re-auth "for the new Gmail" would silently land on the old one.
     creds = flow.run_local_server(port=0, prompt="select_account")
 
     token_path = TOKEN_FILENAME
-    with open(token_path, 'w') as f:
-        f.write(creds.to_json())
+    _write_token_safely(token_path, creds.to_json())
     print(f"[AUTH] Token saved to {token_path}")
-    print(f"[AUTH] Include this file in your Kaggle dataset!")
     return creds
+
+def _escape_drive_q(s):
+    return str(s).replace("\\", "\\\\").replace("'", "\\'")
 
 def upload_file_to_drive(service, filepath, folder_id, filename=None):
     """Upload or update a single file in a Google Drive folder with progress."""
@@ -106,21 +135,21 @@ def upload_file_to_drive(service, filepath, folder_id, filename=None):
     file_size = os.path.getsize(filepath)
     size_mb = file_size / 1e6
 
-    # Use 25MB chunks for large files (fewer API calls, faster upload)
     chunk_size = 25 * 1024 * 1024
     media = MediaFileUpload(filepath, resumable=True, chunksize=chunk_size)
 
-    # Check if file already exists in folder → update instead of duplicate
     try:
+        q = (f"name='{_escape_drive_q(fname)}' and "
+             f"'{_escape_drive_q(folder_id)}' in parents and trashed=false")
         results = service.files().list(
-            q=f"name='{fname}' and '{folder_id}' in parents and trashed=false",
+            q=q,
+            orderBy="modifiedTime desc",
             fields="files(id,name)", spaces='drive',
             supportsAllDrives=True, includeItemsFromAllDrives=True
         ).execute()
     except HttpError as e:
         if e.resp.status == 404:
             print(f"[UPLOAD] ERROR: Folder ID '{folder_id}' not accessible!", file=sys.stderr)
-            print(f"[UPLOAD] → Share the folder with your service account email (Editor role)", file=sys.stderr)
             raise
         raise
 
@@ -137,20 +166,19 @@ def upload_file_to_drive(service, filepath, folder_id, filename=None):
                                          supportsAllDrives=True)
         action = 'created'
 
-    # Execute with progress
     t0 = time.time()
     print(f"[UPLOAD] {fname} ({size_mb:.1f} MB) uploading...", flush=True)
     response = None
     while response is None:
-        status, response = request.next_chunk()
+        status, response = request.next_chunk(num_retries=5)
         if status:
             pct = int(status.progress() * 100)
             uploaded_mb = status.resumable_progress / 1e6
             elapsed = time.time() - t0
             speed_mbs = uploaded_mb / elapsed if elapsed > 0 else 0
             eta_s = (size_mb - uploaded_mb) / speed_mbs if speed_mbs > 0 else 0
-            bar_filled = pct // 5
-            bar = '=' * bar_filled + '>' + '.' * (20 - bar_filled - 1)
+            bar_filled = min(20, pct // 5)
+            bar = '=' * bar_filled + '>' + '.' * max(0, 20 - bar_filled - 1)
             print(f"\r[UPLOAD] {fname} [{bar}] {pct}% | {uploaded_mb:.0f}/{size_mb:.0f} MB | {speed_mbs:.1f} MB/s | ETA {int(eta_s)}s", end='', flush=True)
 
     total_time = time.time() - t0
@@ -165,31 +193,29 @@ def upload(ckpt_dir, step, tokens, folder_id=None, use_zip=False, prepare_only=F
         "pretrain": "train_state.txt",
         "sft":      "train_state_sft.txt",
         "dpo":      "train_state_dpo.txt",
+        "phone":    "train_state_phone.txt",
         "rl":       "train_state_rl.txt",
     }
     _STAGE_OPTIM_FILE = {
         "pretrain": "ckpt_optim.safetensors",
         "sft":      "ckpt_sft_optim.safetensors",
         "dpo":      "ckpt_dpo_optim.safetensors",
+        "phone":    "ckpt_phone_optim.safetensors",
         "rl":       "ckpt_rl_optim.safetensors",
     }
 
     state_file = _STAGE_STATE_FILE.get(stage, "train_state.txt")
     optim_file = _STAGE_OPTIM_FILE.get(stage, "ckpt_optim.safetensors")
 
-    # Read last_ckpt from train_state to find the actual weights file name
-    # (during training it's ckpt_sft_step200.safetensors, at final it's ckpt_sft_final.safetensors)
     state_path = os.path.join(ckpt_dir, state_file)
     weights_file = f"ckpt_{stage}.safetensors" if stage == "pretrain" else None
     if not weights_file and os.path.isfile(state_path):
-        with open(state_path) as f:
+        with open(state_path, encoding='utf-8', errors='replace') as f:
             for line in f:
                 if line.startswith("last_ckpt="):
                     weights_file = line.split("=", 1)[1].strip()
                     break
     if not weights_file:
-        # Fallback: search for latest stage checkpoint
-        import glob
         pattern = os.path.join(ckpt_dir, f"ckpt_{stage}_*.safetensors")
         candidates = glob.glob(pattern)
         if candidates:
@@ -200,11 +226,23 @@ def upload(ckpt_dir, step, tokens, folder_id=None, use_zip=False, prepare_only=F
     files = [weights_file, optim_file, state_file]
     if stage == "pretrain":
         files = ["ckpt_pretrain.safetensors", "ckpt_optim.safetensors", "train_state.txt"]
+    elif stage.startswith("pretrain_seq"):
+        seq_suffix = stage[len("pretrain"):]  # e.g. "_seq4096"
+        tagged_w = f"ckpt_pretrain{seq_suffix}.safetensors"
+        w_file = tagged_w if os.path.isfile(os.path.join(ckpt_dir, tagged_w)) else "ckpt_pretrain.safetensors"
+        files = [w_file, "ckpt_optim.safetensors", "train_state.txt"]
+    if os.path.isfile(os.path.join(ckpt_dir, "ntp_phase_history.md")):
+        files.append("ntp_phase_history.md")
 
-    # prepare_only is deprecated (kept for CLI compat, does nothing)
     if prepare_only:
         print("[PREP] prepare-only mode deprecated, skipping")
         return True
+
+    target_folder = folder_id or os.environ.get('GDRIVE_FOLDER_ID', '') or GDRIVE_FOLDER_ID
+    if not target_folder:
+        print("[UPLOAD] ERROR: No Drive folder ID configured (set GDRIVE_FOLDER_ID env or --folder_id)",
+              file=sys.stderr)
+        return False
 
     key_path = find_token_file()
     if key_path is None:
@@ -212,7 +250,6 @@ def upload(ckpt_dir, step, tokens, folder_id=None, use_zip=False, prepare_only=F
         print(f"[UPLOAD] Run: python3 scripts/upload_gdrive.py --auth", file=sys.stderr)
         return False
 
-    # Authenticate via OAuth2 refresh token
     try:
         from googleapiclient.discovery import build
         creds = get_credentials()
@@ -223,104 +260,109 @@ def upload(ckpt_dir, step, tokens, folder_id=None, use_zip=False, prepare_only=F
         print(f"[UPLOAD] Auth failed: {e}", file=sys.stderr)
         return False
 
-    if folder_id is None:
-        folder_id = GDRIVE_FOLDER_ID
-
     if use_zip:
-        # ─── ZIP mode: snapshot to unique temp dir + compress + upload ────
-        tmp_dir = tempfile.mkdtemp(prefix='ckpt_upload_')
-        print(f"[UPLOAD] Snapshotting checkpoint...", flush=True)
-        t0 = time.time()
-        for fname in files:
-            src = os.path.join(ckpt_dir, fname)
-            if os.path.isfile(src):
-                shutil.copy2(src, os.path.join(tmp_dir, fname))
-        print(f"[UPLOAD] Snapshot done in {time.time()-t0:.1f}s")
-
-        zip_name = f"ckpt_step{step}_tok{tokens}.zip"
-        zip_path = os.path.join(tmp_dir, zip_name)
-        total_bytes = sum(os.path.getsize(os.path.join(tmp_dir, f))
-                         for f in files if os.path.isfile(os.path.join(tmp_dir, f)))
-        total_mb = total_bytes / 1e6
-        print(f"[UPLOAD] Compressing {total_mb:.0f} MB...", flush=True)
-        t0 = time.time()
-        compressed_bytes = 0
-        with zipfile.ZipFile(zip_path, 'w', zipfile.ZIP_DEFLATED, compresslevel=1) as zf:
+        # ─── ZIP mode: snapshot to temp dir on CKPT_UPLOAD_TMP (or ckpt_dir) + compress + upload ──
+        tmp_base = os.environ.get('CKPT_UPLOAD_TMP', '').strip() or os.path.abspath(ckpt_dir)
+        os.makedirs(tmp_base, exist_ok=True)
+        tmp_dir = tempfile.mkdtemp(prefix='ckpt_upload_', dir=tmp_base)
+        try:
+            print(f"[UPLOAD] Snapshotting checkpoint in {tmp_dir}...", flush=True)
+            t0 = time.time()
+            snap_files = []
             for fname in files:
-                fpath = os.path.join(tmp_dir, fname)
-                if os.path.isfile(fpath):
+                src = os.path.join(ckpt_dir, fname)
+                if not os.path.isfile(src):
+                    continue
+                dst = os.path.join(tmp_dir, fname)
+                try:
+                    os.link(src, dst)
+                except OSError:
+                    shutil.copy2(src, dst)
+                snap_files.append(fname)
+            if not snap_files:
+                print(f"[UPLOAD] ERROR: No checkpoint files found in {ckpt_dir} for stage={stage}", file=sys.stderr)
+                return False
+            print(f"[UPLOAD] Snapshot done ({len(snap_files)} files) in {time.time()-t0:.1f}s")
+
+            zip_name = f"ckpt_step{step}_tok{tokens}.zip"
+            zip_path = os.path.join(tmp_dir, zip_name)
+            total_bytes = sum(os.path.getsize(os.path.join(tmp_dir, f)) for f in snap_files)
+            total_mb = total_bytes / 1e6
+            print(f"[UPLOAD] Compressing {total_mb:.0f} MB...", flush=True)
+            t0 = time.time()
+            compressed_bytes = 0
+            with zipfile.ZipFile(zip_path, 'w', zipfile.ZIP_DEFLATED, compresslevel=1, allowZip64=True) as zf:
+                for fname in snap_files:
+                    fpath = os.path.join(tmp_dir, fname)
                     fsize = os.path.getsize(fpath)
                     zf.write(fpath, fname)
                     compressed_bytes += fsize
                     pct = int(compressed_bytes / total_bytes * 100) if total_bytes > 0 else 100
-                    bar_filled = pct // 5
-                    bar = '=' * bar_filled + '>' + '.' * (20 - bar_filled - 1)
+                    bar_filled = min(20, pct // 5)
+                    bar = '=' * bar_filled + '>' + '.' * max(0, 20 - bar_filled - 1)
                     print(f"\r[UPLOAD] Compress [{bar}] {pct}% | {fname} ({fsize/1e6:.0f} MB)", end='', flush=True)
-        zip_size = os.path.getsize(zip_path) / 1e6
-        print(f"\r[UPLOAD] Compress [====================] 100% | {zip_size:.0f} MB in {time.time()-t0:.0f}s ✓{'':30}")
+            zip_size = os.path.getsize(zip_path) / 1e6
+            print(f"\r[UPLOAD] Compress [====================] 100% | {zip_size:.0f} MB in {time.time()-t0:.0f}s ✓{'':30}")
 
-        # Upload to GDrive — always overwrite same filename
-        GDRIVE_ZIP_NAME = 'checkpoint_latest.zip' if stage == 'pretrain' else f'checkpoint_{stage}.zip'
-        MAX_RETRIES = 2
-        for attempt in range(MAX_RETRIES + 1):
-            try:
-                fid, action = upload_file_to_drive(service, zip_path, folder_id,
-                                                   filename=GDRIVE_ZIP_NAME)
-                print(f"[UPLOAD] Done: {GDRIVE_ZIP_NAME} {action} on Google Drive (step={step})")
-                break
-            except Exception as e:
-                if attempt < MAX_RETRIES:
-                    print(f"\n[UPLOAD] Retry {attempt+1}/{MAX_RETRIES} after error: {e}")
-                    time.sleep(3)
-                else:
-                    print(f"\n[UPLOAD] Failed after {MAX_RETRIES+1} attempts: {e}", file=sys.stderr)
-                    shutil.rmtree(tmp_dir, ignore_errors=True)
-                    return False
-
-        shutil.rmtree(tmp_dir, ignore_errors=True)
-        return True
+            gdrive_zip_name = 'checkpoint_latest.zip' if stage == 'pretrain' else f'checkpoint_{stage}.zip'
+            max_retries = 2
+            for attempt in range(max_retries + 1):
+                try:
+                    fid, action = upload_file_to_drive(service, zip_path, target_folder,
+                                                       filename=gdrive_zip_name)
+                    print(f"[UPLOAD] Done: {gdrive_zip_name} {action} on Google Drive (step={step})")
+                    return True
+                except Exception as e:
+                    if attempt < max_retries:
+                        print(f"\n[UPLOAD] Retry {attempt+1}/{max_retries} after error: {e}")
+                        time.sleep(3)
+                    else:
+                        print(f"\n[UPLOAD] Failed after {max_retries+1} attempts: {e}", file=sys.stderr)
+                        return False
+        finally:
+            shutil.rmtree(tmp_dir, ignore_errors=True)
 
     else:
         # ─── Individual file mode ─────────────────────────────────────────
         uploaded = 0
+        failed = 0
+        primary_weights = files[0]
+        primary_ok = False
         for fname in files:
             src = os.path.join(ckpt_dir, fname)
             if not os.path.isfile(src):
                 continue
-            t0 = time.time()
             try:
-                fid, action = upload_file_to_drive(service, src, folder_id)
-                dt = time.time() - t0
+                upload_file_to_drive(service, src, target_folder)
                 uploaded += 1
+                if fname == primary_weights:
+                    primary_ok = True
             except Exception as e:
+                failed += 1
                 print(f"[UPLOAD] Failed {fname}: {e}", file=sys.stderr)
 
-        # Upload metadata
         meta_path = os.path.join(ckpt_dir, '_upload_meta.txt')
-        with open(meta_path, 'w') as f:
+        with open(meta_path, 'w', encoding='utf-8') as f:
             f.write(f"step={step}\ntokens={tokens}\n")
             f.write(f"timestamp={time.strftime('%Y-%m-%d %H:%M:%S')}\n")
         try:
-            upload_file_to_drive(service, meta_path, folder_id)
+            upload_file_to_drive(service, meta_path, target_folder)
         except Exception:
             pass
 
-        print(f"[UPLOAD] Done: {uploaded}/{len(files)} files (step={step}, tok={tokens})")
-        return uploaded > 0
+        print(f"[UPLOAD] Done: {uploaded}/{len(files)} files (failed={failed}, step={step}, tok={tokens})")
+        return primary_ok and failed == 0
 
-def upload_eval_log(path, step, tokens, folder_id=None):
-    """Upload the eval report (a small .txt) to Drive.
-
-    Kept completely separate from upload(), whose file list is hardcoded for
-    checkpoints. Reuses find_token_file/get_credentials/upload_file_to_drive.
-
-    This is BEST-EFFORT by design: it is invoked from run_eval() during
-    training, so it must never raise and never be fatal. Every failure path
-    returns False after printing a warning.
-    """
+def upload_eval_log(path, step, tokens, folder_id=None, remote_name='eval_log.txt'):
+    """Upload an eval report (.txt/.md/.json) to Drive (best-effort, non-fatal)."""
     try:
         if not os.path.isfile(path):
             print(f"[EVAL-UPLOAD] File not found: {path} — skipping", file=sys.stderr)
+            return False
+
+        target_folder = folder_id or os.environ.get('GDRIVE_FOLDER_ID', '') or GDRIVE_FOLDER_ID
+        if not target_folder:
+            print("[EVAL-UPLOAD] No GDRIVE_FOLDER_ID configured — skipping", file=sys.stderr)
             return False
 
         key_path = find_token_file()
@@ -335,19 +377,14 @@ def upload_eval_log(path, step, tokens, folder_id=None):
             print("[EVAL-UPLOAD] No credentials — skipping", file=sys.stderr)
             return False
         service = build('drive', 'v3', credentials=creds, cache_discovery=False)
-        if folder_id is None:
-            folder_id = GDRIVE_FOLDER_ID
 
-        # Fixed remote name -> upload_file_to_drive() updates the existing file
-        # instead of creating duplicates, so Drive keeps one growing history.
         size_kb = os.path.getsize(path) / 1024.0
-        upload_file_to_drive(service, path, folder_id, filename='eval_log.txt')
-        print(f"[EVAL-UPLOAD] eval_log.txt ({size_kb:.1f} KB) "
+        upload_file_to_drive(service, path, target_folder, filename=remote_name)
+        print(f"[EVAL-UPLOAD] {remote_name} ({size_kb:.1f} KB) "
               f"synced (step={step}, tok={tokens})")
         return True
 
     except Exception as e:
-        # Swallow everything: a failed eval upload must not stop training.
         print(f"[EVAL-UPLOAD] Failed: {e} — continuing", file=sys.stderr)
         return False
 
@@ -360,12 +397,14 @@ if __name__ == '__main__':
     p.add_argument('--tokens', type=int, default=0)
     p.add_argument('--folder_id', default=None, help='Override GDRIVE_FOLDER_ID')
     p.add_argument('--zip', action='store_true', help='Compress to zip before upload')
-    p.add_argument('--stage', default='pretrain', choices=['pretrain','sft','dpo','rl'],
-                   help='Stage tag for file selection [pretrain]')
+    p.add_argument('--stage', default='pretrain',
+                   help='Stage tag for file selection [pretrain, pretrain_seq4096.., sft, dpo, rl]')
     p.add_argument('--prepare-only', action='store_true', dest='prepare_only',
                    help='Only snapshot+zip, do not upload')
     p.add_argument('--eval_log', default=None, metavar='PATH',
-                   help='Upload an eval report .txt instead of a checkpoint')
+                   help='Upload an eval report (.txt/.md/.json) instead of a checkpoint')
+    p.add_argument('--eval_name', default='eval_log.txt',
+                   help='Remote filename on Google Drive for --eval_log [eval_log.txt]')
     args = p.parse_args()
 
     if args.auth:
@@ -373,10 +412,9 @@ if __name__ == '__main__':
         sys.exit(0)
 
     if args.eval_log:
-        # Always exit 0: run_eval() treats a non-zero status as a warning, and
-        # a failed eval upload is never a reason to interrupt training.
         try:
-            upload_eval_log(args.eval_log, args.step, args.tokens, args.folder_id)
+            upload_eval_log(args.eval_log, args.step, args.tokens, args.folder_id,
+                            remote_name=args.eval_name)
         except Exception as e:
             print(f"[EVAL-UPLOAD] Unexpected error: {e}", file=sys.stderr)
         sys.exit(0)

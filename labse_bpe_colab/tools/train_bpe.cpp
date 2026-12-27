@@ -68,11 +68,11 @@ struct Source {
 static void usage() {
     printf("Usage: train_bpe [options]\n");
     printf("  --corpus <path[:MB]>   File or directory; repeatable. MB caps each file.\n");
-    printf("  --out_dir <dir>        Output dir for vocab.txt + merges.txt [vocab_7]\n");
+    printf("  --out_dir <dir>        Output dir for vocab.txt + merges.txt [vocab_10]\n");
     printf("  --binary <path>        Also write the packed binary [<out_dir>/bpe.bin]\n");
-    printf("  --vocab_size <N>       Target vocab [49152]\n");
+    printf("  --vocab_size <N>       Target vocab [98304]\n");
     printf("  --min_freq <N>         Minimum pair frequency [15]\n");
-    printf("  --threads <N>          Worker threads [hardware concurrency]\n");
+    printf("  --threads <N>          Worker threads [hardware concurrency, >= 1]\n");
     printf("  --checkpoint <path>    Checkpoint file for pause/resume\n");
     printf("  --resume               Resume from --checkpoint if present\n");
 }
@@ -100,9 +100,9 @@ static void collect(const std::string& root, std::vector<std::string>& out) {
 
 int main(int argc, char** argv) {
     std::vector<Source> sources;
-    std::string out_dir = "vocab_7";
+    std::string out_dir = "vocab_10";
     std::string binary_path, ckpt_path;
-    uint32_t vocab_size = 49152, min_freq = 15;
+    uint32_t vocab_size = 98304, min_freq = 15;
     uint32_t threads = std::max(1u, std::thread::hardware_concurrency());
     bool resume = false;
 
@@ -132,7 +132,22 @@ int main(int argc, char** argv) {
         else if (a == "--help") { usage(); return 0; }
         else { fprintf(stderr, "[ERR] unknown arg: %s\n", a.c_str()); usage(); return 1; }
     }
-    if (sources.empty()) { fprintf(stderr, "[ERR] need at least one --corpus\n"); return 1; }
+    if (threads < 1) {
+        fprintf(stderr, "[ERR] --threads must be >= 1\n");
+        return 1;
+    }
+    if (vocab_size < 272) {
+        fprintf(stderr, "[ERR] --vocab_size must be >= 272 (16 specials + 256 bytes)\n");
+        return 1;
+    }
+    if (min_freq < 1) {
+        fprintf(stderr, "[ERR] --min_freq must be >= 1\n");
+        return 1;
+    }
+    if (sources.empty() && !(resume && !ckpt_path.empty())) {
+        fprintf(stderr, "[ERR] need at least one --corpus (or --resume --checkpoint <path>)\n");
+        return 1;
+    }
     if (binary_path.empty()) binary_path = out_dir + "/bpe.bin";
 
     printf("╔══════════════════════════════════════════════════════════╗\n");
@@ -143,30 +158,44 @@ int main(int argc, char** argv) {
     trainer.init_base_vocab();
     if (!ckpt_path.empty()) trainer.set_checkpoint_path(ckpt_path);
 
-    if (resume && !ckpt_path.empty() && trainer.load_checkpoint(ckpt_path))
-        printf("[RESUME] merge_step=%zu vocab=%zu\n",
+    bool resumed = false;
+    if (resume && !ckpt_path.empty() && trainer.load_checkpoint(ckpt_path)) {
+        resumed = true;
+        printf("[RESUME] merge_step=%zu vocab=%zu (skipping corpus reload)\n",
                trainer.merge_step(), trainer.vocab_size());
-
-    // Each source gets its own load_corpus call so budgets stay independent.
-    auto t0 = std::chrono::steady_clock::now();
-    for (auto& s : sources) {
-        std::vector<std::string> files;
-        collect(s.path, files);
-        if (files.empty()) continue;
-        uint64_t cap = s.budget_mb ? (s.budget_mb * 1024ULL * 1024ULL) / files.size() : 0;
-        printf("\n[SRC] %s — %zu files, %s\n", s.path.c_str(), files.size(),
-               s.budget_mb ? (std::to_string(s.budget_mb) + " MB total, " +
-                              std::to_string(cap / (1024 * 1024)) + " MB/file").c_str()
-                           : "unlimited");
-        trainer.load_corpus(files, cap);
     }
-    auto load_s = std::chrono::duration<double>(
-        std::chrono::steady_clock::now() - t0).count();
-    printf("\n[LOAD] done in %.1f min\n", load_s / 60.0);
+
+    if (!resumed) {
+        if (sources.empty()) {
+            fprintf(stderr, "[ERR] checkpoint could not be loaded and no --corpus provided\n");
+            return 1;
+        }
+        // Each source gets its own load_corpus call so budgets stay independent.
+        auto t0 = std::chrono::steady_clock::now();
+        for (auto& s : sources) {
+            std::vector<std::string> files;
+            collect(s.path, files);
+            if (files.empty()) continue;
+            uint64_t cap = s.budget_mb
+                ? std::max<uint64_t>(1ULL, (s.budget_mb * 1024ULL * 1024ULL) / files.size())
+                : 0ULL;
+            printf("\n[SRC] %s — %zu files, %s\n", s.path.c_str(), files.size(),
+                   s.budget_mb ? (std::to_string(s.budget_mb) + " MB total, " +
+                                  std::to_string(cap) + " B/file").c_str()
+                               : "unlimited");
+            trainer.load_corpus(files, cap);
+        }
+        auto load_s = std::chrono::duration<double>(
+            std::chrono::steady_clock::now() - t0).count();
+        printf("\n[LOAD] done in %.1f min\n", load_s / 60.0);
+    }
 
     trainer.train();
 
     fs::create_directories(out_dir);
+    std::error_code ec;
+    auto bin_parent = fs::path(binary_path).parent_path();
+    if (!bin_parent.empty()) fs::create_directories(bin_parent, ec);
     trainer.save(out_dir + "/vocab.txt", out_dir + "/merges.txt");
     trainer.save_binary(binary_path);
     if (!ckpt_path.empty()) trainer.save_checkpoint(ckpt_path);

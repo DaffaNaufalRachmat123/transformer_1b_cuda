@@ -9,6 +9,7 @@
 // they can safely become mutable globals fed from a JSON config.
 // =============================================================================
 
+#include <cmath>
 #include <cstdio>
 #include <exception>
 #include <string>
@@ -25,11 +26,13 @@ inline bool load(const std::string& path, ModelConfig& cfg) {
         fprintf(stderr, "[ARCH] Cannot load %s: %s\n", path.c_str(), e.what());
         return false;
     }
-    if (cfg.d_model == 0 || cfg.n_layers == 0 || cfg.vocab_size == 0) {
-        fprintf(stderr, "[ARCH] d_model/n_layers/vocab_size must be non-zero\n");
+    if (cfg.d_model == 0 || cfg.n_layers == 0 || cfg.vocab_size == 0 ||
+        cfg.ffn_dim == 0 || cfg.max_seq_len == 0) {
+        fprintf(stderr, "[ARCH] d_model/n_layers/vocab_size/ffn_dim/max_seq_len must be non-zero\n");
         return false;
     }
-    if (cfg.n_q_heads * cfg.d_head != cfg.d_model) {
+    if (cfg.n_q_heads == 0 || cfg.d_head == 0 ||
+        (uint64_t)cfg.n_q_heads * (uint64_t)cfg.d_head != (uint64_t)cfg.d_model) {
         fprintf(stderr, "[ARCH] n_q_heads(%u) * d_head(%u) != d_model(%u)\n",
                 cfg.n_q_heads, cfg.d_head, cfg.d_model);
         return false;
@@ -42,6 +45,19 @@ inline bool load(const std::string& path, ModelConfig& cfg) {
     if (cfg.d_head % 2 != 0) {
         fprintf(stderr, "[ARCH] d_head(%u) must be even (RoPE rotates pairs)\n",
                 cfg.d_head);
+        return false;
+    }
+    if (!std::isfinite(cfg.rope_theta_global) || cfg.rope_theta_global <= 0.0f ||
+        !std::isfinite(cfg.rope_theta_local)  || cfg.rope_theta_local  <= 0.0f) {
+        fprintf(stderr, "[ARCH] rope_theta_global(%.3f) and rope_theta_local(%.3f) must be finite and > 0\n",
+                cfg.rope_theta_global, cfg.rope_theta_local);
+        return false;
+    }
+    if (cfg.pad_token_id >= cfg.vocab_size ||
+        cfg.eos_token_id >= cfg.vocab_size ||
+        cfg.bos_token_id >= cfg.vocab_size) {
+        fprintf(stderr, "[ARCH] special token IDs (bos=%u, eos=%u, pad=%u) must be < vocab_size(%u)\n",
+                cfg.bos_token_id, cfg.eos_token_id, cfg.pad_token_id, cfg.vocab_size);
         return false;
     }
     uint32_t n_global = 0;

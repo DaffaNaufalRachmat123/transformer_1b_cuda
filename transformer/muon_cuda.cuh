@@ -31,9 +31,46 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <vector>
 
 namespace cuda {
+
+#define MUON_CUDA_CHECK(call) do {                                            \
+    cudaError_t _err = (call);                                                \
+    if (_err != cudaSuccess) {                                                \
+        fprintf(stderr, "[FATAL][MUON] CUDA error %s (%d) at %s:%d in %s\n",  \
+                cudaGetErrorString(_err), (int)_err, __FILE__, __LINE__, #call); \
+        std::abort();                                                         \
+    }                                                                         \
+} while (0)
+
+#define MUON_CUBLAS_CHECK(call) do {                                          \
+    cublasStatus_t _st = (call);                                              \
+    if (_st != CUBLAS_STATUS_SUCCESS) {                                       \
+        fprintf(stderr, "[FATAL][MUON] cuBLAS error (%d) at %s:%d in %s\n",   \
+                (int)_st, __FILE__, __LINE__, #call);                         \
+        std::abort();                                                         \
+    }                                                                         \
+} while (0)
+
+// Newton-Schulz working precision:
+//   - USE_BF16 (sm_80+): BF16 Tensor Core GEMMs (8-bit exponent prevents underflow)
+//   - !USE_BF16 (FP16 builds like T4/V100): FP32 GEMMs (prevents FP16 subnormal
+//     flushing of A = X@X^T and A@A for large hidden matrices).
+#ifdef USE_BF16
+using muon_ns_t = act_t;
+static constexpr cudaDataType_t kMuonNsCublasDType = CUDA_R_16BF;
+static constexpr cublasGemmAlgo_t kMuonNsGemmAlgo  = CUBLAS_GEMM_DEFAULT_TENSOR_OP;
+__device__ __forceinline__ muon_ns_t f32_to_muon_ns(float v) { return float2act(v); }
+__device__ __forceinline__ float     muon_ns_to_f32(muon_ns_t v) { return act2float(v); }
+#else
+using muon_ns_t = float;
+static constexpr cudaDataType_t kMuonNsCublasDType = CUDA_R_32F;
+static constexpr cublasGemmAlgo_t kMuonNsGemmAlgo  = CUBLAS_GEMM_DEFAULT;
+__device__ __forceinline__ muon_ns_t f32_to_muon_ns(float v) { return v; }
+__device__ __forceinline__ float     muon_ns_to_f32(muon_ns_t v) { return v; }
+#endif
 
 // ─── Device helpers (self-contained warp/block sum for Muon Frobenius norm) ─
 __device__ __forceinline__ float muon_block_reduce_sum(float val, float* shared, int tid) {
@@ -58,7 +95,7 @@ __device__ __forceinline__ bool muon_compute_grad_scale(
     const float* d_norm_sq, const unsigned int* d_nan_inf,
     float inv_loss_scale, float max_grad_norm, float& out_scale)
 {
-    if (d_nan_inf && (d_nan_inf[0] + d_nan_inf[1]) > 0u) return false;
+    if (d_nan_inf && (d_nan_inf[0] > 0u || d_nan_inf[1] > 0u)) return false;
     float norm_sq = d_norm_sq ? d_norm_sq[0] : 0.0f;
     if (!isfinite(norm_sq)) return false;
     float global_norm = sqrtf(norm_sq);
@@ -69,17 +106,19 @@ __device__ __forceinline__ bool muon_compute_grad_scale(
     return true;
 }
 
-// ─── Kernel 1: GPU-gated Nesterov momentum update + Frobenius norm^2 ───────
+// ─── Kernel 1: GPU-gated Nesterov lookahead + Frobenius norm^2 ─────────────
+// Reads `m_buf` read-only here; `m_buf` is committed in Kernel 2 ONLY after
+// `d_frob_sq` is verified finite, preventing momentum pollution on overflow.
 __global__ void muon_nesterov_norm_kernel(
     const act_t* __restrict__ grad,
-    float*        __restrict__ m_buf,
-    float*        __restrict__ u_out,
-    float*        __restrict__ d_frob_sq,
-    size_t                     numel,
-    float                      beta,
-    float                      inv_loss_scale,
-    float                      max_grad_norm,
-    const float*  __restrict__ d_norm_sq,
+    const float* __restrict__ m_buf,
+    float*       __restrict__ u_out,
+    float*       __restrict__ d_frob_sq,
+    size_t                    numel,
+    float                     beta,
+    float                     inv_loss_scale,
+    float                     max_grad_norm,
+    const float* __restrict__ d_norm_sq,
     const unsigned int* __restrict__ d_nan_inf)
 {
     __shared__ int   s_ok;
@@ -102,7 +141,6 @@ __global__ void muon_nesterov_norm_kernel(
     for (size_t i = (size_t)blockIdx.x * blockDim.x + tid; i < numel; i += stride) {
         float g  = act2float(grad[i]) * gscale;
         float mv = beta * m_buf[i] + one_minus_beta * g;
-        m_buf[i] = mv;
         // Nesterov lookahead direction (identical to `g + beta*(beta*m + g)` up to
         // positive constant (1 - beta), which cancels identically after Frobenius norm)
         float u  = one_minus_beta * g + beta * mv;
@@ -111,81 +149,101 @@ __global__ void muon_nesterov_norm_kernel(
     }
 
     float block_sq = muon_block_reduce_sum(local_sq, s_red, tid);
-    if (tid == 0 && block_sq > 0.0f) {
+    if (tid == 0 && (block_sq > 0.0f || !isfinite(block_sq))) {
         atomicAdd(d_frob_sq, block_sq);
     }
 }
 
-// ─── Kernel 2: Normalize U -> X_0 (FP16) with fused transpose when R > C ───
+// ─── Kernel 2: Commit m_buf (if finite) + Normalize U -> X_0 (muon_ns_t) ───
 __global__ void muon_norm_cast_kernel(
-    const float* __restrict__ u_in,
-    act_t*      __restrict__ x_out,
-    const float* __restrict__ d_frob_sq,
-    int                       R,
-    int                       C,
-    bool                      transposed,
-    const float* __restrict__ d_norm_sq,
+    const act_t*  __restrict__ grad,
+    float*        __restrict__ m_buf,
+    const float*  __restrict__ u_in,
+    muon_ns_t*    __restrict__ x_out,
+    const float*  __restrict__ d_frob_sq,
+    int                        R,
+    int                        C,
+    bool                       transposed,
+    float                      beta,
+    float                      inv_loss_scale,
+    float                      max_grad_norm,
+    const float*  __restrict__ d_norm_sq,
     const unsigned int* __restrict__ d_nan_inf)
 {
-    __shared__ int   s_valid;
+    __shared__ int   s_commit_m;
+    __shared__ int   s_has_norm;
+    __shared__ float s_gscale;
     __shared__ float s_inv_frob;
     if (threadIdx.x == 0) {
-        bool bad = (d_nan_inf && (d_nan_inf[0] + d_nan_inf[1]) > 0u)
-                || (d_norm_sq && !isfinite(d_norm_sq[0]));
+        float gs = 0.0f;
+        bool ok_global = muon_compute_grad_scale(d_norm_sq, d_nan_inf, inv_loss_scale, max_grad_norm, gs);
         float fsq = d_frob_sq ? d_frob_sq[0] : 0.0f;
-        if (bad || !isfinite(fsq) || fsq <= 0.0f) {
-            s_valid    = 0;
-            s_inv_frob = 0.0f;
-        } else {
-            s_valid    = 1;
-            s_inv_frob = rsqrtf(fsq + 1e-14f);
-        }
+        bool finite_frob = isfinite(fsq);
+        s_commit_m = (ok_global && finite_frob) ? 1 : 0;
+        s_has_norm = (ok_global && finite_frob && fsq > 0.0f) ? 1 : 0;
+        s_gscale   = gs;
+        s_inv_frob = s_has_norm ? rsqrtf(fsq + 1e-14f) : 0.0f;
     }
     __syncthreads();
 
     const size_t numel  = (size_t)R * (size_t)C;
     const size_t stride = (size_t)gridDim.x * blockDim.x;
-    if (!s_valid) {
+    const float  one_minus_beta = 1.0f - beta;
+
+    if (s_commit_m) {
+        const float gscale = s_gscale;
+        for (size_t i = (size_t)blockIdx.x * blockDim.x + threadIdx.x; i < numel; i += stride) {
+            float g = act2float(grad[i]) * gscale;
+            m_buf[i] = beta * m_buf[i] + one_minus_beta * g;
+        }
+    }
+
+    if (!s_has_norm) {
         for (size_t i = (size_t)blockIdx.x * blockDim.x + threadIdx.x; i < numel; i += stride)
-            x_out[i] = float2act(0.0f);
+            x_out[i] = f32_to_muon_ns(0.0f);
         return;
     }
 
     const float inv_frob = s_inv_frob;
     if (!transposed) {
         for (size_t i = (size_t)blockIdx.x * blockDim.x + threadIdx.x; i < numel; i += stride)
-            x_out[i] = float2act(u_in[i] * inv_frob);
+            x_out[i] = f32_to_muon_ns(u_in[i] * inv_frob);
     } else {
         // u_in is [R, C], x_out is [C, R] (M=C <= N=R)
         for (size_t i = (size_t)blockIdx.x * blockDim.x + threadIdx.x; i < numel; i += stride) {
             int r = (int)(i / (size_t)C);
             int c = (int)(i - (size_t)r * (size_t)C);
-            x_out[(size_t)c * (size_t)R + (size_t)r] = float2act(u_in[i] * inv_frob);
+            x_out[(size_t)c * (size_t)R + (size_t)r] = f32_to_muon_ns(u_in[i] * inv_frob);
         }
     }
 }
 
 // ─── Kernel 3: Moonlight RMS-scaled weight decay + master/param update ─────
+// Applies decoupled weight decay even when `d_frob_sq == 0.0f` (valid zero grad),
+// while skipping entirely on NaN/Inf in global grad norm or Frobenius norm.
 __global__ void muon_apply_update_kernel(
-    act_t*       __restrict__ param,
-    float*        __restrict__ master_param,
-    const act_t* __restrict__ x_ortho,
-    const float*  __restrict__ d_frob_sq,
-    int                        R,
-    int                        C,
-    bool                       transposed,
-    float                      lr_muon,
-    float                      wd_eff,
-    float                      rms_scale,
-    const float*  __restrict__ d_norm_sq,
+    act_t*           __restrict__ param,
+    float*           __restrict__ master_param,
+    const muon_ns_t* __restrict__ x_ortho,
+    const float*     __restrict__ d_frob_sq,
+    int                           R,
+    int                           C,
+    bool                          transposed,
+    float                         lr_muon,
+    float                         wd_eff,
+    float                         rms_scale,
+    const float*     __restrict__ d_norm_sq,
     const unsigned int* __restrict__ d_nan_inf)
 {
     __shared__ int s_ok;
+    __shared__ int s_has_ortho;
     if (threadIdx.x == 0) {
-        bool bad = (d_nan_inf && (d_nan_inf[0] + d_nan_inf[1]) > 0u)
+        bool bad = (d_nan_inf && (d_nan_inf[0] > 0u || d_nan_inf[1] > 0u))
                 || (d_norm_sq && !isfinite(d_norm_sq[0]));
         float fsq = d_frob_sq ? d_frob_sq[0] : 0.0f;
-        s_ok = (!bad && isfinite(fsq) && fsq > 0.0f) ? 1 : 0;
+        bool finite_fsq = isfinite(fsq);
+        s_ok        = (!bad && finite_fsq) ? 1 : 0;
+        s_has_ortho = (!bad && finite_fsq && fsq > 0.0f) ? 1 : 0;
     }
     __syncthreads();
     if (!s_ok) return;
@@ -195,9 +253,20 @@ __global__ void muon_apply_update_kernel(
     const float  decay  = 1.0f - lr_muon * wd_eff;
     const float  step_s = lr_muon * rms_scale;
 
+    if (!s_has_ortho) {
+        if (wd_eff != 0.0f) {
+            for (size_t i = (size_t)blockIdx.x * blockDim.x + threadIdx.x; i < numel; i += stride) {
+                float mp = master_param[i] * decay;
+                master_param[i] = mp;
+                param[i]        = float2act(mp);
+            }
+        }
+        return;
+    }
+
     if (!transposed) {
         for (size_t i = (size_t)blockIdx.x * blockDim.x + threadIdx.x; i < numel; i += stride) {
-            float xv = act2float(x_ortho[i]);
+            float xv = muon_ns_to_f32(x_ortho[i]);
             float mp = master_param[i] * decay - step_s * xv;
             master_param[i] = mp;
             param[i]        = float2act(mp);
@@ -207,7 +276,7 @@ __global__ void muon_apply_update_kernel(
         for (size_t i = (size_t)blockIdx.x * blockDim.x + threadIdx.x; i < numel; i += stride) {
             int r = (int)(i / (size_t)C);
             int c = (int)(i - (size_t)r * (size_t)C);
-            float xv = act2float(x_ortho[(size_t)c * (size_t)R + (size_t)r]);
+            float xv = muon_ns_to_f32(x_ortho[(size_t)c * (size_t)R + (size_t)r]);
             float mp = master_param[i] * decay - step_s * xv;
             master_param[i] = mp;
             param[i]        = float2act(mp);
@@ -241,15 +310,20 @@ public:
     unsigned int*         d_nan_inf      = nullptr; // [2] uint32: [0]=nan_cnt, [1]=inf_cnt
     cudaEvent_t           stats_event    = nullptr;
 
-    // Reusable Newton-Schulz scratch (sized to single largest 2D matrix, ~79 MiB for 1B)
-    float*  d_U        = nullptr; // [max_numel] FP32
-    act_t* d_X        = nullptr; // [max_numel] FP16
-    act_t* d_X_next   = nullptr; // [max_numel] FP16
-    act_t* d_A        = nullptr; // [max_M * max_M] FP16
-    act_t* d_B        = nullptr; // [max_M * max_M] FP16
-    float*  d_frob_sq  = nullptr; // [1] FP32
-    size_t  max_numel_ = 0;
-    int     max_M_     = 0;
+    // Reusable Newton-Schulz scratch (sized to single largest 2D matrix)
+    float*     d_U        = nullptr; // [max_numel] FP32
+    muon_ns_t* d_X        = nullptr; // [max_numel] BF16 (sm_80+) or FP32 (FP16 builds)
+    muon_ns_t* d_X_next   = nullptr; // [max_numel] BF16 or FP32
+    muon_ns_t* d_A        = nullptr; // [max_M * max_M] BF16 or FP32
+    muon_ns_t* d_B        = nullptr; // [max_M * max_M] BF16 or FP32
+    float*     d_frob_sq  = nullptr; // [1] FP32
+    size_t     max_numel_ = 0;
+    int        max_M_     = 0;
+
+    bool         stats_staged_      = false;
+    bool         last_stats_read_   = false;
+    bool         last_stats_bad_    = false;
+    cudaStream_t last_stats_stream_ = nullptr;
 
     // Canonical partition rule: internal 2D hidden weights (wq..w3) use Muon;
     // embeddings (idx == 0) and all 1D norm gains use AdamW.
@@ -263,24 +337,43 @@ public:
     }
 
     void destroy() {
-        if (d_metas)        { cudaFree(d_metas);        d_metas        = nullptr; }
-        if (d_all_chunks)   { cudaFree(d_all_chunks);   d_all_chunks   = nullptr; }
-        if (d_adamw_chunks) { cudaFree(d_adamw_chunks); d_adamw_chunks = nullptr; }
-        if (d_norm_sq)      { cudaFree(d_norm_sq);      d_norm_sq      = nullptr; }
-        if (d_nan_inf)      { cudaFree(d_nan_inf);      d_nan_inf      = nullptr; }
-        if (stats_event)    { cudaEventDestroy(stats_event); stats_event = nullptr; }
-        if (d_U)            { cudaFree(d_U);            d_U            = nullptr; }
-        if (d_X)            { cudaFree(d_X);            d_X            = nullptr; }
-        if (d_X_next)       { cudaFree(d_X_next);       d_X_next       = nullptr; }
-        if (d_A)            { cudaFree(d_A);            d_A            = nullptr; }
-        if (d_B)            { cudaFree(d_B);            d_B            = nullptr; }
-        if (d_frob_sq)      { cudaFree(d_frob_sq);      d_frob_sq      = nullptr; }
+        const bool unloading = (cudaPeekAtLastError() == cudaErrorCudartUnloading);
+        if (!unloading) {
+            if (d_metas)        cudaFree(d_metas);
+            if (d_all_chunks)   cudaFree(d_all_chunks);
+            if (d_adamw_chunks) cudaFree(d_adamw_chunks);
+            if (d_norm_sq)      cudaFree(d_norm_sq);
+            if (d_nan_inf)      cudaFree(d_nan_inf);
+            if (stats_event)    cudaEventDestroy(stats_event);
+            if (d_U)            cudaFree(d_U);
+            if (d_X)            cudaFree(d_X);
+            if (d_X_next)       cudaFree(d_X_next);
+            if (d_A)            cudaFree(d_A);
+            if (d_B)            cudaFree(d_B);
+            if (d_frob_sq)      cudaFree(d_frob_sq);
+        }
+        d_metas        = nullptr;
+        d_all_chunks   = nullptr;
+        d_adamw_chunks = nullptr;
+        d_norm_sq      = nullptr;
+        d_nan_inf      = nullptr;
+        stats_event    = nullptr;
+        d_U            = nullptr;
+        d_X            = nullptr;
+        d_X_next       = nullptr;
+        d_A            = nullptr;
+        d_B            = nullptr;
+        d_frob_sq      = nullptr;
         h_metas.clear();
         h_all_chunks.clear();
         h_adamw_chunks.clear();
         muon_entries.clear();
         max_numel_ = 0;
         max_M_ = 0;
+        stats_staged_ = false;
+        last_stats_read_ = false;
+        last_stats_bad_ = false;
+        last_stats_stream_ = nullptr;
     }
 
     ~MultiTensorMuonAdamW() { destroy(); }
@@ -345,35 +438,45 @@ public:
             }
         }
 
-        cudaMalloc(&d_metas,      h_metas.size()      * sizeof(MultiTensorParamMeta));
-        cudaMalloc(&d_all_chunks, h_all_chunks.size() * sizeof(MultiTensorChunk));
+        if (!h_metas.empty())
+            MUON_CUDA_CHECK(cudaMalloc(&d_metas, h_metas.size() * sizeof(MultiTensorParamMeta)));
+        if (!h_all_chunks.empty())
+            MUON_CUDA_CHECK(cudaMalloc(&d_all_chunks, h_all_chunks.size() * sizeof(MultiTensorChunk)));
         if (!h_adamw_chunks.empty())
-            cudaMalloc(&d_adamw_chunks, h_adamw_chunks.size() * sizeof(MultiTensorChunk));
-        cudaMalloc(&d_norm_sq, sizeof(float));
-        cudaMalloc(&d_nan_inf, 2 * sizeof(unsigned int));
-        cudaEventCreateWithFlags(&stats_event, cudaEventDisableTiming);
+            MUON_CUDA_CHECK(cudaMalloc(&d_adamw_chunks, h_adamw_chunks.size() * sizeof(MultiTensorChunk)));
+        MUON_CUDA_CHECK(cudaMalloc(&d_norm_sq, sizeof(float)));
+        MUON_CUDA_CHECK(cudaMalloc(&d_nan_inf, 2 * sizeof(unsigned int)));
+        MUON_CUDA_CHECK(cudaEventCreateWithFlags(&stats_event, cudaEventDisableTiming));
 
-        cudaMemcpy(d_metas, h_metas.data(), h_metas.size() * sizeof(MultiTensorParamMeta), cudaMemcpyHostToDevice);
-        cudaMemcpy(d_all_chunks, h_all_chunks.data(), h_all_chunks.size() * sizeof(MultiTensorChunk), cudaMemcpyHostToDevice);
+        if (!h_metas.empty())
+            MUON_CUDA_CHECK(cudaMemcpy(d_metas, h_metas.data(), h_metas.size() * sizeof(MultiTensorParamMeta), cudaMemcpyHostToDevice));
+        if (!h_all_chunks.empty())
+            MUON_CUDA_CHECK(cudaMemcpy(d_all_chunks, h_all_chunks.data(), h_all_chunks.size() * sizeof(MultiTensorChunk), cudaMemcpyHostToDevice));
         if (!h_adamw_chunks.empty())
-            cudaMemcpy(d_adamw_chunks, h_adamw_chunks.data(), h_adamw_chunks.size() * sizeof(MultiTensorChunk), cudaMemcpyHostToDevice);
+            MUON_CUDA_CHECK(cudaMemcpy(d_adamw_chunks, h_adamw_chunks.data(), h_adamw_chunks.size() * sizeof(MultiTensorChunk), cudaMemcpyHostToDevice));
 
         // Allocate single reusable Newton-Schulz workspace
         if (max_numel_ > 0 && max_M_ > 0) {
-            cudaMalloc(&d_U,       max_numel_ * sizeof(float));
-            cudaMalloc(&d_X,       max_numel_ * sizeof(act_t));
-            cudaMalloc(&d_X_next,  max_numel_ * sizeof(act_t));
-            cudaMalloc(&d_A,       (size_t)max_M_ * (size_t)max_M_ * sizeof(act_t));
-            cudaMalloc(&d_B,       (size_t)max_M_ * (size_t)max_M_ * sizeof(act_t));
-            cudaMalloc(&d_frob_sq, sizeof(float));
+            MUON_CUDA_CHECK(cudaMalloc(&d_U,       max_numel_ * sizeof(float)));
+            MUON_CUDA_CHECK(cudaMalloc(&d_X,       max_numel_ * sizeof(muon_ns_t)));
+            MUON_CUDA_CHECK(cudaMalloc(&d_X_next,  max_numel_ * sizeof(muon_ns_t)));
+            MUON_CUDA_CHECK(cudaMalloc(&d_A,       (size_t)max_M_ * (size_t)max_M_ * sizeof(muon_ns_t)));
+            MUON_CUDA_CHECK(cudaMalloc(&d_B,       (size_t)max_M_ * (size_t)max_M_ * sizeof(muon_ns_t)));
+            MUON_CUDA_CHECK(cudaMalloc(&d_frob_sq, sizeof(float)));
         }
 
-        const double ws_mb = (max_numel_ * (sizeof(float) + 2 * sizeof(act_t))
-                            + 2ULL * (size_t)max_M_ * (size_t)max_M_ * sizeof(act_t)) / (1024.0 * 1024.0);
+        const double ws_mb = (max_numel_ * (sizeof(float) + 2 * sizeof(muon_ns_t))
+                            + 2ULL * (size_t)max_M_ * (size_t)max_M_ * sizeof(muon_ns_t)) / (1024.0 * 1024.0);
         printf("[MUON] Hybrid optimizer ready: Muon=%zu tensors (%.2fM params) | "
-               "AdamW=%zu tensors (%.2fM params) | NS workspace=%.1f MiB\n",
+               "AdamW=%zu tensors (%.2fM params) | NS workspace=%.1f MiB (%s)\n",
                muon_entries.size(), muon_params_cnt / 1e6,
-               nt - muon_entries.size(), adamw_params_cnt / 1e6, ws_mb);
+               nt - muon_entries.size(), adamw_params_cnt / 1e6, ws_mb,
+#ifdef USE_BF16
+               "BF16"
+#else
+               "FP32"
+#endif
+        );
     }
 
     void sync_pointers_if_needed(std::vector<CudaTensor>&        params,
@@ -415,30 +518,39 @@ public:
             d_metas, d_all_chunks, (int)h_all_chunks.size(),
             inv_scale, d_norm_sq, d_nan_inf, stream);
 
-        if (stage_stats_d2h && ctx.pinned_scalars && ctx.pinned_counters) {
-            cudaMemcpyAsync(&ctx.pinned_scalars[0], d_norm_sq, sizeof(float),
-                            cudaMemcpyDeviceToHost, stream);
-            cudaMemcpyAsync(&ctx.pinned_counters[0], d_nan_inf, 2 * sizeof(unsigned int),
-                            cudaMemcpyDeviceToHost, stream);
-            cudaEventRecord(stats_event, stream);
+        last_stats_stream_ = stream;
+        last_stats_read_   = false;
+        last_stats_bad_    = false;
+        stats_staged_      = false;
+
+        if (stage_stats_d2h && ctx.pinned_scalars && ctx.pinned_counters && stats_event) {
+            MUON_CUDA_CHECK(cudaMemcpyAsync(&ctx.pinned_scalars[0], d_norm_sq, sizeof(float),
+                                            cudaMemcpyDeviceToHost, stream));
+            MUON_CUDA_CHECK(cudaMemcpyAsync(&ctx.pinned_counters[0], d_nan_inf, 2 * sizeof(unsigned int),
+                                            cudaMemcpyDeviceToHost, stream));
+            MUON_CUDA_CHECK(cudaEventRecord(stats_event, stream));
+            stats_staged_ = true;
         }
     }
 
     void wait_and_read_stats(float& out_global_norm, unsigned int& out_nan, unsigned int& out_inf) {
-        if (ctx.pinned_scalars && ctx.pinned_counters && stats_event) {
-            cudaEventSynchronize(stats_event);
+        if (stats_staged_ && ctx.pinned_scalars && ctx.pinned_counters && stats_event) {
+            MUON_CUDA_CHECK(cudaEventSynchronize(stats_event));
             out_global_norm = std::sqrt(ctx.pinned_scalars[0]);
             out_nan         = ctx.pinned_counters[0];
             out_inf         = ctx.pinned_counters[1];
         } else {
+            if (last_stats_stream_) MUON_CUDA_CHECK(cudaStreamSynchronize(last_stats_stream_));
             float h_sq = 0.0f;
             unsigned int h_ni[2] = {0u, 0u};
-            cudaMemcpy(&h_sq, d_norm_sq, sizeof(float), cudaMemcpyDeviceToHost);
-            cudaMemcpy(h_ni,  d_nan_inf, 2 * sizeof(unsigned int), cudaMemcpyDeviceToHost);
+            MUON_CUDA_CHECK(cudaMemcpy(&h_sq, d_norm_sq, sizeof(float), cudaMemcpyDeviceToHost));
+            MUON_CUDA_CHECK(cudaMemcpy(h_ni,  d_nan_inf, 2 * sizeof(unsigned int), cudaMemcpyDeviceToHost));
             out_global_norm = std::sqrt(h_sq);
             out_nan         = h_ni[0];
             out_inf         = h_ni[1];
         }
+        last_stats_read_ = true;
+        last_stats_bad_  = (out_nan > 0u || out_inf > 0u || !std::isfinite(out_global_norm));
     }
 
     // Launch hybrid step:
@@ -450,6 +562,12 @@ public:
                      int step, float loss_scale, float max_grad_norm,
                      cudaStream_t stream = ctx.compute_stream)
     {
+        // Fast host-side skip when wait_and_read_stats() already observed NaN/Inf,
+        // avoiding ~2,700+ wasted Newton-Schulz cuBLAS GEMMs and D2D copies.
+        if (last_stats_read_ && last_stats_bad_) {
+            return;
+        }
+
         const float inv_scale = (loss_scale != 0.0f) ? (1.0f / loss_scale) : 1.0f;
 
         // 1. AdamW group (embeddings + all RMSNorm / QK-Norm gains)
@@ -458,6 +576,15 @@ public:
                 d_metas, d_adamw_chunks, (int)h_adamw_chunks.size(),
                 lr_adamw, beta1, beta2, eps, wd, step,
                 inv_scale, max_grad_norm, d_norm_sq, d_nan_inf, stream);
+        }
+
+        if (muon_entries.empty()) return;
+
+        // Bind cuBLAS handle to `stream` so NS GEMMs never race with kernel launches
+        cudaStream_t prev_cublas_stream = nullptr;
+        MUON_CUBLAS_CHECK(cublasGetStream(ctx.cublas_handle, &prev_cublas_stream));
+        if (prev_cublas_stream != stream) {
+            MUON_CUBLAS_CHECK(cublasSetStream(ctx.cublas_handle, stream));
         }
 
         // 2. Muon group (all internal 2D hidden matrices)
@@ -481,59 +608,63 @@ public:
             const int   N    = transposed ? R : C;
             const int   grid = (int)std::min<size_t>((size_t)max_grid, (numel + 255) / 256);
 
-            // (a) Nesterov momentum update + Frobenius norm^2
-            cudaMemsetAsync(d_frob_sq, 0, sizeof(float), stream);
+            // (a) Nesterov lookahead + Frobenius norm^2 (m_buf read-only until finiteness verified)
+            MUON_CUDA_CHECK(cudaMemsetAsync(d_frob_sq, 0, sizeof(float), stream));
             muon_nesterov_norm_kernel<<<grid, 256, 0, stream>>>(
                 meta.grad, meta.m, d_U, d_frob_sq, numel,
                 muon_beta, inv_scale, max_grad_norm, d_norm_sq, d_nan_inf);
 
-            // (b) Normalize U -> X_0 [M, N] (FP16), fused transpose if R > C
-            act_t* cur_X  = d_X;
-            act_t* next_X = d_X_next;
+            // (b) Commit m_buf (if finite) + Normalize U -> X_0 [M, N] (muon_ns_t), fused transpose if R > C
+            muon_ns_t* cur_X  = d_X;
+            muon_ns_t* next_X = d_X_next;
             muon_norm_cast_kernel<<<grid, 256, 0, stream>>>(
-                d_U, cur_X, d_frob_sq, R, C, transposed, d_norm_sq, d_nan_inf);
+                meta.grad, meta.m, d_U, cur_X, d_frob_sq, R, C, transposed,
+                muon_beta, inv_scale, max_grad_norm, d_norm_sq, d_nan_inf);
 
-            // (c) 5-step quintic Newton-Schulz via cuBLAS TensorOp (FP16 inputs, FP32 accum):
+            // (c) 5-step quintic Newton-Schulz via cuBLAS (BF16 TensorOp on sm_80+, FP32 on FP16 builds):
             //       A      = X @ X^T                   [M, M]
             //       B      = b * A + c * (A @ A)       [M, M]
             //       X_next = a * X + B @ X             [M, N]
-            const size_t mm_bytes = (size_t)M * (size_t)M * sizeof(act_t);
-            const size_t mn_bytes = numel * sizeof(act_t);
+            const size_t mm_bytes = (size_t)M * (size_t)M * sizeof(muon_ns_t);
+            const size_t mn_bytes = numel * sizeof(muon_ns_t);
             for (int it = 0; it < ns_iters; it++) {
                 // A = X @ X^T  (row-major [M,N] @ [N,M] -> [M,M])
-                cublasGemmEx(ctx.cublas_handle,
-                             CUBLAS_OP_T, CUBLAS_OP_N,
-                             M, M, N,
-                             &one,
-                             cur_X, ACT_CUBLAS_DTYPE, N,
-                             cur_X, ACT_CUBLAS_DTYPE, N,
-                             &zero,
-                             d_A, ACT_CUBLAS_DTYPE, M,
-                             CUBLAS_COMPUTE_32F, CUBLAS_GEMM_DEFAULT_TENSOR_OP);
+                MUON_CUBLAS_CHECK(cublasGemmEx(
+                    ctx.cublas_handle,
+                    CUBLAS_OP_T, CUBLAS_OP_N,
+                    M, M, N,
+                    &one,
+                    cur_X, kMuonNsCublasDType, N,
+                    cur_X, kMuonNsCublasDType, N,
+                    &zero,
+                    d_A, kMuonNsCublasDType, M,
+                    CUBLAS_COMPUTE_32F, kMuonNsGemmAlgo));
 
                 // B = c * (A @ A) + b * A
-                cudaMemcpyAsync(d_B, d_A, mm_bytes, cudaMemcpyDeviceToDevice, stream);
-                cublasGemmEx(ctx.cublas_handle,
-                             CUBLAS_OP_N, CUBLAS_OP_N,
-                             M, M, M,
-                             &kNS_c,
-                             d_A, ACT_CUBLAS_DTYPE, M,
-                             d_A, ACT_CUBLAS_DTYPE, M,
-                             &kNS_b,
-                             d_B, ACT_CUBLAS_DTYPE, M,
-                             CUBLAS_COMPUTE_32F, CUBLAS_GEMM_DEFAULT_TENSOR_OP);
+                MUON_CUDA_CHECK(cudaMemcpyAsync(d_B, d_A, mm_bytes, cudaMemcpyDeviceToDevice, stream));
+                MUON_CUBLAS_CHECK(cublasGemmEx(
+                    ctx.cublas_handle,
+                    CUBLAS_OP_N, CUBLAS_OP_N,
+                    M, M, M,
+                    &kNS_c,
+                    d_A, kMuonNsCublasDType, M,
+                    d_A, kMuonNsCublasDType, M,
+                    &kNS_b,
+                    d_B, kMuonNsCublasDType, M,
+                    CUBLAS_COMPUTE_32F, kMuonNsGemmAlgo));
 
                 // X_next = 1.0 * (B @ X) + a * X
-                cudaMemcpyAsync(next_X, cur_X, mn_bytes, cudaMemcpyDeviceToDevice, stream);
-                cublasGemmEx(ctx.cublas_handle,
-                             CUBLAS_OP_N, CUBLAS_OP_N,
-                             N, M, M,
-                             &one,
-                             cur_X,  ACT_CUBLAS_DTYPE, N,
-                             d_B,    ACT_CUBLAS_DTYPE, M,
-                             &kNS_a,
-                             next_X, ACT_CUBLAS_DTYPE, N,
-                             CUBLAS_COMPUTE_32F, CUBLAS_GEMM_DEFAULT_TENSOR_OP);
+                MUON_CUDA_CHECK(cudaMemcpyAsync(next_X, cur_X, mn_bytes, cudaMemcpyDeviceToDevice, stream));
+                MUON_CUBLAS_CHECK(cublasGemmEx(
+                    ctx.cublas_handle,
+                    CUBLAS_OP_N, CUBLAS_OP_N,
+                    N, M, M,
+                    &one,
+                    cur_X,  kMuonNsCublasDType, N,
+                    d_B,    kMuonNsCublasDType, M,
+                    &kNS_a,
+                    next_X, kMuonNsCublasDType, N,
+                    CUBLAS_COMPUTE_32F, kMuonNsGemmAlgo));
 
                 std::swap(cur_X, next_X);
             }
@@ -544,6 +675,10 @@ public:
                 meta.param, meta.master_param, cur_X, d_frob_sq,
                 R, C, transposed, lr_muon, wd * e.wd_mult, rms_scale,
                 d_norm_sq, d_nan_inf);
+        }
+
+        if (prev_cublas_stream != stream) {
+            MUON_CUBLAS_CHECK(cublasSetStream(ctx.cublas_handle, prev_cublas_stream));
         }
     }
 };

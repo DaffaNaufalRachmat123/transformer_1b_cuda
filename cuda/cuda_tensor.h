@@ -19,6 +19,7 @@
 #include <cstring>
 #include <vector>
 #include <initializer_list>
+#include <type_traits>
 #include <utility>
 #include "cuda_allocator.h"
 #include "cuda_context.h"
@@ -76,9 +77,24 @@ public:
     bool    owns  = true;
     bool    from_pool = false;  // true = arena alloc, don't cudaFree
 
-    // ─── Internal alloc helper ─────────────────────────────────────────────
+    // ─── Internal alloc & stride helpers ──────────────────────────────────
+    void init_contiguous_strides() {
+        for (int i = 0; i < 4; i++) stride[i] = 1;
+        if (ndim > 0) {
+            stride[ndim - 1] = 1;
+            for (int i = ndim - 2; i >= 0; --i) {
+                stride[i] = stride[i + 1] * shape[i + 1];
+            }
+        }
+    }
+
     void alloc_data(size_t bytes) {
         nbytes = bytes;
+        if (bytes == 0) {
+            data = nullptr;
+            from_pool = false;
+            return;
+        }
         // Try arena first (O(1), no driver call)
         if (arena.active_) {
             void* p = arena.alloc(bytes);
@@ -105,34 +121,65 @@ public:
     explicit CudaTensor(float scalar) {
         alloc_data(sizeof(float));
         float h = scalar;
-        cudaMemcpy(data, &h, sizeof(float), cudaMemcpyHostToDevice);
-        ndim = 0; shape[0] = 1; dtype = DType::F32; owns = true;
+        ctx.copy_h2d_async(data, &h, sizeof(float));
+        ndim = 0;
+        shape[0] = shape[1] = shape[2] = shape[3] = 1;
+        stride[0] = stride[1] = stride[2] = stride[3] = 1;
+        dtype = DType::F32;
+        owns = true;
     }
 
     explicit CudaTensor(int scalar) {
         alloc_data(sizeof(int));
-        cudaMemcpy(data, &scalar, sizeof(int), cudaMemcpyHostToDevice);
-        ndim = 0; shape[0] = 1; dtype = DType::I32; owns = true;
+        int h = scalar;
+        ctx.copy_h2d_async(data, &h, sizeof(int));
+        ndim = 0;
+        shape[0] = shape[1] = shape[2] = shape[3] = 1;
+        stride[0] = stride[1] = stride[2] = stride[3] = 1;
+        dtype = DType::I32;
+        owns = true;
     }
 
     CudaTensor(std::initializer_list<int64_t> dims, DType dt)
         : ndim((int)dims.size()), dtype(dt), owns(true)
     {
+        if (dims.size() > 4) {
+            fprintf(stderr, "[FATAL] CudaTensor rank %zu exceeds max 4\n", dims.size());
+            std::abort();
+        }
         size_t total = 1;
         int i = 0;
-        for (auto d : dims) { shape[i++] = d; total *= d; }
+        for (auto d : dims) {
+            if (d < 0) {
+                fprintf(stderr, "[FATAL] CudaTensor negative dim %lld\n", (long long)d);
+                std::abort();
+            }
+            shape[i++] = d;
+            total *= (size_t)d;
+        }
         for (; i < 4; i++) shape[i] = 1;
+        init_contiguous_strides();
         alloc_data(total * dtype_size(dt));
     }
 
     CudaTensor(const std::vector<int64_t>& dims, DType dt)
         : ndim((int)dims.size()), dtype(dt), owns(true)
     {
+        if (dims.size() > 4) {
+            fprintf(stderr, "[FATAL] CudaTensor rank %zu exceeds max 4\n", dims.size());
+            std::abort();
+        }
         size_t total = 1;
-        for (int i = 0; i < ndim && i < 4; i++) {
-            shape[i] = dims[i]; total *= dims[i];
+        for (int i = 0; i < ndim; i++) {
+            if (dims[i] < 0) {
+                fprintf(stderr, "[FATAL] CudaTensor negative dim %lld\n", (long long)dims[i]);
+                std::abort();
+            }
+            shape[i] = dims[i];
+            total *= (size_t)dims[i];
         }
         for (int i = ndim; i < 4; i++) shape[i] = 1;
+        init_contiguous_strides();
         alloc_data(total * dtype_size(dt));
     }
 
@@ -154,7 +201,10 @@ public:
 
     CudaTensor& operator=(CudaTensor&& other) noexcept {
         if (this != &other) {
-            if (owns && data && !from_pool) cudaFree(data);
+            if (owns && data && !from_pool &&
+                cudaPeekAtLastError() != cudaErrorCudartUnloading) {
+                cudaFree(data);
+            }
             data = other.data; ndim = other.ndim; nbytes = other.nbytes;
             dtype = other.dtype; owns = other.owns; from_pool = other.from_pool;
             for (int i = 0; i < 4; i++) { shape[i] = other.shape[i]; stride[i] = other.stride[i]; }
@@ -167,30 +217,55 @@ public:
     CudaTensor& operator=(const CudaTensor&) = delete;
 
     ~CudaTensor() {
-        if (owns && data && !from_pool) cudaFree(data);
+        if (owns && data && !from_pool &&
+            cudaPeekAtLastError() != cudaErrorCudartUnloading) {
+            cudaFree(data);
+        }
     }
 
     // ─── Metadata helpers ─────────────────────────────────────────────────
     size_t numel() const {
+        if (!data && nbytes == 0) return 0;
         size_t n = 1;
-        for (int i = 0; i < ndim; i++) n *= shape[i];
+        for (int i = 0; i < ndim && i < 4; i++) n *= (size_t)shape[i];
         return n;
     }
 
     std::vector<int64_t> shape_vec() const {
         std::vector<int64_t> v;
-        for (int i = 0; i < ndim; i++) v.push_back(shape[i]);
+        for (int i = 0; i < ndim && i < 4; i++) v.push_back(shape[i]);
         return v;
     }
 
     // ─── Host ↔ Device ────────────────────────────────────────────────────
     float item_f32() const {
-        float h = 0;
-        cudaMemcpy(&h, data, sizeof(float), cudaMemcpyDeviceToHost);
-        return h;
+        if (!data || nbytes == 0) {
+            fprintf(stderr, "[FATAL] CudaTensor::item_f32() called on empty tensor\n");
+            std::abort();
+        }
+        if (dtype == DType::F32) {
+            float h = 0.0f;
+            cudaMemcpy(&h, data, sizeof(float), cudaMemcpyDeviceToHost);
+            return h;
+        }
+        if (dtype == kActDType) {
+            act_t h{};
+            cudaMemcpy(&h, data, sizeof(act_t), cudaMemcpyDeviceToHost);
+            return act2float(h);
+        }
+        fprintf(stderr, "[FATAL] CudaTensor::item_f32() invalid dtype %s\n", dtype_name(dtype));
+        std::abort();
     }
 
     int item_i32() const {
+        if (!data || nbytes == 0) {
+            fprintf(stderr, "[FATAL] CudaTensor::item_i32() called on empty tensor\n");
+            std::abort();
+        }
+        if (dtype != DType::I32 && dtype != DType::U32) {
+            fprintf(stderr, "[FATAL] CudaTensor::item_i32() invalid dtype %s\n", dtype_name(dtype));
+            std::abort();
+        }
         int h = 0;
         cudaMemcpy(&h, data, sizeof(int), cudaMemcpyDeviceToHost);
         return h;
@@ -198,30 +273,51 @@ public:
 
     template<typename T>
     void copy_to_host(std::vector<T>& out) const {
-        out.resize(numel());
-        cudaMemcpy(out.data(), data, numel() * sizeof(T), cudaMemcpyDeviceToHost);
+        size_t n = numel();
+        out.resize(n);
+        if (n == 0 || !data) return;
+        cudaMemcpy(out.data(), data, n * sizeof(T), cudaMemcpyDeviceToHost);
     }
 
     template<typename T>
-    void copy_from_host(const T* host, cudaStream_t stream = 0) {
-        cudaMemcpyAsync(data, host, nbytes, cudaMemcpyHostToDevice, stream);
+    void copy_from_host(const T* host, cudaStream_t stream = nullptr) {
+        if (nbytes == 0 || !data) return;
+        cudaStream_t s = stream ? stream : ctx.compute_stream;
+        cudaMemcpyAsync(data, host, nbytes, cudaMemcpyHostToDevice, s);
     }
 
     // ─── Fill helpers ─────────────────────────────────────────────────────
-    void fill_f32(float value, cudaStream_t stream = 0);
-    void fill_zero(cudaStream_t stream = 0);
+    void fill_zero(cudaStream_t stream = nullptr);
 
     void release() {
-        if (owns && data && !from_pool) { cudaFree(data); data = nullptr; }
-        owns = false; nbytes = 0; from_pool = false;
+        if (owns && data && !from_pool) {
+            if (cudaPeekAtLastError() != cudaErrorCudartUnloading) {
+                cudaFree(data);
+            }
+        }
+        data = nullptr;
+        ndim = 0;
+        for (int i = 0; i < 4; i++) { shape[i] = 0; stride[i] = 0; }
+        owns = false;
+        nbytes = 0;
+        from_pool = false;
     }
 
     // ─── Type deduction ────────────────────────────────────────────────────
-    template<typename T> static DType dtype_of() {
-        if (std::is_same<T, float>::value)  return DType::F32;
-        if (std::is_same<T, int>::value)    return DType::I32;
-        if (std::is_same<T, uint32_t>::value) return DType::U32;
-        return DType::F32;
+    template<typename> struct dependent_false : std::false_type {};
+
+    template<typename T> static constexpr DType dtype_of() {
+        if constexpr (std::is_same_v<T, float>)          return DType::F32;
+        else if constexpr (std::is_same_v<T, int32_t>)   return DType::I32;
+        else if constexpr (std::is_same_v<T, uint32_t>)  return DType::U32;
+        else if constexpr (std::is_same_v<T, __half>)    return DType::FP16;
+#ifdef USE_BF16
+        else if constexpr (std::is_same_v<T, __nv_bfloat16>) return DType::BF16;
+#endif
+        else {
+            static_assert(dependent_false<T>::value, "Unsupported type for CudaTensor::dtype_of<T>()");
+            return DType::F32;
+        }
     }
 };
 
@@ -229,14 +325,33 @@ public:
 // View / reshape helpers (zero-copy)
 // =============================================================================
 inline CudaTensor view(CudaTensor& src, const std::vector<int64_t>& new_shape) {
+    if (new_shape.size() > 4) {
+        fprintf(stderr, "[FATAL] cuda::view rank %zu exceeds max 4\n", new_shape.size());
+        std::abort();
+    }
+    size_t new_numel = 1;
+    for (int64_t d : new_shape) {
+        if (d < 0) {
+            fprintf(stderr, "[FATAL] cuda::view negative dim %lld\n", (long long)d);
+            std::abort();
+        }
+        new_numel *= (size_t)d;
+    }
+    if (new_numel != src.numel()) {
+        fprintf(stderr, "[FATAL] cuda::view numel mismatch: src=%zu vs new=%zu\n",
+                src.numel(), new_numel);
+        std::abort();
+    }
     CudaTensor v;
     v.data   = src.data;
     v.ndim   = (int)new_shape.size();
     v.nbytes = src.nbytes;
     v.dtype  = src.dtype;
     v.owns   = false;
-    for (int i = 0; i < v.ndim && i < 4; i++) v.shape[i] = new_shape[i];
+    v.from_pool = false;
+    for (int i = 0; i < v.ndim; i++) v.shape[i] = new_shape[i];
     for (int i = v.ndim; i < 4; i++) v.shape[i] = 1;
+    v.init_contiguous_strides();
     return v;
 }
 
@@ -246,15 +361,26 @@ inline CudaTensor reshape(CudaTensor& src, const std::vector<int64_t>& new_shape
 
 // Zero-copy contiguous 2D row slice [row_off .. row_off + num_rows, cols]
 inline CudaTensor slice_rows_2d(const CudaTensor& src, int64_t row_off, int64_t num_rows) {
+    if (src.ndim != 2 || row_off < 0 || num_rows < 0 || row_off + num_rows > src.shape[0]) {
+        fprintf(stderr, "[FATAL] slice_rows_2d out of bounds: ndim=%d rows=%lld off=%lld count=%lld\n",
+                src.ndim, (long long)src.shape[0], (long long)row_off, (long long)num_rows);
+        std::abort();
+    }
     CudaTensor v;
     const int64_t cols = src.shape[1];
     const size_t elem_sz = dtype_size(src.dtype);
-    v.data      = static_cast<char*>(src.data) + (size_t)row_off * (size_t)cols * elem_sz;
+    v.data      = (num_rows > 0 && cols > 0)
+                    ? (static_cast<char*>(src.data) + (size_t)row_off * (size_t)cols * elem_sz)
+                    : nullptr;
     v.ndim      = 2;
     v.shape[0]  = num_rows;
     v.shape[1]  = cols;
     v.shape[2]  = 1;
     v.shape[3]  = 1;
+    v.stride[0] = cols;
+    v.stride[1] = 1;
+    v.stride[2] = 1;
+    v.stride[3] = 1;
     v.nbytes    = (size_t)num_rows * (size_t)cols * elem_sz;
     v.dtype     = src.dtype;
     v.owns      = false;
@@ -267,14 +393,15 @@ inline CudaTensor slice_rows_2d(const CudaTensor& src, int64_t row_off, int64_t 
 // =============================================================================
 CudaTensor zeros(const std::vector<int64_t>& shape, DType dtype);
 CudaTensor ones(const std::vector<int64_t>& shape, DType dtype);
-CudaTensor randn(const std::vector<int64_t>& shape, float stddev, DType dtype, uint64_t seed = 42);
 CudaTensor arange(int n, DType dtype);
 
 // =============================================================================
 // Inline fill implementations
 // =============================================================================
 inline void CudaTensor::fill_zero(cudaStream_t stream) {
-    cudaMemsetAsync(data, 0, nbytes, stream);
+    if (nbytes == 0 || !data) return;
+    cudaStream_t s = stream ? stream : ctx.compute_stream;
+    cudaMemsetAsync(data, 0, nbytes, s);
 }
 
 } // namespace cuda

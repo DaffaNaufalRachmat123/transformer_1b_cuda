@@ -1,12 +1,13 @@
 #pragma once
 // =============================================================================
-// Transformer 100M — Model Configuration
-// Architecture: GQA + RoPE + RMSNorm + SwiGLU
-// Target: NVIDIA T4 (CUDA FP16) training, INT4 mobile deployment
+// Tier A 1.37B 6-Language Transformer — Model Configuration
+// Architecture: GQA + Hybrid SWA 3:1 + Dual-RoPE + RMSNorm + QK-Norm + SwiGLU
+// Target: CUDA BF16/FP8 training, INT4/GGUF deployment
 // =============================================================================
 
 #include <cstdint>
 #include <string>
+#include <vector>
 
 struct ModelConfig {
     // -------------------------------------------------------------------------
@@ -56,11 +57,12 @@ struct ModelConfig {
     bool  weight_tying     = true;  // share input/output embedding
 
     // -------------------------------------------------------------------------
-    // Special token IDs (must match BPE vocab)
+    // Special token IDs (must match BPE vocab) & language metadata
     // -------------------------------------------------------------------------
     uint32_t pad_token_id  = 15;    // <|pad|>
     uint32_t eos_token_id  = 4;     // <|end|>
     uint32_t bos_token_id  = 0;     // <|endoftext|>
+    std::vector<std::string> languages = {"en", "ja", "id", "ko", "zh", "ar"};
 
     // -------------------------------------------------------------------------
     // Serialization
@@ -68,23 +70,25 @@ struct ModelConfig {
     void print() const;
     void save(const std::string& path) const;
     static ModelConfig load(const std::string& path);
-    static ModelConfig default_100m();
+    static ModelConfig default_1b();
+    static ModelConfig default_100m(); // legacy alias for default_1b()
 
     // -------------------------------------------------------------------------
     // Parameter count estimation
     // -------------------------------------------------------------------------
     uint64_t param_count() const {
-        uint64_t embed    = (uint64_t)vocab_size * d_model;
-        uint64_t wq       = (uint64_t)d_model * q_dim();
-        uint64_t wk       = (uint64_t)d_model * kv_dim();
-        uint64_t wv       = (uint64_t)d_model * kv_dim();
-        uint64_t wo       = (uint64_t)q_dim()  * d_model;
-        uint64_t w1       = (uint64_t)d_model  * ffn_dim;  // gate
-        uint64_t w2       = (uint64_t)ffn_dim  * d_model;  // down
-        uint64_t w3       = (uint64_t)d_model  * ffn_dim;  // up
-        uint64_t rms      = d_model * 2 + (qk_norm ? (uint64_t)d_head * 2 : 0ULL);
+        uint64_t embed     = (uint64_t)vocab_size * d_model;
+        uint64_t lm_head   = weight_tying ? 0ULL : embed;
+        uint64_t wq        = (uint64_t)d_model * q_dim();
+        uint64_t wk        = (uint64_t)d_model * kv_dim();
+        uint64_t wv        = (uint64_t)d_model * kv_dim();
+        uint64_t wo        = (uint64_t)q_dim()  * d_model;
+        uint64_t w1        = (uint64_t)d_model  * ffn_dim;  // linear gate
+        uint64_t w2        = (uint64_t)ffn_dim  * d_model;  // down
+        uint64_t w3        = (uint64_t)d_model  * ffn_dim;  // SiLU up
+        uint64_t rms       = d_model * 2ULL + (qk_norm ? (uint64_t)d_head * 2ULL : 0ULL);
         uint64_t per_layer = wq + wk + wv + wo + w1 + w2 + w3 + rms;
-        uint64_t total    = embed + per_layer * n_layers + d_model;
-        return total; // weight tying: embed counts once
+        uint64_t total     = embed + lm_head + per_layer * n_layers + d_model;
+        return total;
     }
 };

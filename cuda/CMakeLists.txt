@@ -18,19 +18,14 @@ endif()
 # Find CUDA toolkit
 find_package(CUDAToolkit REQUIRED)
 
-# cuBLAS
-find_library(CUBLAS_LIB cublas
-    HINTS ${CUDAToolkit_LIBRARY_DIR}
-    REQUIRED)
-
-# cuDNN
-find_library(CUDNN_LIB cudnn
-    HINTS ${CUDAToolkit_LIBRARY_DIR} /usr/lib/x86_64-linux-gnu
-    REQUIRED)
-
-# NVML
+# NVML (optional; aligned search paths with root CMakeLists.txt)
 find_library(NVML_LIB nvidia-ml
-    HINTS ${CUDAToolkit_LIBRARY_DIR} /usr/lib/x86_64-linux-gnu)
+    HINTS ${CUDAToolkit_LIBRARY_DIR}
+          /usr/lib/x86_64-linux-gnu
+          /usr/lib/aarch64-linux-gnu
+          /usr/lib64
+          /usr/local/cuda/lib64
+          /usr/local/cuda/targets/x86_64-linux/lib/stubs)
 
 # ─── Library ────────────────────────────────────────────────────────────────
 add_library(cuda_backend STATIC
@@ -39,7 +34,6 @@ add_library(cuda_backend STATIC
     cuda_ops.cu
     cuda_fp8.cu
     cuda_monitor.cu
-    cuda_autograd.cu
 )
 
 target_include_directories(cuda_backend PUBLIC
@@ -47,15 +41,9 @@ target_include_directories(cuda_backend PUBLIC
     ${CUDAToolkit_INCLUDE_DIRS}
 )
 
-# NVML library (for GPU monitoring)
-find_library(NVML_LIB nvidia-ml
-    HINTS ${CUDAToolkit_LIBRARY_DIR} /usr/lib/x86_64-linux-gnu
-    PATHS /usr/lib/x86_64-linux-gnu)
-
 target_link_libraries(cuda_backend PUBLIC
     CUDA::cudart
     CUDA::cublas
-    ${CUDNN_LIB}
 )
 
 if(TARGET CUDA::cublasLt)
@@ -64,6 +52,8 @@ else()
     find_library(CUBLASLT_LIB cublasLt HINTS ${CUDAToolkit_LIBRARY_DIR})
     if(CUBLASLT_LIB)
         target_link_libraries(cuda_backend PUBLIC ${CUBLASLT_LIB})
+    elseif(_ENABLE_FP8)
+        message(FATAL_ERROR "[FP8] USE_FP8 is enabled but cuBLASLt library was not found")
     endif()
 endif()
 

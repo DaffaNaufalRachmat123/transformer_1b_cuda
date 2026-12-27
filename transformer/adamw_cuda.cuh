@@ -16,9 +16,19 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <vector>
 
 namespace cuda {
+
+#define ADAMW_CUDA_CHECK(call) do {                                            \
+    cudaError_t _err = (call);                                                 \
+    if (_err != cudaSuccess) {                                                 \
+        fprintf(stderr, "[FATAL][ADAMW] CUDA error %s (%d) at %s:%d in %s\n",  \
+                cudaGetErrorString(_err), (int)_err, __FILE__, __LINE__, #call); \
+        std::abort();                                                          \
+    }                                                                          \
+} while (0)
 
 struct AdamWState {
     CudaTensor m;  // First moment (FP32)
@@ -57,13 +67,25 @@ public:
     float*                d_norm_sq   = nullptr; // [1] FP32 global unscaled L2 norm^2
     unsigned int*         d_nan_inf   = nullptr; // [2] uint32: [0]=nan_cnt, [1]=inf_cnt
     cudaEvent_t           stats_event = nullptr;
+    bool                  stats_staged_      = false;
+    cudaStream_t          last_stats_stream_ = nullptr;
 
     void destroy() {
-        if (d_metas)     { cudaFree(d_metas);     d_metas   = nullptr; }
-        if (d_chunks)    { cudaFree(d_chunks);    d_chunks  = nullptr; }
-        if (d_norm_sq)   { cudaFree(d_norm_sq);   d_norm_sq = nullptr; }
-        if (d_nan_inf)   { cudaFree(d_nan_inf);   d_nan_inf = nullptr; }
-        if (stats_event) { cudaEventDestroy(stats_event); stats_event = nullptr; }
+        const bool unloading = (cudaPeekAtLastError() == cudaErrorCudartUnloading);
+        if (!unloading) {
+            if (d_metas)     cudaFree(d_metas);
+            if (d_chunks)    cudaFree(d_chunks);
+            if (d_norm_sq)   cudaFree(d_norm_sq);
+            if (d_nan_inf)   cudaFree(d_nan_inf);
+            if (stats_event) cudaEventDestroy(stats_event);
+        }
+        d_metas            = nullptr;
+        d_chunks           = nullptr;
+        d_norm_sq          = nullptr;
+        d_nan_inf          = nullptr;
+        stats_event        = nullptr;
+        stats_staged_      = false;
+        last_stats_stream_ = nullptr;
         h_metas.clear();
         h_chunks.clear();
     }
@@ -113,14 +135,18 @@ public:
             }
         }
 
-        cudaMalloc(&d_metas,   h_metas.size()  * sizeof(MultiTensorParamMeta));
-        cudaMalloc(&d_chunks,  h_chunks.size() * sizeof(MultiTensorChunk));
-        cudaMalloc(&d_norm_sq, sizeof(float));
-        cudaMalloc(&d_nan_inf, 2 * sizeof(unsigned int));
-        cudaEventCreateWithFlags(&stats_event, cudaEventDisableTiming);
+        if (!h_metas.empty())
+            ADAMW_CUDA_CHECK(cudaMalloc(&d_metas, h_metas.size() * sizeof(MultiTensorParamMeta)));
+        if (!h_chunks.empty())
+            ADAMW_CUDA_CHECK(cudaMalloc(&d_chunks, h_chunks.size() * sizeof(MultiTensorChunk)));
+        ADAMW_CUDA_CHECK(cudaMalloc(&d_norm_sq, sizeof(float)));
+        ADAMW_CUDA_CHECK(cudaMalloc(&d_nan_inf, 2 * sizeof(unsigned int)));
+        ADAMW_CUDA_CHECK(cudaEventCreateWithFlags(&stats_event, cudaEventDisableTiming));
 
-        cudaMemcpy(d_metas,  h_metas.data(),  h_metas.size()  * sizeof(MultiTensorParamMeta), cudaMemcpyHostToDevice);
-        cudaMemcpy(d_chunks, h_chunks.data(), h_chunks.size() * sizeof(MultiTensorChunk),     cudaMemcpyHostToDevice);
+        if (!h_metas.empty())
+            ADAMW_CUDA_CHECK(cudaMemcpy(d_metas, h_metas.data(), h_metas.size() * sizeof(MultiTensorParamMeta), cudaMemcpyHostToDevice));
+        if (!h_chunks.empty())
+            ADAMW_CUDA_CHECK(cudaMemcpy(d_chunks, h_chunks.data(), h_chunks.size() * sizeof(MultiTensorChunk), cudaMemcpyHostToDevice));
     }
 
     // Fast O(N_tensors) safety check: refreshes d_metas if any pointer was ever reallocated
@@ -166,27 +192,33 @@ public:
             d_metas, d_chunks, (int)h_chunks.size(),
             inv_scale, d_norm_sq, d_nan_inf, stream);
 
-        if (stage_stats_d2h && ctx.pinned_scalars && ctx.pinned_counters) {
-            cudaMemcpyAsync(&ctx.pinned_scalars[0], d_norm_sq, sizeof(float),
-                            cudaMemcpyDeviceToHost, stream);
-            cudaMemcpyAsync(&ctx.pinned_counters[0], d_nan_inf, 2 * sizeof(unsigned int),
-                            cudaMemcpyDeviceToHost, stream);
-            cudaEventRecord(stats_event, stream);
+        last_stats_stream_ = stream;
+        stats_staged_      = false;
+
+        if (stage_stats_d2h && ctx.pinned_scalars && ctx.pinned_counters && stats_event) {
+            ADAMW_CUDA_CHECK(cudaMemcpyAsync(&ctx.pinned_scalars[0], d_norm_sq, sizeof(float),
+                                             cudaMemcpyDeviceToHost, stream));
+            ADAMW_CUDA_CHECK(cudaMemcpyAsync(&ctx.pinned_counters[0], d_nan_inf, 2 * sizeof(unsigned int),
+                                             cudaMemcpyDeviceToHost, stream));
+            ADAMW_CUDA_CHECK(cudaEventRecord(stats_event, stream));
+            stats_staged_ = true;
         }
     }
 
     // Wait only for Kernel 1's 12-byte D2H stats event (can run while Kernel 2 executes!)
+    // Falls back to synchronous read from device buffers if stage_stats_d2h was false.
     void wait_and_read_stats(float& out_global_norm, unsigned int& out_nan, unsigned int& out_inf) {
-        if (ctx.pinned_scalars && ctx.pinned_counters && stats_event) {
-            cudaEventSynchronize(stats_event);
+        if (stats_staged_ && ctx.pinned_scalars && ctx.pinned_counters && stats_event) {
+            ADAMW_CUDA_CHECK(cudaEventSynchronize(stats_event));
             out_global_norm = std::sqrt(ctx.pinned_scalars[0]);
             out_nan         = ctx.pinned_counters[0];
             out_inf         = ctx.pinned_counters[1];
         } else {
+            if (last_stats_stream_) ADAMW_CUDA_CHECK(cudaStreamSynchronize(last_stats_stream_));
             float h_sq = 0.0f;
             unsigned int h_ni[2] = {0u, 0u};
-            cudaMemcpy(&h_sq, d_norm_sq, sizeof(float), cudaMemcpyDeviceToHost);
-            cudaMemcpy(h_ni,  d_nan_inf, 2 * sizeof(unsigned int), cudaMemcpyDeviceToHost);
+            ADAMW_CUDA_CHECK(cudaMemcpy(&h_sq, d_norm_sq, sizeof(float), cudaMemcpyDeviceToHost));
+            ADAMW_CUDA_CHECK(cudaMemcpy(h_ni,  d_nan_inf, 2 * sizeof(unsigned int), cudaMemcpyDeviceToHost));
             out_global_norm = std::sqrt(h_sq);
             out_nan         = h_ni[0];
             out_inf         = h_ni[1];

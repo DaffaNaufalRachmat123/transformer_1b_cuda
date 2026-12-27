@@ -1,16 +1,16 @@
 // =============================================================================
-// train_cuda.cu — 100M Transformer Pretraining (CUDA GPU)
+// train_cuda.cu — Tier A 1.37B 6-Language Transformer Pretraining (CUDA GPU)
 //
-// Architecture: GQA + RoPE + RMSNorm + SwiGLU + Weight Tying
-//   D=576, L=13, NQH=9, NKV=3, DH=64, FFN=2304, V=65536
+// Architecture: GQA + Hybrid SWA 3:1 + Dual-RoPE + QK-Norm + RMSNorm + SwiGLU
+//   Default: D=2048, L=26, NQH=32, NKV=8, DH=64, FFN=5632, V=98304 (6-lang)
+//   Runtime-configurable via --arch_config (config_1b.json / config_1b_128k.json)
 //
 // Key features:
-//   - Mixed precision FP16 (T4 compatible, sm_75)
-//   - Gradient checkpointing (store only layer inputs)
-//   - cuDNN fused attention
-//   - Fused AdamW optimizer kernel
-//   - DDP via NCCL (--ddp flag)
-//   - Adaptive checkpointing (overwrite mode for Kaggle)
+//   - Native BF16 (sm_80+) / FP16 (sm_75) + optional FP8 cuBLASLt GEMMs (sm_89+)
+//   - Tiled WMMA FlashAttention-2 with intra-document masking & SWA 3:1
+//   - Per-layer activation checkpointing + chunked LM-head CE + Z-loss
+//   - Hybrid Muon (2D) + Multi-Tensor AdamW (1D/embed) & WSD/Cosine schedules
+//   - Multi-GPU DDP via NCCL (--ddp flag)
 // =============================================================================
 
 #include <cstdio>
@@ -33,7 +33,6 @@
 #include "cuda/cuda_ops.h"
 #include "cuda/cuda_kernels.cuh"
 #include "cuda/cuda_monitor.h"
-#include "cuda/cuda_autograd.h"
 #include "bpe/bpe_tokenizer.h"
 #include "transformer/model_config.h"
 #include "transformer/arch_runtime.h"
@@ -52,21 +51,19 @@ namespace fs = std::filesystem;
 using Clock = std::chrono::high_resolution_clock;
 
 // ─── Architecture (runtime-configurable via --arch_config) ────────────────
-// Defaults = 492M EN/JA: D=1280, L=24, GQA 20Q:5KV (d_head 64), SwiGLU 2.8x.
-// Kernels are dimension-agnostic (grad_check passed D=64..3072), so these are
-// plain mutable globals refreshed from JSON before any allocation happens.
+// Defaults = Tier A 1.37B 6-lang (D=2048, L=26, GQA 32Q:8KV, FFN=5632, V=98304).
 // The literals below are placeholders; sync_arch() always overwrites them from
-// g_arch, whose real defaults live in transformer/model_config.h.
+// g_arch, whose single source of truth lives in transformer/model_config.h.
 static ModelConfig g_arch;
-static std::string g_arch_config = "";  // empty = keep defaults
+static std::string g_arch_config = "";  // empty = keep Tier A 1.37B defaults
 
-static int   D_MODEL     = 1792;
+static int   D_MODEL     = 2048;
 static int   N_LAYERS    = 26;
-static int   N_Q_HEADS   = 28;
-static int   N_KV_HEADS  = 7;
+static int   N_Q_HEADS   = 32;
+static int   N_KV_HEADS  = 8;
 static int   D_HEAD      = 64;
-static int   FFN_DIM     = 4864;
-static int   MODEL_VOCAB = 65536;
+static int   FFN_DIM     = 5632;
+static int   MODEL_VOCAB = 98304;
 static int   MAX_SEQ_LEN       = 32768;
 static float ROPE_THETA        = 500000.0f;
 static float ROPE_THETA_GLOBAL = 500000.0f;
@@ -93,9 +90,9 @@ static void sync_arch() {
 }
 
 // ─── CLI config ────────────────────────────────────────────────────────────
-static std::string g_data_dir       = "data/corpus_pretrain_v8";
+static std::string g_data_dir       = "data/corpus_180b_6lang";
 static std::string g_checkpoint_dir = "checkpoints";
-static std::string g_vocab_dir      = "vocab_9";
+static std::string g_vocab_dir      = "vocab_10";
 static std::string g_bpe_path       = "";  // empty = use vocab_dir text format
 static std::string g_optimizer      = "adamw"; // "adamw" or "muon" (Muon 2D + AdamW 1D/embed)
 static float g_muon_beta            = 0.95f;   // Muon Nesterov momentum beta
@@ -183,13 +180,11 @@ static uint64_t g_tok_fingerprint = 0;
 // ─── Checkpoint config ─────────────────────────────────────────────────────
 static int g_save_every    = 500;
 static int g_log_every     = 10;
-static bool g_overwrite_ckpt = true;  // always overwrite checkpoint
 static int g_upload_every  = 0;      // 0 = disabled; N = upload ckpt to GDrive every N steps
-static int g_upload_prep_ahead = 20; // prepare zip N steps before upload_every
 static std::string g_upload_script = ""; // path to upload script
 static bool g_upload_on_phase_end  = true; // save & synchronously upload ckpt when a context phase finishes
 static bool g_vram_probe_on_switch = true; // probe GPU VRAM before escalating seq_len; stop cleanly if OOM
-static int g_debug_steps   = 0;      // 0 = disabled; N = dump diag every N steps
+static int g_debug_steps   = 0;      // 0 = disabled; N = forward NaN debug steps (ts::g_debug_fwd_count)
 
 // ─── Eval-during-training config ────────────────────────────────────────────
 static uint64_t g_eval_every_tokens = 0;       // 0=disabled; run inference every N tokens
@@ -206,13 +201,91 @@ static float lr_adaptive_factor  = 1.0f;
 void signal_handler(int) { g_stop_requested = true; }
 
 // ─── Helpers ───────────────────────────────────────────────────────────────
+static std::string shell_quote(const std::string& s) {
+    std::string out = "'";
+    for (char c : s) {
+        if (c == '\'') out += "'\\''";
+        else out += c;
+    }
+    out += "'";
+    return out;
+}
+
+// Pure-OS GPU count detection SAFE to call BEFORE fork() (never touches CUDA runtime!).
+static int detect_num_gpus_pre_fork() {
+    if (const char* cvd = std::getenv("CUDA_VISIBLE_DEVICES"); cvd && *cvd) {
+        std::string s(cvd);
+        if (s == "none" || s == "-1" || s == "NoDevFiles") return 0;
+        int cnt = 0;
+        size_t start = 0;
+        while (start < s.size()) {
+            size_t comma = s.find(',', start);
+            std::string tok = (comma == std::string::npos)
+                            ? s.substr(start)
+                            : s.substr(start, comma - start);
+            while (!tok.empty() && (tok.front() == ' ' || tok.front() == '\t')) tok.erase(0, 1);
+            while (!tok.empty() && (tok.back()  == ' ' || tok.back()  == '\t')) tok.pop_back();
+            if (!tok.empty()) cnt++;
+            if (comma == std::string::npos) break;
+            start = comma + 1;
+        }
+        if (cnt > 0) return cnt;
+    }
+    std::error_code ec;
+    int dev_cnt = 0;
+    if (fs::exists("/dev", ec)) {
+        for (const auto& entry : fs::directory_iterator("/dev", ec)) {
+            std::string name = entry.path().filename().string();
+            if (name.rfind("nvidia", 0) == 0 && name.size() > 6) {
+                bool all_digits = true;
+                for (size_t i = 6; i < name.size(); i++) {
+                    if (name[i] < '0' || name[i] > '9') { all_digits = false; break; }
+                }
+                if (all_digits) dev_cnt++;
+            }
+        }
+    }
+    return dev_cnt > 0 ? dev_cnt : 1;
+}
+
+// Hard-link checkpoint files into an immutable snapshot subdir before spawning
+// an async upload, so a subsequent save_checkpoint() (atomic tmp->rename) can
+// replace the live paths without racing against the background zip/upload.
+static std::string make_upload_snapshot(const std::string& ckpt_dir, int step) {
+    std::string snap_dir = ckpt_dir + "/upload_snap_s" + std::to_string(step);
+    std::error_code ec;
+    fs::remove_all(snap_dir, ec);
+    ec.clear();
+    fs::create_directories(snap_dir, ec);
+    if (ec) return ckpt_dir;
+    const char* files[] = {"ckpt_pretrain.safetensors", "ckpt_optim.safetensors", "train_state.txt"};
+    bool linked_any = false;
+    for (const char* fn : files) {
+        fs::path src = fs::path(ckpt_dir) / fn;
+        fs::path dst = fs::path(snap_dir) / fn;
+        ec.clear();
+        if (!fs::exists(src, ec) || ec) continue;
+        fs::create_hard_link(src, dst, ec);
+        if (ec) {
+            ec.clear();
+            fs::copy_file(src, dst, fs::copy_options::overwrite_existing, ec);
+        }
+        if (!ec) linked_any = true;
+    }
+    return linked_any ? snap_dir : ckpt_dir;
+}
+
 static float get_rss_mb() {
     std::ifstream f("/proc/self/status");
     std::string line;
     while (std::getline(f, line)) {
         if (line.find("VmRSS:") == 0) {
-            long kb = std::stol(line.substr(6));
-            return kb / 1024.0f;
+            try {
+                long kb = std::stol(line.substr(6));
+                return kb / 1024.0f;
+            } catch (...) {
+                return 0.0f;
+            }
         }
     }
     return 0.0f;
@@ -480,15 +553,18 @@ static float cosine_lr_tokens(uint64_t tokens_done, uint64_t warmup_tokens,
 // ─── Forward declarations ──────────────────────────────────────────────────
 void save_checkpoint(const std::string& dir,
                      const std::vector<cuda::CudaTensor>& params,
+                     const std::vector<cuda::CudaTensor>& master_params,
                      const std::vector<cuda::CudaTensor>& optimizer_m,
                      const std::vector<cuda::CudaTensor>& optimizer_v,
                      uint64_t tokens_done, int step,
                      float ema_loss_val, float ema_local_min_val, float lr_decay_val,
-                     const std::string& suffix = "");
+                     const std::string& suffix = "",
+                     bool save_optim = true);
 
-// ─── Eval-during-training: save ckpt to temp dir, run infer, print output ──
+// ─── Eval-during-training: save weights to temp dir, run infer, print output ─
 void run_eval(const std::string& ckpt_dir,
               const std::vector<cuda::CudaTensor>& params,
+              const std::vector<cuda::CudaTensor>& master_params,
               const std::vector<cuda::CudaTensor>& optimizer_m,
               const std::vector<cuda::CudaTensor>& optimizer_v,
               uint64_t tokens_done, int step,
@@ -513,10 +589,10 @@ void run_eval(const std::string& ckpt_dir,
     std::string tmp_dir = ckpt_dir + "/eval_tmp";
     fs::create_directories(tmp_dir);
 
-    // Save model weights only (no optimizer, no train_state) to temp dir
-    save_checkpoint(tmp_dir, params, optimizer_m, optimizer_v,
+    // Save model weights ONLY (save_optim = false -> skips multi-GB optimizer write!)
+    save_checkpoint(tmp_dir, params, master_params, optimizer_m, optimizer_v,
                     tokens_done, step, ema_loss_val, ema_local_min_val, lr_decay_val,
-                    "");  // no suffix → saves as ckpt_pretrain.safetensors in tmp_dir
+                    "", /*save_optim=*/false);
 
     // Write a temp config.json for the infer binary (includes SWA, dual-RoPE, QK-Norm)
     std::string cfg_path = tmp_dir + "/config_eval.json";
@@ -525,20 +601,23 @@ void run_eval(const std::string& ckpt_dir,
     std::string model_path = tmp_dir + "/ckpt_pretrain.safetensors";
     std::string vocab_path = g_vocab_dir;
 
-    // Test prompts (EN + JA only, factual NTP)
+    // 6-language factual NTP prompts (EN, JA, ID, KO, ZH, AR — 2 each)
     const char* prompts[] = {
         "The capital of Japan is",
-        "the chemical formula of water is",
-        "the largest planet in the solar system is",
-        "the currency of the United States is",
-        "the color of the sky is",
+        "The chemical formula of water is",
         "日本の首都は",
-        "地球の衛星は",
         "水の化学式は",
-        "日本の通貨は",
-        "人間の足の数は",
+        "Ibu kota Indonesia adalah",
+        "Rumus kimia air adalah",
+        "대한민국의 수도는",
+        "물의 화학식은",
+        "中国的首都是",
+        "水的化学式是",
+        "عاصمة اليابان هي",
+        "الصيغة الكيميائية للماء هي",
     };
-    const char* labels[] = {"EN","EN","EN","EN","EN","JA","JA","JA","JA","JA"};
+    const char* labels[] = {"EN","EN","JA","JA","ID","ID","KO","KO","ZH","ZH","AR","AR"};
+    constexpr int kNumEvalPrompts = (int)(sizeof(prompts) / sizeof(prompts[0]));
 
     // Everything below is accumulated into `out` so the exact same text can be
     // (a) printed to stdout as before and (b) appended to eval_log.txt, without
@@ -564,12 +643,12 @@ void run_eval(const std::string& ckpt_dir,
         EMIT("╠══════════════════════════════════════════════════════════════════╣\n");
     }
 
-    for (int i = 0; i < 10; i++) {
-        std::string cmd = g_eval_infer_bin
-            + " --model " + model_path
-            + " --config " + cfg_path
-            + " --vocab " + vocab_path
-            + " --prompt \"" + prompts[i] + "\""
+    for (int i = 0; i < kNumEvalPrompts; i++) {
+        std::string cmd = shell_quote(g_eval_infer_bin)
+            + " --model " + shell_quote(model_path)
+            + " --config " + shell_quote(cfg_path)
+            + " --vocab " + shell_quote(vocab_path)
+            + " --prompt " + shell_quote(prompts[i])
             + " --max_tokens 8 --temperature 0.8 --top_p 0.9 --rep_penalty 1.3"
             + " --show_probs --show_probs_topk 3"
             + " 2>&1";
@@ -660,7 +739,7 @@ void run_eval(const std::string& ckpt_dir,
             // under a second. Running it async would race with the next eval's
             // append. Exit status is deliberately ignored.
             std::string cmd = script
-                + " --eval_log " + log_path
+                + " --eval_log " + shell_quote(log_path)
                 + " --step " + std::to_string(step)
                 + " --tokens " + std::to_string(tokens_done);
             int rc = system(cmd.c_str());
@@ -682,11 +761,13 @@ void run_eval(const std::string& ckpt_dir,
 // ─── Checkpoint save (overwrite mode) ──────────────────────────────────────
 void save_checkpoint(const std::string& dir,
                      const std::vector<cuda::CudaTensor>& params,
+                     const std::vector<cuda::CudaTensor>& master_params,
                      const std::vector<cuda::CudaTensor>& optimizer_m,
                      const std::vector<cuda::CudaTensor>& optimizer_v,
                      uint64_t tokens_done, int step,
                      float ema_loss_val, float ema_local_min_val, float lr_decay_val,
-                     const std::string& suffix) {
+                     const std::string& suffix,
+                     bool save_optim) {
     fs::create_directories(dir);
 
     std::string model_path = dir + "/ckpt_pretrain" + suffix + ".safetensors";
@@ -739,7 +820,13 @@ void save_checkpoint(const std::string& dir,
     }
     w.finalize(model_path);
 
-    // ─── Save optimizer states (FP32: m, v, master) ────────────────────────
+    if (!save_optim) {
+        printf("[CKPT] Saved weights-only: %s (%.1f MB)\n",
+               model_path.c_str(), fs::file_size(model_path) / 1e6);
+        return;
+    }
+
+    // ─── Save optimizer states (FP32: m, v, AND FP32 master weights) ───────
     {
         SafeTensorsWriter ow;
         std::vector<std::vector<float>> optim_bufs;
@@ -757,27 +844,33 @@ void save_checkpoint(const std::string& dir,
                              {(uint32_t)t.shape[0], (uint32_t)t.shape[1]}, hbuf.data());
         };
 
-        // Embedding optimizer states
+        // Embedding optimizer states + FP32 master
         save_f32_tensor(optimizer_m[0], "m.embed");
         save_f32_tensor(optimizer_v[0], "v.embed");
+        if (master_params.size() == params.size())
+            save_f32_tensor(master_params[0], "master.embed");
 
-        // Layer optimizer states
+        // Layer optimizer states + FP32 master
         for (int l = 0; l < N_LAYERS; l++) {
             int base = ts::layer_base(l);
             for (int i = 0; i < ts::kLayerParams; i++) {
                 std::string prefix = "layer." + std::to_string(l) + "." + layer_param_names[i];
                 save_f32_tensor(optimizer_m[base + i], "m." + prefix);
                 save_f32_tensor(optimizer_v[base + i], "v." + prefix);
+                if (master_params.size() == params.size())
+                    save_f32_tensor(master_params[base + i], "master." + prefix);
             }
         }
 
-        // Final RMS optimizer states
+        // Final RMS optimizer states + FP32 master
         int frms_idx = ts::final_rms_index(N_LAYERS);
         save_f32_tensor(optimizer_m[frms_idx], "m.final_rms");
         save_f32_tensor(optimizer_v[frms_idx], "v.final_rms");
+        if (master_params.size() == params.size())
+            save_f32_tensor(master_params[frms_idx], "master.final_rms");
 
         ow.finalize(optim_path);
-        printf("[CKPT] Optimizer: %s (%.1f MB)\n",
+        printf("[CKPT] Optimizer+Master(FP32): %s (%.1f MB)\n",
                optim_path.c_str(), fs::file_size(optim_path) / 1e6);
     }
 
@@ -836,40 +929,57 @@ void save_checkpoint(const std::string& dir,
            fmt_tok(tokens_done).c_str());
 }
 
-// ─── RoPE table pre-computation ────────────────────────────────────────────
+// ─── RoPE table pre-computation (FP64 phase math for 128K accuracy) ────────
 struct RoPETables {
     std::vector<float> cos_host, sin_host;
     float *cos_dev = nullptr, *sin_dev = nullptr;
-    int max_seq, half_dim;
+    int max_seq = 0, half_dim = 0;
+
+    void destroy() {
+        const bool unloading = (cudaPeekAtLastError() == cudaErrorCudartUnloading);
+        if (!unloading) {
+            if (cos_dev) cudaFree(cos_dev);
+            if (sin_dev) cudaFree(sin_dev);
+        }
+        cos_dev = nullptr;
+        sin_dev = nullptr;
+    }
 
     void init(int max_seq_len, int d_head, float theta) {
-        if (cos_dev) { cudaFree(cos_dev); cos_dev = nullptr; }
-        if (sin_dev) { cudaFree(sin_dev); sin_dev = nullptr; }
+        destroy();
         max_seq = max_seq_len;
         half_dim = d_head / 2;
         cos_host.resize((size_t)max_seq * half_dim);
         sin_host.resize((size_t)max_seq * half_dim);
 
+        const double d_theta = (double)theta;
+        const double d_dh    = (double)d_head;
         for (int pos = 0; pos < max_seq; pos++) {
             for (int j = 0; j < half_dim; j++) {
-                float freq = (float)pos / powf(theta, 2.0f * j / d_head);
-                cos_host[(size_t)pos * half_dim + j] = cosf(freq);
-                sin_host[(size_t)pos * half_dim + j] = sinf(freq);
+                double freq = (double)pos / std::pow(d_theta, (2.0 * (double)j) / d_dh);
+                cos_host[(size_t)pos * half_dim + j] = (float)std::cos(freq);
+                sin_host[(size_t)pos * half_dim + j] = (float)std::sin(freq);
             }
         }
 
-        cudaMalloc(&cos_dev, cos_host.size() * sizeof(float));
-        cudaMalloc(&sin_dev, sin_host.size() * sizeof(float));
-        cudaMemcpy(cos_dev, cos_host.data(), cos_host.size() * sizeof(float),
-                   cudaMemcpyHostToDevice);
-        cudaMemcpy(sin_dev, sin_host.data(), sin_host.size() * sizeof(float),
-                   cudaMemcpyHostToDevice);
+        const size_t nbytes = cos_host.size() * sizeof(float);
+        cudaError_t e1 = cudaMalloc(&cos_dev, nbytes);
+        cudaError_t e2 = cudaMalloc(&sin_dev, nbytes);
+        if (e1 != cudaSuccess || e2 != cudaSuccess || !cos_dev || !sin_dev) {
+            fprintf(stderr, "[FATAL][RoPE] cudaMalloc failed (%zu bytes): %s / %s\n",
+                    nbytes, cudaGetErrorString(e1), cudaGetErrorString(e2));
+            std::abort();
+        }
+        cudaError_t c1 = cudaMemcpy(cos_dev, cos_host.data(), nbytes, cudaMemcpyHostToDevice);
+        cudaError_t c2 = cudaMemcpy(sin_dev, sin_host.data(), nbytes, cudaMemcpyHostToDevice);
+        if (c1 != cudaSuccess || c2 != cudaSuccess) {
+            fprintf(stderr, "[FATAL][RoPE] cudaMemcpy H2D failed: %s / %s\n",
+                    cudaGetErrorString(c1), cudaGetErrorString(c2));
+            std::abort();
+        }
     }
 
-    ~RoPETables() {
-        if (cos_dev) cudaFree(cos_dev);
-        if (sin_dev) cudaFree(sin_dev);
-    }
+    ~RoPETables() { destroy(); }
 };
 
 // ─── Init model parameters (Xavier/He init) ────────────────────────────────
@@ -901,20 +1011,23 @@ std::vector<cuda::CudaTensor> init_params() {
     p.push_back(make_weight(MODEL_VOCAB, D_MODEL, 0.02f));
 
     // L layers × 11 params each (wq,wk,wv,wo,w1,w2,w3,rms_attn,rms_ffn,q_norm,k_norm)
+    // Apply GPT-2/Llama residual branch scaling 1/sqrt(2*N_LAYERS) to Wo and W2
+    // so initial residual variance stays O(1) across 26+ layers.
+    const float res_scale = 1.0f / sqrtf(2.0f * (float)std::max(1, N_LAYERS));
     for (int l = 0; l < N_LAYERS; l++) {
-        float s = 1.0f / sqrtf((float)D_MODEL);
+        float s  = 1.0f / sqrtf((float)D_MODEL);
         float sf = 1.0f / sqrtf((float)FFN_DIM);
-        p.push_back(make_weight(D_MODEL, D_MODEL, s));             // Wq [D, D]
-        p.push_back(make_weight(D_MODEL, N_KV_HEADS * D_HEAD, s)); // Wk [D, KVD]
-        p.push_back(make_weight(D_MODEL, N_KV_HEADS * D_HEAD, s)); // Wv [D, KVD]
-        p.push_back(make_weight(D_MODEL, D_MODEL, s));             // Wo [D, D]
-        p.push_back(make_weight(D_MODEL, FFN_DIM, s));             // W1 gate [D, FFN]
-        p.push_back(make_weight(FFN_DIM, D_MODEL, sf));            // W2 down [FFN, D]
-        p.push_back(make_weight(D_MODEL, FFN_DIM, s));             // W3 up [D, FFN]
-        p.push_back(make_ones(D_MODEL));                           // rms_attn [D]
-        p.push_back(make_ones(D_MODEL));                           // rms_ffn [D]
-        p.push_back(make_ones(D_HEAD));                            // q_norm [DH]
-        p.push_back(make_ones(D_HEAD));                            // k_norm [DH]
+        p.push_back(make_weight(D_MODEL, D_MODEL, s));               // Wq [D, D]
+        p.push_back(make_weight(D_MODEL, N_KV_HEADS * D_HEAD, s));   // Wk [D, KVD]
+        p.push_back(make_weight(D_MODEL, N_KV_HEADS * D_HEAD, s));   // Wv [D, KVD]
+        p.push_back(make_weight(D_MODEL, D_MODEL, s * res_scale));   // Wo [D, D]
+        p.push_back(make_weight(D_MODEL, FFN_DIM, s));               // W1 linear [D, FFN]
+        p.push_back(make_weight(FFN_DIM, D_MODEL, sf * res_scale));  // W2 down [FFN, D]
+        p.push_back(make_weight(D_MODEL, FFN_DIM, s));               // W3 SiLU [D, FFN]
+        p.push_back(make_ones(D_MODEL));                             // rms_attn [D]
+        p.push_back(make_ones(D_MODEL));                             // rms_ffn [D]
+        p.push_back(make_ones(D_HEAD));                              // q_norm [DH]
+        p.push_back(make_ones(D_HEAD));                              // k_norm [DH]
     }
 
     // Final RMSNorm gamma [D]
@@ -1008,13 +1121,16 @@ int main(int argc, char** argv) {
         else if (arg == "--log_every" && i+1 < argc)  g_log_every = std::stoi(argv[++i]);
         else if (arg == "--loss_scale" && i+1 < argc) g_loss_scale = std::stof(argv[++i]);
         else if (arg == "--upload_every" && i+1 < argc) g_upload_every = std::stoi(argv[++i]);
-        else if (arg == "--upload_prep_ahead" && i+1 < argc) g_upload_prep_ahead = std::stoi(argv[++i]);
+        else if (arg == "--upload_prep_ahead" && i+1 < argc) {
+            ++i;
+            fprintf(stderr, "[WARN] --upload_prep_ahead is deprecated and ignored (uploads use instant hard-link snapshots)\n");
+        }
         else if (arg == "--upload_script" && i+1 < argc) g_upload_script = argv[++i];
         else if (arg == "--upload_on_phase_end")         g_upload_on_phase_end = true;
         else if (arg == "--no_upload_on_phase_end")      g_upload_on_phase_end = false;
         else if (arg == "--vram_probe_on_switch")        g_vram_probe_on_switch = true;
         else if (arg == "--no_vram_probe_on_switch")     g_vram_probe_on_switch = false;
-        else if (arg == "--debug_steps" && i+1 < argc) g_debug_steps = std::stoi(argv[++i]);
+        else if (arg == "--debug_steps" && i+1 < argc)   g_debug_steps = std::max(0, std::stoi(argv[++i]));
         else if (arg == "--eval_every_tokens" && i+1 < argc) g_eval_every_tokens = std::stoull(argv[++i]);
         else if (arg == "--eval_infer_bin" && i+1 < argc)   g_eval_infer_bin = argv[++i];
         else if (arg == "--resume")                   g_resume = true;
@@ -1022,12 +1138,12 @@ int main(int argc, char** argv) {
         else if (arg == "--num_gpus" && i+1 < argc)   g_num_gpus = std::stoi(argv[++i]);
         else if (arg == "--help") {
             printf("Usage: train_pretrain_cuda [options]\n");
-            printf("  --data_dir <path>         Corpus directory [data/corpus_pretrain_v8]\n");
+            printf("  --data_dir <path>         Corpus directory [data/corpus_180b_6lang]\n");
             printf("  --checkpoint_dir <path>   Checkpoint output [checkpoints]\n");
-            printf("  --arch_config <path>      Architecture JSON [built-in 492M]\n");
-            printf("  --vocab_dir <path>        Vocab directory [vocab_9]\n");
+            printf("  --arch_config <path>      Architecture JSON [built-in Tier A 1.37B]\n");
+            printf("  --vocab_dir <path>        Vocab directory [vocab_10]\n");
             printf("  --bpe <path>              BPE binary model path (optional)\n");
-            printf("  --max_tokens <N>          Token budget (supports K/M/B, e.g. 100B) [2B]\n");
+            printf("  --max_tokens <N>          Token budget (supports K/M/B, e.g. 180B) [2B]\n");
             printf("  --optimizer <name>        Optimizer: 'adamw' or 'muon' (Muon 2D + AdamW 1D/embed) [adamw]\n");
             printf("  --muon_beta <float>       Muon Nesterov momentum beta [0.95]\n");
             printf("  --muon_lr_mult <float>    Muon LR multiplier vs --lr [1.0]\n");
@@ -1053,21 +1169,40 @@ int main(int argc, char** argv) {
             printf("  --fp8                     Enable FP8 cuBLASLt GEMMs on hidden linear layers (sm_89+)\n");
             printf("  --fp8_fast_accum          Use FP8 fast_accum mode (faster, slightly lower accum precision)\n");
             printf("  --lr <float>              Peak learning rate [3e-4 light / 1.5e-4 legacy]\n");
-            printf("  --grad_clip <float>        Gradient clipping threshold [0.5]\n");
-            printf("  --loss_scale <float>      FP16 loss scale [4096] (do not set below ~1024)\n");
+            printf("  --grad_clip <float>       Gradient clipping threshold [0.5]\n");
+            printf("  --loss_scale <float>      FP16 loss scale [4096] (1.0 for BF16)\n");
             printf("  --safety <mode>           Safety: 'light', 'legacy', or 'adaptive' [light]\n");
             printf("    light  — no auto-decay, soft phase cooldown, resume-safe\n");
             printf("    legacy — full auto-decay + aggressive cooldown (original)\n");
             printf("  --save_every <N>          Checkpoint every N steps [500]\n");
+            printf("  --debug_steps <N>         Check forward NaN/Inf for first N steps [0=off]\n");
             printf("  --eval_every_tokens <N>   Run inference eval every N tokens [0=off]\n");
             printf("  --eval_infer_bin <PATH>   Path to infer binary [./build_infer/infer]\n");
             printf("  --log_every <N>           Log every N steps [10]\n");
             printf("  --resume                  Resume from checkpoint\n");
             printf("  --ddp                     Enable multi-GPU DDP (NCCL)\n");
-            printf("  --num_gpus <N>            Number of GPUs for DDP [2]\n");
+            printf("  --num_gpus <N>            Number of GPUs for DDP [0=auto]\n");
             return 0;
         }
+        else {
+            fprintf(stderr, "[ERR] Unknown or incomplete CLI argument: '%s' (run with --help)\n", arg.c_str());
+            return 1;
+        }
     }
+
+    // Validate positive CLI numeric parameters before any GPU initialization
+    if (g_batch_size <= 0 || g_max_seq <= 1 || g_grad_accum <= 0 ||
+        g_save_every <= 0 || g_log_every <= 0 || g_max_tokens == 0 ||
+        !std::isfinite(g_lr) || g_lr <= 0.0f ||
+        !std::isfinite(g_loss_scale) || g_loss_scale < 1.0f ||
+        !std::isfinite(g_grad_clip) || g_grad_clip < 0.0f) {
+        fprintf(stderr, "[ERR] Invalid CLI parameters: batch_size=%d seq=%d grad_accum=%d "
+                        "save_every=%d log_every=%d max_tokens=%llu lr=%g loss_scale=%g grad_clip=%g\n",
+                g_batch_size, g_max_seq, g_grad_accum, g_save_every, g_log_every,
+                (unsigned long long)g_max_tokens, g_lr, g_loss_scale, g_grad_clip);
+        return 1;
+    }
+    if (g_debug_steps > 0) ts::g_debug_fwd_count = g_debug_steps;
 
     // ─── Init CUDA ─────────────────────────────────────────────────────────
     // Architecture must be resolved before any tensor is sized.
@@ -1081,16 +1216,23 @@ int main(int argc, char** argv) {
         return 1;
     }
 
-    // Auto-detect GPU count if not specified
-    if (g_use_ddp && g_num_gpus == 0) {
-        cudaGetDeviceCount(&g_num_gpus);
-        if (g_num_gpus < 2) {
-            printf("[DDP] Only %d GPU detected — disabling DDP, running single GPU\n", g_num_gpus);
-            g_use_ddp = false;
-            g_num_gpus = 1;
-        } else {
-            printf("[DDP] Auto-detected %d GPUs\n", g_num_gpus);
+    // Auto-detect GPU count WITHOUT calling CUDA runtime (fork() after CUDA init is UB!)
+    if (g_use_ddp) {
+#ifndef USE_DDP
+        fprintf(stderr, "[ERR] --ddp requested, but binary was built without USE_DDP (NCCL). Rebuild with -DUSE_DDP=ON.\n");
+        return 1;
+#else
+        if (g_num_gpus <= 0) {
+            g_num_gpus = detect_num_gpus_pre_fork();
+            if (g_num_gpus < 2) {
+                printf("[DDP] Only %d GPU detected (pre-fork) — disabling DDP, running single GPU\n", g_num_gpus);
+                g_use_ddp = false;
+                g_num_gpus = 1;
+            } else {
+                printf("[DDP] Auto-detected %d GPUs (pre-fork, CUDA runtime untouched)\n", g_num_gpus);
+            }
         }
+#endif
     }
     if (!g_use_ddp) g_num_gpus = 1;
 
@@ -1146,7 +1288,7 @@ int main(int argc, char** argv) {
            g_optimizer.c_str(), g_use_ddp ? "ON " : "OFF");
     printf("║  Tokens: %-10s | Batch: %-3d | Seq: %-4d            ║\n",
            fmt_tok(g_max_tokens).c_str(), g_batch_size, g_max_seq);
-printf("║  Safety: %-7s | LR: %-8.1e                             ║\n",
+    printf("║  Safety: %-7s | LR: %-8.1e                             ║\n",
            safety_mode_name(g_safety), g_lr);
     printf("║  Grad clip: %-5.1f                                       ║\n",
            g_grad_clip);
@@ -1154,14 +1296,6 @@ printf("║  Safety: %-7s | LR: %-8.1e                             ║\n",
         printf("║  Eval: every %s tokens                                  ║\n",
                fmt_tok(g_eval_every_tokens).c_str());
     printf("╚══════════════════════════════════════════════════════════╝\n\n");
-
-    // Init eval milestone
-    if (g_eval_every_tokens > 0) {
-        g_next_eval_tokens = g_eval_every_tokens;
-        // If resuming past a milestone, skip to next one
-        while (g_next_eval_tokens <= g_tokens_processed)
-            g_next_eval_tokens += g_eval_every_tokens;
-    }
 
     // ─── Load tokenizer ────────────────────────────────────────────────────
     BPEEncoder tok;
@@ -1302,81 +1436,96 @@ printf("║  Safety: %-7s | LR: %-8.1e                             ║\n",
         std::string state_path = g_checkpoint_dir + "/train_state.txt";
         if (fs::exists(ckpt_path)) {
             printf("[RESUME] Loading: %s\n", ckpt_path.c_str());
-            SafeTensorsLoader loader(ckpt_path);
+            try {
+                SafeTensorsLoader loader(ckpt_path);
 
-            // Load embedding
-            std::vector<act_t> buf(params[0].numel());
-            loader.read_into_act("embed.weight", buf.data());
-            cudaMemcpy(params[0].data, buf.data(), params[0].nbytes, cudaMemcpyHostToDevice);
-
-            // Load layers
-            const char* layer_names[ts::kLayerParams] = {
-                "wq","wk","wv","wo","w1","w2","w3","rms_attn","rms_ffn","q_norm","k_norm"
-            };
-            for (int l = 0; l < N_LAYERS; l++) {
-                int base = ts::layer_base(l);
-                for (int n = 0; n < ts::kLayerParams; n++) {
-                    std::string tname = "layer." + std::to_string(l) + "." + layer_names[n] + ".weight";
-                    auto& p = params[base + n];
-                    if (n >= 9 && !loader.has_tensor(tname)) {
-                        // Backward-compatible with pre-QK-Norm checkpoints: keep ones init
-                        continue;
+                auto verify_and_load_param = [&](cuda::CudaTensor& t, const std::string& name) {
+                    const TensorDesc& td = loader.tensor(name);
+                    if (td.numel() != t.numel()) {
+                        throw std::runtime_error("Shape/numel mismatch on '" + name +
+                                                 "': ckpt=" + std::to_string(td.numel()) +
+                                                 " vs model=" + std::to_string(t.numel()));
                     }
-                    std::vector<act_t> pbuf(p.numel());
-                    loader.read_into_act(tname, pbuf.data());
-                    cudaMemcpy(p.data, pbuf.data(), p.nbytes, cudaMemcpyHostToDevice);
-                }
-            }
-
-            // Load final RMS
-            auto& frms = params[ts::final_rms_index(N_LAYERS)];
-            std::vector<act_t> frms_buf(frms.numel());
-            loader.read_into_act("final_rms.weight", frms_buf.data());
-            cudaMemcpy(frms.data, frms_buf.data(), frms.nbytes, cudaMemcpyHostToDevice);
-
-            // Restore FP32 master weights
-            for (size_t i = 0; i < params.size(); i++) {
-                master_params[i] = cuda::astype(params[i], cuda::DType::F32);
-            }
-
-            // ─── Load optimizer states if available ─────────────────────────
-            std::string optim_path = g_checkpoint_dir + "/ckpt_optim.safetensors";
-            if (fs::exists(optim_path)) {
-                printf("[RESUME] Loading optimizer: %s\n", optim_path.c_str());
-                SafeTensorsLoader opt_loader(optim_path);
-
-                auto load_f32_tensor = [&](cuda::CudaTensor& t, const std::string& name) {
-                    if (!t.data || t.numel() == 0 || !opt_loader.has_tensor(name)) return;
-                    std::vector<float> hbuf(t.numel());
-                    opt_loader.read_into_f32(name, hbuf.data());
-                    cudaMemcpy(t.data, hbuf.data(), t.numel() * sizeof(float), cudaMemcpyHostToDevice);
+                    std::vector<act_t> pbuf(t.numel());
+                    loader.read_into_act(name, pbuf.data(), t.numel());
+                    cudaMemcpy(t.data, pbuf.data(), t.nbytes, cudaMemcpyHostToDevice);
                 };
 
-                // Embedding
-                load_f32_tensor(adamw_m[0], "m.embed");
-                load_f32_tensor(adamw_v[0], "v.embed");
+                // Load embedding
+                verify_and_load_param(params[0], "embed.weight");
 
-                // Layers
+                // Load layers
+                const char* layer_names[ts::kLayerParams] = {
+                    "wq","wk","wv","wo","w1","w2","w3","rms_attn","rms_ffn","q_norm","k_norm"
+                };
                 for (int l = 0; l < N_LAYERS; l++) {
                     int base = ts::layer_base(l);
-                    for (int i = 0; i < ts::kLayerParams; i++) {
-                        std::string prefix = "layer." + std::to_string(l) + "." + layer_names[i];
-                        load_f32_tensor(adamw_m[base + i], "m." + prefix);
-                        load_f32_tensor(adamw_v[base + i], "v." + prefix);
+                    for (int n = 0; n < ts::kLayerParams; n++) {
+                        std::string tname = "layer." + std::to_string(l) + "." + layer_names[n] + ".weight";
+                        if (n >= 9 && !loader.has_tensor(tname)) {
+                            // Backward-compatible with pre-QK-Norm checkpoints: keep ones init
+                            continue;
+                        }
+                        verify_and_load_param(params[base + n], tname);
                     }
                 }
 
-                // Final RMS
-                int frms_idx = ts::final_rms_index(N_LAYERS);
-                load_f32_tensor(adamw_m[frms_idx], "m.final_rms");
-                load_f32_tensor(adamw_v[frms_idx], "v.final_rms");
+                // Load final RMS
+                verify_and_load_param(params[ts::final_rms_index(N_LAYERS)], "final_rms.weight");
 
-                // Also load master weights from model (FP32 precision preserved)
-                // The master_params were already set from FP16→FP32 above,
-                // but if optimizer file exists, training was proper so FP16 cast is fine
-                printf("[RESUME] Optimizer states restored (%zu tensors)\n", adamw_m.size() * 2);
-            } else {
-                printf("[RESUME] No optimizer checkpoint — cold start (m=0, v=0)\n");
+                // Default FP32 master weights from loaded BF16/FP16 params (overridden below
+                // if ckpt_optim.safetensors contains full-precision FP32 master.* tensors)
+                for (size_t i = 0; i < params.size(); i++) {
+                    master_params[i] = cuda::astype(params[i], cuda::DType::F32);
+                }
+
+                // ─── Load optimizer states + FP32 master weights if available ───
+                std::string optim_path = g_checkpoint_dir + "/ckpt_optim.safetensors";
+                if (fs::exists(optim_path)) {
+                    printf("[RESUME] Loading optimizer: %s\n", optim_path.c_str());
+                    SafeTensorsLoader opt_loader(optim_path);
+                    size_t restored_opt = 0, restored_master = 0;
+
+                    auto load_f32_tensor = [&](cuda::CudaTensor& t, const std::string& name, size_t& counter) {
+                        if (!t.data || t.numel() == 0 || !opt_loader.has_tensor(name)) return;
+                        std::vector<float> hbuf(t.numel());
+                        opt_loader.read_into_f32(name, hbuf.data(), t.numel());
+                        cudaMemcpy(t.data, hbuf.data(), t.numel() * sizeof(float), cudaMemcpyHostToDevice);
+                        counter++;
+                    };
+
+                    // Embedding
+                    load_f32_tensor(adamw_m[0], "m.embed", restored_opt);
+                    load_f32_tensor(adamw_v[0], "v.embed", restored_opt);
+                    load_f32_tensor(master_params[0], "master.embed", restored_master);
+
+                    // Layers
+                    for (int l = 0; l < N_LAYERS; l++) {
+                        int base = ts::layer_base(l);
+                        for (int i = 0; i < ts::kLayerParams; i++) {
+                            std::string prefix = "layer." + std::to_string(l) + "." + layer_names[i];
+                            load_f32_tensor(adamw_m[base + i], "m." + prefix, restored_opt);
+                            load_f32_tensor(adamw_v[base + i], "v." + prefix, restored_opt);
+                            load_f32_tensor(master_params[base + i], "master." + prefix, restored_master);
+                        }
+                    }
+
+                    // Final RMS
+                    int frms_idx = ts::final_rms_index(N_LAYERS);
+                    load_f32_tensor(adamw_m[frms_idx], "m.final_rms", restored_opt);
+                    load_f32_tensor(adamw_v[frms_idx], "v.final_rms", restored_opt);
+                    load_f32_tensor(master_params[frms_idx], "master.final_rms", restored_master);
+
+                    printf("[RESUME] Restored %zu optimizer tensors + %zu FP32 master tensors%s\n",
+                           restored_opt, restored_master,
+                           restored_master == 0 ? " (legacy ckpt: master rebuilt from weights)" : "");
+                } else {
+                    printf("[RESUME] No optimizer checkpoint — cold start (m=0, v=0)\n");
+                }
+            } catch (const std::exception& e) {
+                fprintf(stderr, "[ERR][RESUME] Failed to load checkpoint (%s): %s\n",
+                        ckpt_path.c_str(), e.what());
+                return 1;
             }
 
             // Restore training state
@@ -1534,12 +1683,23 @@ printf("║  Safety: %-7s | LR: %-8.1e                             ║\n",
     // inside the if (g_resume) block above.
     if (!g_resume) phase_switch_step = start_step - 1'000'000;
 
+    // Init eval milestone AFTER --resume restores g_tokens_processed (avoids spurious step-1 eval!)
+    if (g_eval_every_tokens > 0) {
+        g_next_eval_tokens = ((g_tokens_processed / g_eval_every_tokens) + 1) * g_eval_every_tokens;
+        printf("[EVAL] Next eval milestone at %s tokens\n", fmt_tok(g_next_eval_tokens).c_str());
+    }
+
     // Sync curriculum phases & initial seq_len/RoPE-theta BEFORE building RoPE tables and PretrainDataset!
-    if (!g_curriculum_spec.empty() && !g_max_tokens_explicit) {
+    if (!g_curriculum_spec.empty()) {
         auto tmp_phases = compute_phases(g_max_tokens);
         uint64_t sum_tok = 0;
         for (const auto& p : tmp_phases) sum_tok += p.tokens;
-        if (sum_tok > 0) g_max_tokens = sum_tok;
+        if (!g_max_tokens_explicit && sum_tok > 0) {
+            g_max_tokens = sum_tok;
+        } else if (g_max_tokens_explicit && sum_tok > 0 && g_max_tokens < sum_tok) {
+            printf("[WARN][CURRICULUM] --max_tokens (%s) < sum of curriculum phases (%s); later phases will be truncated!\n",
+                   fmt_tok(g_max_tokens).c_str(), fmt_tok(sum_tok).c_str());
+        }
     }
     auto phases = compute_phases(g_max_tokens);
     {
@@ -1580,24 +1740,12 @@ printf("║  Safety: %-7s | LR: %-8.1e                             ║\n",
     ds_cfg.corpus_root = g_data_dir;
     ds_cfg.seq_len = g_max_seq;
     ds_cfg.batch_size = g_batch_size;
-    // Dataset RNG seed. This MUST advance with training progress.
-    //
-    // PretrainDataset seeds its RNG once in the constructor (rng_(cfg.seed)),
-    // and that RNG picks both the file and the random byte offset for every
-    // shard. train_state.txt does not persist any dataset position, so a
-    // hardcoded seed meant every --resume replayed the exact same file/offset
-    // sequence from the beginning. Symptom: identical prefetch lines across
-    // sessions ("wiki_ja.txt lines=24196" twice) and a loss that dropped ~200x
-    // faster than the token budget allows — memorisation, not learning.
-    //
-    // Deriving the seed from g_tokens_processed (already restored from the
-    // checkpoint at this point — see the resume block above) gives each
-    // session a different data stream at zero cost, with no train_state.txt
-    // format change and no loss of checkpoint compatibility.
-    //
-    // The *1000 stride leaves room for the rank offset below without any
-    // (tokens, rank) pair ever colliding with another.
-    ds_cfg.seed = 42 + (g_tokens_processed / 1000000) * 1000;
+    ds_cfg.bos_id = (uint32_t)tok_bos;
+    ds_cfg.eos_id = (uint32_t)tok_eos;
+    // Dataset RNG seed advances with BOTH tokens and step so resuming inside
+    // the same 1M-token window still advances to a fresh data stream.
+    ds_cfg.seed = 42ULL + (g_tokens_processed / 1000000ULL) * 100003ULL
+                + (uint64_t)start_step * 997ULL;
 #ifdef USE_DDP
     // Each DDP rank reads a different data stream (otherwise both GPUs train on
     // identical batches, wasting the second GPU).
@@ -1718,6 +1866,7 @@ printf("║  Safety: %-7s | LR: %-8.1e                             ║\n",
     dims.global_attn_every = GLOBAL_ATTN_EVERY;
     dims.rope_cos_local = rope_local.cos_dev;
     dims.rope_sin_local = rope_local.sin_dev;
+    dims.rope_max_pos   = MAX_SEQ_LEN;
     dims.use_fp8        = g_use_fp8;
     dims.fp8_fast_accum = g_fp8_fast_accum;
 
@@ -1781,14 +1930,6 @@ printf("║  Safety: %-7s | LR: %-8.1e                             ║\n",
         cuda::arena.init_auto(0.75f);
     }
 
-    // Pre-allocate gradient clipping scalar (avoid per-step cudaMalloc)
-    float* d_norm_sq = nullptr;
-    cudaMalloc(&d_norm_sq, sizeof(float));
-    // Non-finite gradient counters for the dynamic loss scaler.
-    unsigned int* d_nan_cnt = nullptr;
-    unsigned int* d_inf_cnt = nullptr;
-    cudaMalloc(&d_nan_cnt, sizeof(unsigned int));
-    cudaMalloc(&d_inf_cnt, sizeof(unsigned int));
     int clean_steps = 0;
 
     auto decide_grad_ckpt = [&](int B_cur, int S_cur) -> bool {
@@ -1805,8 +1946,8 @@ printf("║  Safety: %-7s | LR: %-8.1e                             ║\n",
 
     // Live GPU VRAM feasibility probe before escalating to a longer context size
     // (e.g., 32K -> 64K or 64K -> 128K). Combines exact analytical activation +
-    // workspace budgeting with a real cudaMalloc overflow probe so OOM triggers a
-    // clean graceful stop AFTER the previous phase checkpoint is safely uploaded.
+    // backward scratch + workspace budgeting with a real cudaMalloc overflow probe
+    // so OOM triggers a clean graceful stop AFTER the previous phase checkpoint is uploaded.
     auto probe_vram_for_context = [&](int next_B, int next_S, bool next_grad_ckpt) -> bool {
         cuda::arena.reset();
         cuda::sync_compute();
@@ -1825,16 +1966,26 @@ printf("║  Safety: %-7s | LR: %-8.1e                             ║\n",
         const size_t ce_chunk = (g_ce_chunk_size > 0)
             ? std::min<size_t>(bs, (size_t)g_ce_chunk_size)
             : bs;
-        const size_t ce_bytes = 2ULL * ce_chunk * (size_t)VOCAB_SIZE * 2ULL;
+        // Chunked LM-head logits + d_logits + dx_final + token/target/mask/doc/pos buffers
+        const size_t ce_bytes = 2ULL * ce_chunk * (size_t)MODEL_VOCAB * sizeof(act_t)
+                              + bs * (size_t)D_MODEL * sizeof(act_t)
+                              + bs * 5ULL * sizeof(int);
+        // One layer forward activations + LSE (FP32) + FlashAttn bwd d_D (FP32) + FP32 rsqrt stats
         const size_t one_layer_bytes = bs * (
-            12ULL * (size_t)D_MODEL + 6ULL * kv_dim + 8ULL * (size_t)FFN_DIM
-            + 8ULL * (size_t)N_Q_HEADS + 4ULL * (size_t)N_KV_HEADS
-        ) * 2ULL;
+            (12ULL * (size_t)D_MODEL + 6ULL * kv_dim + 8ULL * (size_t)FFN_DIM) * sizeof(act_t)
+            + (2ULL * (size_t)N_Q_HEADS + (size_t)N_KV_HEADS + 4ULL) * sizeof(float)
+        );
+        // Reusable per-layer backward scratch (d_ff, d_gate, d_up, dn_buf, dQ/dK/dV, dQ_pre/dK_pre, dx)
+        const size_t bwd_scratch_bytes = bs * (
+            3ULL * (size_t)FFN_DIM + 2ULL * (size_t)D_MODEL
+            + 2ULL * (size_t)D_MODEL + 3ULL * kv_dim
+        ) * sizeof(act_t);
         const size_t ckpt_saved_bytes = next_grad_ckpt
-            ? ((size_t)N_LAYERS * bs * (size_t)D_MODEL * 2ULL)
+            ? ((size_t)N_LAYERS * bs * (size_t)D_MODEL * sizeof(act_t))
             : ((size_t)N_LAYERS * one_layer_bytes);
-        const size_t workspace_margin = 256ULL << 20; // 256 MiB cuBLAS/FlashAttn safety margin
-        const size_t est_needed = ckpt_saved_bytes + std::max(one_layer_bytes, ce_bytes) + workspace_margin;
+        const size_t workspace_margin = 512ULL << 20; // 512 MiB cuBLAS/FlashAttn/arena-alignment margin
+        const size_t est_needed = ckpt_saved_bytes + bwd_scratch_bytes
+                                + std::max(one_layer_bytes, ce_bytes) + workspace_margin;
         const size_t arena_cap  = cuda::arena.capacity_;
         const size_t avail_bytes = arena_cap + free_bytes;
 
@@ -1912,19 +2063,41 @@ printf("║  Safety: %-7s | LR: %-8.1e                             ║\n",
                 if (!g_use_ddp || cuda::ddp::is_main()) {
 #endif
                     const std::string tag = "_seq" + std::to_string(prev_seq);
-                    save_checkpoint(g_checkpoint_dir, params, adamw_m, adamw_v,
+                    save_checkpoint(g_checkpoint_dir, params, master_params, adamw_m, adamw_v,
                                     g_tokens_processed, step,
                                     ema_loss, ema_local_min, lr_decay_factor, tag);
-                    save_checkpoint(g_checkpoint_dir, params, adamw_m, adamw_v,
+                    save_checkpoint(g_checkpoint_dir, params, master_params, adamw_m, adamw_v,
                                     g_tokens_processed, step,
                                     ema_loss, ema_local_min, lr_decay_factor);
+
+                    // Run 6-language x multi-domain NTP phase benchmark & upload result!
+                    {
+                        std::string phase_cfg = g_checkpoint_dir + "/config_phase_seq" + std::to_string(prev_seq) + ".json";
+                        g_arch.save(phase_cfg);
+                        std::string phase_model = g_checkpoint_dir + "/ckpt_pretrain" + tag + ".safetensors";
+                        std::string ntp_cmd = "python3 scripts/eval_ntp_phase.py"
+                            " --model " + shell_quote(phase_model)
+                            + " --config " + shell_quote(phase_cfg)
+                            + " --vocab " + shell_quote(g_vocab_dir)
+                            + " --infer_bin " + shell_quote(g_eval_infer_bin)
+                            + " --seq " + std::to_string(prev_seq)
+                            + " --step " + std::to_string(step)
+                            + " --tokens " + std::to_string(g_tokens_processed)
+                            + " --ckpt_dir " + shell_quote(g_checkpoint_dir)
+                            + (g_upload_on_phase_end ? " --upload" : "");
+                        printf("[PHASE-GATE] Running 6-lang x multi-domain NTP benchmark for seq=%d...\n", prev_seq);
+                        fflush(stdout);
+                        int nrc = system(ntp_cmd.c_str());
+                        printf("[PHASE-GATE] NTP benchmark finished (rc=%d).\n", nrc);
+                        fflush(stdout);
+                    }
 
                     if (g_upload_on_phase_end && !guard_stopping()) {
                         std::string script = g_upload_script.empty()
                             ? "python3 scripts/upload_gdrive.py"
                             : g_upload_script;
                         std::string cmd = script
-                            + " --ckpt_dir " + g_checkpoint_dir
+                            + " --ckpt_dir " + shell_quote(g_checkpoint_dir)
                             + " --step " + std::to_string(step)
                             + " --tokens " + std::to_string(g_tokens_processed)
                             + " --stage pretrain_seq" + std::to_string(prev_seq)
@@ -2155,7 +2328,7 @@ printf("║  Safety: %-7s | LR: %-8.1e                             ║\n",
                         ? "python3 scripts/upload_gdrive.py"
                         : g_upload_script;
                     std::string cmd = script
-                        + " --ckpt_dir " + g_checkpoint_dir
+                        + " --ckpt_dir " + shell_quote(g_checkpoint_dir)
                         + " --step " + std::to_string(step)
                         + " --tokens " + std::to_string(g_tokens_processed)
                         + " --zip";
@@ -2227,7 +2400,17 @@ printf("║  Safety: %-7s | LR: %-8.1e                             ║\n",
             actual_micros++;
         } // end micro-batch accumulation loop
 
-        if (actual_micros == 0) break;
+        // Synchronize EOF / zero-micros across DDP ranks so no rank breaks early
+        // while another enters an NCCL collective (prevents permanent NCCL deadlock).
+        bool any_zero_micros = (actual_micros == 0);
+        bool any_eof         = dataset_eof || any_zero_micros;
+#ifdef USE_DDP
+        if (g_use_ddp) {
+            any_zero_micros = cuda::ddp::allreduce_scalar_max(any_zero_micros ? 1.0f : 0.0f) > 0.5f;
+            any_eof         = cuda::ddp::allreduce_scalar_max(any_eof         ? 1.0f : 0.0f) > 0.5f;
+        }
+#endif
+        if (any_zero_micros) break;
 
         // Convert accumulated FP32 weight-tied embedding gradients -> FP16 once per global step
         launch_f32_to_f16((float*)grads.embed_accum.data, (act_t*)grads.d_embed.data,
@@ -2397,7 +2580,7 @@ printf("║  Safety: %-7s | LR: %-8.1e                             ║\n",
                 float global_norm = 0.0f;
                 unsigned int h_nan = 0, h_inf = 0;
                 opt_wait_stats(global_norm, h_nan, h_inf);
-                if ((h_nan + h_inf) > 0u) {
+                if (h_nan > 0u || h_inf > 0u) {
                     float old_scale = g_loss_scale;
 #ifndef USE_BF16
                     if (g_loss_scale > 1.0f)
@@ -2429,7 +2612,7 @@ printf("║  Safety: %-7s | LR: %-8.1e                             ║\n",
                 unsigned int h_nan = 0, h_inf = 0;
                 opt_wait_stats(global_norm, h_nan, h_inf);
 
-                bool overflow = (h_nan + h_inf) > 0u;
+                bool overflow = (h_nan > 0u || h_inf > 0u || !std::isfinite(global_norm));
 #ifdef USE_DDP
                 if (g_use_ddp)
                     overflow = cuda::ddp::allreduce_scalar_max(overflow ? 1.0f : 0.0f) > 0.5f;
@@ -2524,7 +2707,7 @@ printf("║  Safety: %-7s | LR: %-8.1e                             ║\n",
         // DDP: each GPU processes actual_micros * B samples, total = actual_micros * B * S * world_size
         g_tokens_processed += (uint64_t)actual_micros * (uint64_t)B * (uint64_t)S * (uint64_t)effective_world;
         step++;
-        if (dataset_eof) break;
+        if (any_eof) break;
 
         // ─── EVAL MILESTONE CHECK ──────────────────────────────────────────
         if (g_eval_every_tokens > 0 && g_tokens_processed >= g_next_eval_tokens) {
@@ -2532,7 +2715,7 @@ printf("║  Safety: %-7s | LR: %-8.1e                             ║\n",
             if (!g_use_ddp || cuda::ddp::is_main())
 #endif
             {
-                run_eval(g_checkpoint_dir, params, adamw_m, adamw_v,
+                run_eval(g_checkpoint_dir, params, master_params, adamw_m, adamw_v,
                          g_tokens_processed, step,
                          ema_loss, ema_local_min, lr_decay_factor,
                          running_loss / std::max(running_count, 1),
@@ -2579,13 +2762,13 @@ printf("║  Safety: %-7s | LR: %-8.1e                             ║\n",
 
             printf("[S%d] step=%-7d seq=%d ga=%d ckpt=%d %s %.2f%% | tok=%s/%s | "
                    "loss=%.4f ema=%.4f gnorm=%.2f decay=%.2f lr=%.2e %s tok/s %.1fs/step elapsed=%s ETA %s | "
-                   "RAM %.1fGB VRAM %.1fGB GPU(proc) %d%% GPU(sys) %d%%\n",
+                   "RAM %.1fGB VRAM %.1fGB GPU %d%%\n",
                    g_current_phase + 1, step, S, actual_micros, use_grad_ckpt ? 1 : 0,
                    fmt_bar(frac).c_str(), frac * 100.0,
                    fmt_tok2(g_tokens_processed).c_str(), fmt_tok_short(g_max_tokens).c_str(),
                    avg_loss, ema_loss, last_grad_norm, lr_decay_factor, lr, tps, s_per_step,
                    fmt_dur(elapsed).c_str(), fmt_dur(eta).c_str(),
-                   ram_gb, vram_gb, stats.gpu_util_pct, stats.gpu_util_pct);
+                   ram_gb, vram_gb, stats.gpu_util_pct);
 
             running_loss = 0.0f;
             running_count = 0;
@@ -2604,27 +2787,31 @@ printf("║  Safety: %-7s | LR: %-8.1e                             ║\n",
 #ifdef USE_DDP
             if (!g_use_ddp || cuda::ddp::is_main())
 #endif
-            save_checkpoint(g_checkpoint_dir, params, adamw_m, adamw_v,
+            save_checkpoint(g_checkpoint_dir, params, master_params, adamw_m, adamw_v,
                            g_tokens_processed, step,
                            ema_loss, ema_local_min, lr_decay_factor);
 
-            // ─── UPLOAD TO GOOGLE DRIVE (simple: snapshot+compress+upload) ──
+            // ─── UPLOAD TO GOOGLE DRIVE (hard-link snapshot prevents overwrite race) ──
             if (!g_stop_requested && !guard_stopping() &&
                 (timed_upload || (upload_interval_sec == 0 && g_upload_every > 0 && step % g_upload_every == 0))) {
                 last_periodic_upload = Clock::now();
 #ifdef USE_DDP
                 if (!g_use_ddp || cuda::ddp::is_main()) {
 #endif
+                std::string snap_dir = make_upload_snapshot(g_checkpoint_dir, step);
                 std::string script = g_upload_script.empty()
                     ? "python3 scripts/upload_gdrive.py"
                     : g_upload_script;
-                std::string cmd = script
-                    + " --ckpt_dir " + g_checkpoint_dir
+                std::string upload_cmd = script
+                    + " --ckpt_dir " + shell_quote(snap_dir)
                     + " --step " + std::to_string(step)
                     + " --tokens " + std::to_string(g_tokens_processed)
-                    + " --zip"
-                    + " &";  // async — ~70s total, won't block training
-                printf("[UPLOAD] Triggering upload (step=%d)...\n", step);
+                    + " --zip";
+                std::string cmd = (snap_dir != g_checkpoint_dir)
+                    ? ("(" + upload_cmd + "; rm -rf " + shell_quote(snap_dir) + ") &")
+                    : (upload_cmd + " &");
+                printf("[UPLOAD] Triggering upload from snapshot %s (step=%d)...\n",
+                       snap_dir.c_str(), step);
                 (void)system(cmd.c_str());
 #ifdef USE_DDP
                 }
@@ -2637,15 +2824,44 @@ printf("║  Safety: %-7s | LR: %-8.1e                             ║\n",
 #ifdef USE_DDP
     if (!g_use_ddp || cuda::ddp::is_main())
 #endif
-    save_checkpoint(g_checkpoint_dir, params, adamw_m, adamw_v,
+    save_checkpoint(g_checkpoint_dir, params, master_params, adamw_m, adamw_v,
                    g_tokens_processed, step,
                    ema_loss, ema_local_min, lr_decay_factor, "_final");
     printf("\n[DONE] Training complete. %s tokens in %d steps.\n",
            fmt_tok(g_tokens_processed).c_str(), step);
     cuda::arena.print_stats();
 
-    // ─── Final upload to Google Drive ─────────────────────────────────────
+    const bool final_upload_enabled =
+        g_upload_on_phase_end || g_upload_every > 0 || upload_interval_sec > 0 || !g_upload_script.empty();
+
+    // ─── Final 6-lang x multi-domain NTP phase benchmark (e.g. 128K) ──────
     if (!guard_stopping() && !uploaded_at_phase_stop) {
+#ifdef USE_DDP
+        if (!g_use_ddp || cuda::ddp::is_main()) {
+#endif
+        std::string final_cfg = g_checkpoint_dir + "/config_phase_final.json";
+        g_arch.save(final_cfg);
+        std::string final_model = g_checkpoint_dir + "/ckpt_pretrain_final.safetensors";
+        std::string ntp_cmd = "python3 scripts/eval_ntp_phase.py"
+            " --model " + shell_quote(final_model)
+            + " --config " + shell_quote(final_cfg)
+            + " --vocab " + shell_quote(g_vocab_dir)
+            + " --infer_bin " + shell_quote(g_eval_infer_bin)
+            + " --seq " + std::to_string(g_max_seq)
+            + " --step " + std::to_string(step)
+            + " --tokens " + std::to_string(g_tokens_processed)
+            + " --ckpt_dir " + shell_quote(g_checkpoint_dir)
+            + (final_upload_enabled ? " --upload" : "");
+        printf("[FINAL-EVAL] Running 6-lang x multi-domain NTP benchmark (seq=%d)...\n", g_max_seq);
+        fflush(stdout);
+        (void)system(ntp_cmd.c_str());
+#ifdef USE_DDP
+        }
+#endif
+    }
+
+    // ─── Final upload to Google Drive ─────────────────────────────────────
+    if (final_upload_enabled && !guard_stopping() && !uploaded_at_phase_stop) {
 #ifdef USE_DDP
         if (!g_use_ddp || cuda::ddp::is_main()) {
 #endif
@@ -2653,7 +2869,7 @@ printf("║  Safety: %-7s | LR: %-8.1e                             ║\n",
             ? "python3 scripts/upload_gdrive.py"
             : g_upload_script;
         std::string cmd = script
-            + " --ckpt_dir " + g_checkpoint_dir
+            + " --ckpt_dir " + shell_quote(g_checkpoint_dir)
             + " --step " + std::to_string(step)
             + " --tokens " + std::to_string(g_tokens_processed)
             + " --stage pretrain --zip";
@@ -2664,12 +2880,21 @@ printf("║  Safety: %-7s | LR: %-8.1e                             ║\n",
 #endif
     }
 
-    cudaFree(d_norm_sq);
-    cudaFree(d_nan_cnt);
-    cudaFree(d_inf_cnt);
+    // Explicit deterministic GPU teardown before static destructor phase
+    mt_opt.destroy();
+    muon_opt.destroy();
+    grads = ts::Grads{};
+    adamw_v.clear();
+    adamw_m.clear();
+    master_params.clear();
+    params.clear();
+    rope_local.destroy();
+    rope.destroy();
+    cuda::arena.destroy();
 #ifdef USE_DDP
     if (g_use_ddp) cuda::ddp::shutdown();
 #endif
     cuda::nvml_shutdown();
+    cuda::ctx.destroy();
     return 0;
 }

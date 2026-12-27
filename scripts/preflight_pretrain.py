@@ -13,6 +13,7 @@ Exit code 0 = safe to train, 1 = at least one check failed.
 """
 
 import argparse
+import json
 import struct
 import sys
 from pathlib import Path
@@ -21,13 +22,23 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "scripts"))
 
 DOC_SEP = "<|endoftext|>"
-BUCKETS = ("english", "japanese", "code", "math", "mixed")
-# Measured with vocab_7 over real corpus samples; keep in sync with
-# scripts/build_pretrain_corpus.py.
-BYTES_PER_TOKEN = {"english": 3.84, "japanese": 3.69, "code": 3.06, "math": 3.49,
-                   "mixed": 3.78}
-TARGET_SHARE = {"english": 0.27, "japanese": 0.30, "code": 0.19, "math": 0.15,
-                "mixed": 0.09}
+BUCKETS_5 = ("english", "japanese", "code", "math", "mixed")
+BUCKETS_9 = ("english", "indonesian", "chinese", "japanese", "korean", "arabic", "code", "math", "mixed")
+BUCKETS = BUCKETS_9
+# Measured with vocab_10 (98,304) over real corpus samples; keep in sync with pretrain_dataset.h
+BYTES_PER_TOKEN = {
+    "english": 3.643, "indonesian": 4.168, "chinese": 2.849,
+    "japanese": 3.752, "korean": 3.426, "arabic": 3.244,
+    "code": 3.040, "math": 3.562, "mixed": 3.500,
+}
+TARGET_SHARE_5 = {"english": 0.27, "japanese": 0.30, "code": 0.19, "math": 0.15, "mixed": 0.09}
+# Fertility-adjusted 9-bucket Tier A 1.37B shares (AR > KO > JA > ZH > ID > EN)
+TARGET_SHARE_9 = {
+    "english": 0.095, "indonesian": 0.105, "chinese": 0.125,
+    "japanese": 0.135, "korean": 0.140, "arabic": 0.180,
+    "code": 0.090, "math": 0.070, "mixed": 0.060,
+}
+TARGET_SHARE = TARGET_SHARE_9
 SPECIALS = ["<|endoftext|>", "<|system|>", "<|user|>", "<|assistant|>", "<|end|>",
             "<|code|>", "<|/code|>", "<|translate|>", "<|summary|>",
             "<|think|>", "<|/think|>", "<|lang_id|>", "<|lang_en|>",
@@ -35,7 +46,11 @@ SPECIALS = ["<|endoftext|>", "<|system|>", "<|user|>", "<|assistant|>", "<|end|>
 
 PROBES = {
     "EN": "The mitochondria is the powerhouse of the cell.",
+    "ID": "Kecerdasan buatan membantu peneliti menganalisis data genomik secara cepat dan akurat.",
+    "ZH": "在现代自然语言处理中，长上下文注意力机制能够有效捕捉跨段落的语义依赖。",
     "JA": "日本語の自然言語処理において、形態素解析は重要な前処理ステップです。",
+    "KO": "한국어 자연어 처리에서는 교착어의 형태소 분석과 문맥 이해가 매우 중요합니다.",
+    "AR": "يُعدّ فهم السياق الطويل في نماذج اللغة الكبيرة خطوةً أساسيةً لتحسين الاستدلال العلمي.",
     "CODE": "#!/usr/bin/env python3\n# fib\ndef fib(n):\n    return n if n < 2 else fib(n-1)+fib(n-2)\n",
     "MATH": "Let $f(x)=\\int_0^x e^{-t^2}dt$. Then $f'(x)=e^{-x^2}$.",
 }
@@ -55,11 +70,16 @@ def warn(msg, detail=""):
     print(f"  [WARN] {msg}" + (f" — {detail}" if detail else ""))
 
 
+def _resolve(p: str) -> Path:
+    path = Path(p)
+    return path if path.is_absolute() else (ROOT / path)
+
+
 def load_merges_from_text(vocab_dir: Path, tok2id):
-    """Mirrors BPEEncoder::load_text after the '#'-comment fix."""
+    """Mirrors BPEEncoder::load_text (CRLF-safe, preserves '#' merges)."""
     merges = {}
     dropped_if_buggy = 0
-    for line in (vocab_dir / "merges.txt").read_text(encoding="utf-8").split("\n"):
+    for line in (vocab_dir / "merges.txt").read_text(encoding="utf-8").splitlines():
         if not line or line.startswith("#version:"):
             continue
         sp = line.find(" ")
@@ -75,20 +95,35 @@ def load_merges_from_text(vocab_dir: Path, tok2id):
     return merges, dropped_if_buggy
 
 
+def _read_exact(f, n: int, label: str) -> bytes:
+    buf = f.read(n)
+    if len(buf) != n:
+        raise ValueError(f"truncated binary while reading {label} (got {len(buf)}/{n} bytes)")
+    return buf
+
+
 def load_merges_from_bin(path: Path):
     with path.open("rb") as f:
-        if f.read(4)[:3] != b"BP2":
-            raise ValueError("bad magic")
-        (vs,) = struct.unpack("<i", f.read(4))
+        if _read_exact(f, 4, "magic")[:3] != b"BP2":
+            raise ValueError("bad magic (expected BP2)")
+        (vs,) = struct.unpack("<i", _read_exact(f, 4, "vocab_size"))
+        if vs < 0 or vs > 10_000_000:
+            raise ValueError(f"invalid vocab_size={vs}")
         toks = []
-        for _ in range(vs):
-            (n,) = struct.unpack("<i", f.read(4))
-            toks.append(f.read(n).decode("utf-8", "replace"))
-        (nm,) = struct.unpack("<i", f.read(4))
+        for idx in range(vs):
+            (n,) = struct.unpack("<i", _read_exact(f, 4, f"tok_len[{idx}]"))
+            if n < 0 or n > 1_000_000:
+                raise ValueError(f"invalid token length={n} at id={idx}")
+            toks.append(_read_exact(f, n, f"tok[{idx}]").decode("utf-8", "replace"))
+        (nm,) = struct.unpack("<i", _read_exact(f, 4, "merge_count"))
+        if nm < 0 or nm > 10_000_000:
+            raise ValueError(f"invalid merge_count={nm}")
         tok2id = {t: i for i, t in enumerate(toks)}
         merges = {}
-        for _ in range(nm):
-            a, b = struct.unpack("<ii", f.read(8))
+        for idx in range(nm):
+            a, b = struct.unpack("<ii", _read_exact(f, 8, f"merge[{idx}]"))
+            if not (0 <= a < vs and 0 <= b < vs):
+                raise ValueError(f"out-of-range merge ({a}, {b}) at idx={idx} (vocab={vs})")
             m = tok2id.get(toks[a] + toks[b])
             if m is not None:
                 merges[(a, b)] = m
@@ -97,31 +132,45 @@ def load_merges_from_bin(path: Path):
 
 def main() -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--vocab_dir", default="vocab_9")
-    ap.add_argument("--bpe", default="bpe_v9.bin")
-    ap.add_argument("--data_dir", default="data/corpus_pretrain_v8")
-    ap.add_argument("--max_seq", type=int, default=0,
-                    help="if set, also report the token budget per step")
-    ap.add_argument("--model_vocab", type=int, default=49152)
-    ap.add_argument("--params", type=float, default=491.6e6,
-                    help="parameter count for the Chinchilla budget [492M]")
-    ap.add_argument("--tokens_per_param", type=float, default=20.0)
-    ap.add_argument('--extension_anchor',type=int,help='Validate all extension buckets and show the remaining 11.5B budget from this first-resume token count')
+    ap.add_argument("--vocab_dir", default="vocab_10")
+    ap.add_argument("--bpe", default="bpe_v10.bin")
+    ap.add_argument("--arch_config", default="config_1b.json")
+    ap.add_argument("--data_dir", default="data/corpus_180b_6lang")
+    ap.add_argument("--max_seq", type=int, default=4096,
+                    help="if >0, also report the sequence count at this seq_len")
+    ap.add_argument("--model_vocab", type=int, default=0,
+                    help="override expected vocab_size (0 = read from --arch_config, fallback 98304)")
+    ap.add_argument("--params", type=float, default=1.374e9,
+                    help="parameter count for token budget [Tier A 1.374B]")
+    ap.add_argument("--tokens_per_param", type=float, default=131.0,
+                    help="target tokens/param (~131 for 180B on 1.374B)")
+    ap.add_argument('--extension_anchor', type=int,
+                    help='Validate extension buckets and show remaining budget from anchor')
     args = ap.parse_args()
 
-    vocab_dir = ROOT / args.vocab_dir
+    expected_vocab = args.model_vocab
+    if expected_vocab <= 0:
+        cfg_path = _resolve(args.arch_config)
+        if cfg_path.is_file():
+            try:
+                expected_vocab = int(json.loads(cfg_path.read_text(encoding="utf-8")).get("vocab_size", 98304))
+            except Exception as e:
+                warn(f"could not parse {cfg_path}: {e}")
+                expected_vocab = 98304
+        else:
+            expected_vocab = 98304
+
+    vocab_dir = _resolve(args.vocab_dir)
     print(f"\n=== tokenizer: {args.vocab_dir} ===")
     if not check((vocab_dir / "vocab.txt").exists(), "vocab.txt present"):
         return 1
-    toks = (vocab_dir / "vocab.txt").read_text(encoding="utf-8").split("\n")
-    if toks and toks[-1] == "":
-        toks.pop()
+    toks = (vocab_dir / "vocab.txt").read_text(encoding="utf-8").splitlines()
     tok2id = {t: i for i, t in enumerate(toks)}
 
     check(len(toks) == len(set(toks)), "no duplicate token strings",
           f"{len(toks) - len(set(toks))} duplicates")
-    check(len(toks) == args.model_vocab, "vocab size matches model",
-          f"{len(toks)} vs {args.model_vocab}")
+    check(len(toks) == expected_vocab, "vocab size matches model",
+          f"{len(toks)} vs {expected_vocab}")
     check(toks[:16] == SPECIALS, "special tokens occupy ids 0..15",
           str(toks[:5]))
 
@@ -129,14 +178,17 @@ def main() -> int:
     print(f"  ... {len(text_merges)} merges from merges.txt "
           f"({hash_merges} of them start with '#')")
 
-    bpe_path = ROOT / args.bpe
+    bpe_path = _resolve(args.bpe)
     if bpe_path.exists():
-        bin_toks, bin_merges = load_merges_from_bin(bpe_path)
-        check(bin_toks == toks, "bpe binary vocab == vocab.txt")
-        check(set(bin_merges) == set(text_merges),
-              "bpe binary merges == merges.txt merges",
-              f"binary={len(bin_merges)} text={len(text_merges)}; "
-              f"missing from text: {len(set(bin_merges) - set(text_merges))}")
+        try:
+            bin_toks, bin_merges = load_merges_from_bin(bpe_path)
+            check(bin_toks == toks, "bpe binary vocab == vocab.txt")
+            check(set(bin_merges) == set(text_merges),
+                  "bpe binary merges == merges.txt merges",
+                  f"binary={len(bin_merges)} text={len(text_merges)}; "
+                  f"missing from text: {len(set(bin_merges) - set(text_merges))}")
+        except Exception as e:
+            check(False, f"bpe binary '{args.bpe}' valid", str(e))
     else:
         warn(f"{args.bpe} not found — the trainer will use --vocab_dir")
 
@@ -159,56 +211,85 @@ def main() -> int:
         warn(f"reference tokenizer unavailable: {e}")
 
     print(f"\n=== corpus: {args.data_dir} ===")
-    data_dir = ROOT / args.data_dir
+    data_dir = _resolve(args.data_dir)
     if not check(data_dir.is_dir(), "corpus directory exists", str(data_dir)):
         return 1
 
     bucket_bytes = {}
-    extension = [k for k in ('code_ts','code_go','code_py') if (data_dir/k).is_dir()]
-    buckets = (*BUCKETS,*extension)
-    remaining=11_500_000_000-(args.extension_anchor if args.extension_anchor is not None else 5_010_000_000)
+    is_tier_a_9 = any((data_dir / k).is_dir() for k in ("indonesian", "korean", "chinese", "arabic"))
+    extension = [k for k in ('code_ts', 'code_go', 'code_py') if (data_dir / k).is_dir()]
+    base_buckets = BUCKETS_9 if is_tier_a_9 else BUCKETS_5
+    buckets = (*base_buckets, *extension)
+    remaining = 11_500_000_000 - (args.extension_anchor if args.extension_anchor is not None else 5_010_000_000)
     if args.extension_anchor is not None:
-        if not 5_000_000_000<=args.extension_anchor<10_000_000_000:ap.error('invalid first extension anchor')
-        check(len(extension)==3,'all three extension directories present')
-    target_share = TARGET_SHARE.copy()
+        if not 5_000_000_000 <= args.extension_anchor < 10_000_000_000:
+            ap.error('invalid first extension anchor')
+        check(len(extension) == 3, 'all three extension directories present')
+    target_share = (TARGET_SHARE_9 if is_tier_a_9 else TARGET_SHARE_5).copy()
     bpt = BYTES_PER_TOKEN.copy()
     if extension:
-        import json
         from collections import Counter
-        counts=Counter()
-        for file in (data_dir/'code11_metadata').glob('*.json'):
-            record=json.loads(file.read_text());counts.update(record.get('tokens',{}))
-        shares={'code_ts':counts['ts']+counts['tsx'],'code_go':counts['go'],'code_py':counts['py']}
-        extra=sum(shares.values())/remaining
-        base={'english':.26,'japanese':.30,'code':.19,'math':.14,'mixed':.11} if args.extension_anchor is not None else TARGET_SHARE
-        target_share={k:v*(1-extra) for k,v in base.items()}
+        counts = Counter()
+        for file in (data_dir / 'code11_metadata').glob('*.json'):
+            record = json.loads(file.read_text(encoding="utf-8"))
+            counts.update(record.get('tokens', {}))
+        shares = {'code_ts': counts['ts'] + counts['tsx'], 'code_go': counts['go'], 'code_py': counts['py']}
+        extra = sum(shares.values()) / remaining
+        base = {'english': .26, 'japanese': .30, 'code': .19, 'math': .14, 'mixed': .11} if args.extension_anchor is not None else target_share
+        target_share = {k: v * (1 - extra) for k, v in base.items()}
         for k in extension:
-            size=sum(f.stat().st_size for f in (data_dir/k).glob('*.txt') if f.is_file());bpt[k]=size/max(1,shares[k]) if size else 3.06;target_share[k]=shares[k]/remaining
-            check(shares[k]>0, f"{k} has a published native-token inventory")
+            size = sum(f.stat().st_size for f in (data_dir / k).glob('*.txt') if f.is_file())
+            bpt[k] = size / max(1, shares[k]) if size else 3.06
+            target_share[k] = shares[k] / remaining
+            check(shares[k] > 0, f"{k} has a published native-token inventory")
     for b in buckets:
         d = data_dir / b
         if not d.is_dir():
             check(False, f"bucket '{b}' exists")
             bucket_bytes[b] = 0
             continue
-        files = sorted(d.glob("*.txt"))
+        files = sorted(
+            p for p in d.iterdir()
+            if p.suffix.lower() in (".txt", ".jsonl", ".tsv")
+        )
         dangling = [p for p in files if not p.exists()]
-        size = sum(p.stat().st_size for p in files if p.exists())
+        valid_files = [p for p in files if p.is_file()]
+        size = sum(p.stat().st_size for p in valid_files)
         bucket_bytes[b] = size
         check(size > 0, f"bucket '{b}' non-empty",
-              f"{len(files)} files, {size/1e9:.2f} GB")
+              f"{len(valid_files)} files, {size/1e9:.2f} GB")
         if dangling:
             check(False, f"bucket '{b}' has dangling symlinks", str(dangling))
-        # Document separator: without it the loader falls back to
-        # one-document-per-line and multi-line code is destroyed.
-        if files and files[0].exists():
-            head = files[0].open("r", encoding="utf-8", errors="replace").read(1 << 20)
-            has_sep = any(ln.strip() == DOC_SEP for ln in head.split("\n"))
+        # Document separator check across up to 5 non-empty .txt shards
+        txt_files = [p for p in valid_files if p.suffix.lower() == ".txt" and p.stat().st_size > 0]
+        if txt_files:
+            has_sep = False
+            for tf in txt_files[:5]:
+                with tf.open("r", encoding="utf-8", errors="replace") as fh:
+                    head = fh.read(1 << 20)
+                if any(ln.strip() == DOC_SEP for ln in head.splitlines()):
+                    has_sep = True
+                    break
             if b in ("code", "math") or b in extension:
                 check(has_sep, f"bucket '{b}' uses the '{DOC_SEP}' separator")
             elif not has_sep:
                 warn(f"bucket '{b}' has no document separator — "
                      f"it will be read one document per line")
+        # Context-tier coverage check (4K..128K)
+        tiers_seen = set()
+        for fp in files:
+            nm = fp.name.lower()
+            for t in ("ctx4k", "ctx8k", "ctx16k", "ctx32k", "ctx64k", "ctx128k"):
+                if f"_{t}" in nm:
+                    tiers_seen.add(t)
+            if "_128k" in nm or "longctx" in nm or "repos_topo" in nm:
+                tiers_seen.add("ctx128k")
+        if tiers_seen:
+            missing_t = [t for t in ("ctx4k", "ctx8k", "ctx16k", "ctx32k", "ctx64k", "ctx128k") if t not in tiers_seen]
+            if missing_t:
+                warn(f"bucket '{b}' missing context-tier shards: {', '.join(missing_t)}")
+            else:
+                check(True, f"bucket '{b}' covers all 6 context tiers (4K..128K)")
 
     # ---- balance vs Chinchilla -------------------------------------------
     print(f"\n=== balance ({args.params/1e6:.0f}M params, "

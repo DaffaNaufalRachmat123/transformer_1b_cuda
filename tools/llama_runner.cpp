@@ -54,6 +54,9 @@ int main(int argc, char** argv) {
         else { usage(argv[0]); return 1; }
     }
     if (model_path.empty()) { usage(argv[0]); return 1; }
+    if (n_ctx <= 1) { fprintf(stderr, "[runner] ERROR: --ctx must be > 1 (got %d)\n", n_ctx); return 1; }
+    if (n_predict < 0) { fprintf(stderr, "[runner] ERROR: --n-predict must be >= 0\n"); return 1; }
+    if (n_threads < 1) { fprintf(stderr, "[runner] ERROR: --threads must be >= 1\n"); return 1; }
 
     llama_backend_init();
 
@@ -80,7 +83,12 @@ int main(int argc, char** argv) {
         char buf[256];
         // special=false: control tokens (<|end|> etc.) render as empty
         int n = llama_token_to_piece(vocab, id, buf, sizeof(buf), 0, false);
-        return (n > 0) ? std::string(buf, n) : std::string();
+        if (n >= 0) return std::string(buf, (size_t)n);
+        int need = -n;
+        if (need <= 0 || need > (1 << 20)) return std::string();
+        std::vector<char> dyn((size_t)need);
+        int n2 = llama_token_to_piece(vocab, id, dyn.data(), need, 0, false);
+        return (n2 > 0) ? std::string(dyn.data(), (size_t)n2) : std::string();
     };
 
     std::string line;
@@ -88,12 +96,26 @@ int main(int argc, char** argv) {
     double total_s = 0.0;
 
     while (std::getline(std::cin, line)) {
+        if (!line.empty() && line.back() == '\r') line.pop_back();
         if (line.empty()) continue;
 
         std::vector<llama_token> prompt;
         std::istringstream iss(line);
         int id;
-        while (iss >> id) prompt.push_back((llama_token) id);
+        bool bad_id = false;
+        while (iss >> id) {
+            if (id < 0 || id >= n_vocab) {
+                fprintf(stderr, "[runner] ERROR: out-of-range token id %d (vocab=%d)\n", id, n_vocab);
+                bad_id = true;
+                break;
+            }
+            prompt.push_back((llama_token) id);
+        }
+        if (bad_id) {
+            fputs(eot_marker ? "<<<EOT>>>\n" : "\n", stdout);
+            fflush(stdout);
+            continue;
+        }
         if (prompt.empty()) continue;
 
         if ((int) prompt.size() >= n_ctx) {
@@ -110,6 +132,7 @@ int main(int argc, char** argv) {
         if (llama_decode(ctx, batch) != 0) {
             fprintf(stderr, "[runner] decode failed on prompt\n");
             fputs(eot_marker ? "<<<EOT>>>\n" : "\n", stdout);
+            fflush(stdout);
             continue;
         }
 
@@ -119,18 +142,23 @@ int main(int argc, char** argv) {
 
         for (int t = 0; t < n_predict; ++t) {
             const float* logits = llama_get_logits_ith(ctx, -1);
+            if (!logits || n_vocab <= 0) {
+                fprintf(stderr, "[runner] ERROR: null logits from llama_get_logits_ith\n");
+                break;
+            }
             llama_token best = 0;
             float best_v = logits[0];
             for (int v = 1; v < n_vocab; ++v)
                 if (logits[v] > best_v) { best_v = logits[v]; best = v; }
 
             if (t == 0 && debug_topk > 0) {
+                int topk = std::min(debug_topk, n_vocab);
                 std::vector<int> idx(n_vocab);
                 for (int v = 0; v < n_vocab; ++v) idx[v] = v;
-                std::partial_sort(idx.begin(), idx.begin() + debug_topk, idx.end(),
+                std::partial_sort(idx.begin(), idx.begin() + topk, idx.end(),
                                   [&](int a, int b) { return logits[a] > logits[b]; });
-                fprintf(stderr, "[top%d]", debug_topk);
-                for (int k = 0; k < debug_topk; ++k)
+                fprintf(stderr, "[top%d]", topk);
+                for (int k = 0; k < topk; ++k)
                     fprintf(stderr, "  %d(%.3f)'%s'", idx[k], logits[idx[k]],
                             piece(idx[k]).c_str());
                 fprintf(stderr, "\n");
@@ -141,6 +169,7 @@ int main(int argc, char** argv) {
             gen_ids.push_back(best);
             out += piece(best);
 
+            if (t + 1 >= n_predict) break;
             if (++n_past >= n_ctx) break;
             llama_batch nb = llama_batch_get_one(&best, 1);
             if (llama_decode(ctx, nb) != 0) break;

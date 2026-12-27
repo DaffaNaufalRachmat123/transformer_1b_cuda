@@ -1,18 +1,15 @@
 #!/usr/bin/env python3
-"""analyze_quant.py — Quantization sensitivity probe for the 204M checkpoints.
+"""analyze_quant.py — Quantization sensitivity probe for Tier A 1.37B checkpoints.
 
-For each tensor class (embed / wq / wk / wv / wo / w1 / w2 / w3) it simulates
-block-wise Q8_0 and Q4_0 round-trip and reports relative RMS error, so the
-mixed-precision recipe is chosen from data rather than guesswork.
-
-Also reports the L2 distance between two checkpoints, which tells us whether a
-weight-space merge ("model soup") of the translation and facts SFT runs is
-even plausible.
+For each tensor class (embed / wq / wk / wv / wo / w1 / w2 / w3 / rms_attn /
+rms_ffn / q_norm / k_norm / final_rms) it simulates block-wise Q8_0, Q4_0
+(ggml exact amax/-8 scaling), and Q4_1 round-trip and reports relative RMS
+error, plus optional L2 / cosine distance between two checkpoints.
 
 Usage:
   python3 scripts/analyze_quant.py \
-      --a translation_resources/ckpt_sft_final.safetensors \
-      --b translation_resources/facts/ckpt_sft_final.safetensors
+      --a checkpoints/pretrain_final.safetensors \
+      --b checkpoints/sft_final.safetensors
 """
 
 import argparse
@@ -62,12 +59,20 @@ def quant_rt(w, bits, block=32, asym=False):
         scale = np.where(mx - mn == 0, 1.0, (mx - mn) / levels)
         q = np.clip(np.rint((b - mn) / scale), 0, levels)
         deq = q * scale + mn
-    else:     # Q*_0 style: symmetric absmax
-        amax = np.abs(b).max(1, keepdims=True)
-        half = (1 << (bits - 1)) - 1
-        scale = np.where(amax == 0, 1.0, amax / half)
-        q = np.clip(np.rint(b / scale), -half - 1, half)
-        deq = q * scale
+    else:     # Q*_0 style: matches ggml_quantize_q4_0 (amax/-8) and Q8_0 (amax/127)
+        if bits == 4:
+            # ggml quantize_row_q4_0_ref: d = signed_max / -8.0, q in [-8, 7]
+            idx = np.argmax(np.abs(b), axis=1)
+            signed_max = b[np.arange(b.shape[0]), idx][:, None]
+            scale = np.where(signed_max == 0, 1.0, signed_max / -8.0)
+            q = np.clip(np.trunc(b / scale + 8.5), 0, 15) - 8.0
+            deq = q * scale
+        else:
+            amax = np.abs(b).max(1, keepdims=True)
+            half = (1 << (bits - 1)) - 1
+            scale = np.where(amax == 0, 1.0, amax / half)
+            q = np.clip(np.rint(b / scale), -half - 1, half)
+            deq = q * scale
     return deq.reshape(-1)[: w.size].reshape(w.shape)
 
 
@@ -80,18 +85,25 @@ def rel_rms(w, dq):
 def tensor_class(name):
     if name.startswith("embed"):
         return "embed"
+    if name.startswith("final_rms"):
+        return "final_rms"
     m = re.match(r"layer\.\d+\.(\w+)\.weight", name)
     return m.group(1) if m else name
 
 
+def _resolve(p: str) -> Path:
+    path = Path(p)
+    return path if path.is_absolute() else (ROOT / path)
+
+
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--a", default="translation_resources/ckpt_sft_final.safetensors")
-    ap.add_argument("--b", default="translation_resources/facts/ckpt_sft_final.safetensors")
+    ap.add_argument("--a", default="checkpoints/pretrain_final.safetensors")
+    ap.add_argument("--b", default="checkpoints/sft_final.safetensors")
     ap.add_argument("--layers", type=int, default=3, help="layers sampled per class")
     args = ap.parse_args()
 
-    A = load_st(ROOT / args.a)
+    A = load_st(_resolve(args.a))
     print(f"loaded A: {args.a}  ({len(A)} tensors)\n")
 
     bits_per_w = {"Q8_0": 8 + 16 / 32, "Q4_0": 4 + 16 / 32, "Q4_1": 4 + 32 / 32}
@@ -101,13 +113,16 @@ def main():
     for name in A:
         groups[tensor_class(name)].append(name)
 
-    print(f"{'class':<10}{'shape':>14}{'params':>13}{'absmax':>9}"
+    print(f"{'class':<12}{'shape':>14}{'params':>13}{'absmax':>9}"
           f"{'kurt':>8}{'Q8_0':>9}{'Q4_0':>9}{'Q4_1':>9}")
-    print("-" * 84)
-    order = ["embed", "wq", "wk", "wv", "wo", "w1", "w2", "w3", "rms_attn", "rms_ffn"]
+    print("-" * 86)
+    order = [
+        "embed", "wq", "wk", "wv", "wo", "w1", "w2", "w3",
+        "rms_attn", "rms_ffn", "q_norm", "k_norm", "final_rms",
+    ]
     totals = {}
     for cls in order:
-        names = sorted(groups.get(cls, []))[: args.layers] if cls != "embed" else groups.get(cls, [])
+        names = sorted(groups.get(cls, []))[: args.layers] if cls not in ("embed", "final_rms") else groups.get(cls, [])
         if not names:
             continue
         e8 = e4 = e41 = 0.0
@@ -124,7 +139,7 @@ def main():
         k = len(names)
         total_params = sum(A[n].size for n in groups[cls])
         totals[cls] = total_params
-        print(f"{cls:<10}{str(list(A[names[0]].shape)):>14}{total_params:>13,}"
+        print(f"{cls:<12}{str(list(A[names[0]].shape)):>14}{total_params:>13,}"
               f"{amax/k:>9.3f}{kurt/k:>8.1f}{e8/k:>9.4f}{e4/k:>9.4f}{e41/k:>9.4f}")
 
     # ── size table ──────────────────────────────────────────────────────
@@ -143,23 +158,32 @@ def main():
     print(f"{'embed Q8_0 + rest Q4_1':<26}{mix2:>10.1f}")
 
     # ── checkpoint distance (merge feasibility) ─────────────────────────
-    pb = ROOT / args.b
+    pb = _resolve(args.b)
     if pb.exists():
         B = load_st(pb)
         print(f"\ncheckpoint distance  A={Path(args.a).parent.name}/{Path(args.a).name}"
               f"  B={Path(args.b).parent.name}/{Path(args.b).name}")
-        print(f"{'class':<10}{'rel L2 |A-B|/|A|':>20}{'cos sim':>10}")
-        print("-" * 40)
+        print(f"{'class':<12}{'rel L2 |A-B|/|A|':>20}{'cos sim':>10}")
+        print("-" * 42)
         for cls in order:
             names = sorted(groups.get(cls, []))[:6]
             if not names or names[0] not in B:
                 continue
             rl = cs = 0.0
+            matched = 0
             for nm in names:
+                if nm not in B:
+                    continue
+                if A[nm].shape != B[nm].shape:
+                    print(f"{cls:<12}{'shape mismatch':>20}  (A={list(A[nm].shape)} vs B={list(B[nm].shape)})")
+                    matched = -1
+                    break
                 a, b = A[nm].reshape(-1), B[nm].reshape(-1)
                 rl += float(np.linalg.norm(a - b) / (np.linalg.norm(a) + 1e-12))
                 cs += float(a @ b / (np.linalg.norm(a) * np.linalg.norm(b) + 1e-12))
-            print(f"{cls:<10}{rl/len(names):>20.4f}{cs/len(names):>10.4f}")
+                matched += 1
+            if matched > 0:
+                print(f"{cls:<12}{rl/matched:>20.4f}{cs/matched:>10.4f}")
 
 
 if __name__ == "__main__":

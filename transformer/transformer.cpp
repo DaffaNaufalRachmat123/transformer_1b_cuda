@@ -1,6 +1,7 @@
 #include "transformer.h"
 #include "safetensors.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstring>
 #include <iostream>
@@ -10,7 +11,17 @@
 // Transformer constructor
 // =============================================================================
 
-Transformer::Transformer(const ModelConfig& cfg) : cfg_(cfg) {}
+Transformer::Transformer(const ModelConfig& cfg, uint32_t max_ctx_override)
+    : cfg_(cfg)
+{
+    max_ctx_ = cfg_.max_seq_len;
+    if (max_ctx_override > 0 && max_ctx_override < max_ctx_) {
+        max_ctx_ = max_ctx_override;
+    }
+    if (max_ctx_ == 0) {
+        throw std::invalid_argument("Transformer: max_seq_len must be > 0");
+    }
+}
 
 // =============================================================================
 // MatVec  y = x @ W   x:[D_in]  W:[D_in, D_out] row-major  y:[D_out]
@@ -18,7 +29,19 @@ Transformer::Transformer(const ModelConfig& cfg) : cfg_(cfg) {}
 
 void Transformer::matmul_vec(const float* x, const float* W,
                               float* out, int D_in, int D_out) {
-    std::memset(out, 0, D_out * sizeof(float));
+#ifdef _OPENMP
+    if (D_out >= 1024) {
+        #pragma omp parallel for schedule(static)
+        for (int j = 0; j < D_out; ++j) {
+            float acc = 0.0f;
+            for (int i = 0; i < D_in; ++i)
+                acc += x[i] * W[(size_t)i * D_out + j];
+            out[j] = acc;
+        }
+        return;
+    }
+#endif
+    std::memset(out, 0, (size_t)D_out * sizeof(float));
     for (int i = 0; i < D_in; ++i) {
         float xi = x[i];
         if (xi == 0.0f) continue;
@@ -42,11 +65,11 @@ void Transformer::rms_norm(const float* x, const float* gamma,
 }
 
 // =============================================================================
-// RoPE precompute (matching train_cuda.cu RoPETables::init exactly)
+// RoPE precompute (FP64 precision, matching train_cuda.cu RoPETables::init)
 // =============================================================================
 
 void Transformer::precompute_rope() {
-    int max_seq = (int)cfg_.max_seq_len;
+    int max_seq = (int)max_ctx_;
     int d_head  = (int)cfg_.d_head;
     int half    = d_head / 2;
     size_t size = (size_t)max_seq * half;
@@ -54,12 +77,15 @@ void Transformer::precompute_rope() {
     auto build_table = [&](float theta, std::vector<float>& cos_tbl, std::vector<float>& sin_tbl) {
         cos_tbl.resize(size);
         sin_tbl.resize(size);
+        std::vector<double> inv_freq(half);
+        for (int j = 0; j < half; ++j) {
+            inv_freq[j] = 1.0 / std::pow((double)theta, 2.0 * (double)j / (double)d_head);
+        }
         for (int pos = 0; pos < max_seq; ++pos) {
             for (int j = 0; j < half; ++j) {
-                float freq = (float)pos /
-                    std::pow(theta, 2.0f * j / d_head);
-                cos_tbl[(size_t)pos * half + j] = std::cos(freq);
-                sin_tbl[(size_t)pos * half + j] = std::sin(freq);
+                double angle = (double)pos * inv_freq[j];
+                cos_tbl[(size_t)pos * half + j] = (float)std::cos(angle);
+                sin_tbl[(size_t)pos * half + j] = (float)std::sin(angle);
             }
         }
     };
@@ -127,51 +153,59 @@ void Transformer::load_safetensors(const std::string& path) {
 
     // Embedding
     embed_.resize((size_t)V * D);
-    loader.read_into_f32("embed.weight", embed_.data());
+    loader.read_into_f32("embed.weight", embed_.data(), embed_.size());
 
     // Layers
+    uint32_t missing_qknorm_layers = 0;
     layers_.resize(L);
     for (uint32_t l = 0; l < L; ++l) {
         std::string prefix = "layer." + std::to_string(l) + ".";
         auto& lw = layers_[l];
 
         // Q, K, V, O projections
-        lw.wq.resize((size_t)D * D);         loader.read_into_f32((prefix + "wq.weight").c_str(), lw.wq.data());
-        lw.wk.resize((size_t)D * KVD);       loader.read_into_f32((prefix + "wk.weight").c_str(), lw.wk.data());
-        lw.wv.resize((size_t)D * KVD);       loader.read_into_f32((prefix + "wv.weight").c_str(), lw.wv.data());
-        lw.wo.resize((size_t)D * D);         loader.read_into_f32((prefix + "wo.weight").c_str(), lw.wo.data());
+        lw.wq.resize((size_t)D * D);         loader.read_into_f32(prefix + "wq.weight", lw.wq.data(), lw.wq.size());
+        lw.wk.resize((size_t)D * KVD);       loader.read_into_f32(prefix + "wk.weight", lw.wk.data(), lw.wk.size());
+        lw.wv.resize((size_t)D * KVD);       loader.read_into_f32(prefix + "wv.weight", lw.wv.data(), lw.wv.size());
+        lw.wo.resize((size_t)D * D);         loader.read_into_f32(prefix + "wo.weight", lw.wo.data(), lw.wo.size());
 
-        // SwiGLU: gate = w1, down = w2, up = w3
-        lw.w1.resize((size_t)D * FFN);       loader.read_into_f32((prefix + "w1.weight").c_str(), lw.w1.data());
-        lw.w2.resize((size_t)FFN * D);       loader.read_into_f32((prefix + "w2.weight").c_str(), lw.w2.data());
-        lw.w3.resize((size_t)D * FFN);       loader.read_into_f32((prefix + "w3.weight").c_str(), lw.w3.data());
+        // SwiGLU: w1 = linear branch (ffn_up), w2 = down, w3 = SiLU branch (ffn_gate)
+        lw.w1.resize((size_t)D * FFN);       loader.read_into_f32(prefix + "w1.weight", lw.w1.data(), lw.w1.size());
+        lw.w2.resize((size_t)FFN * D);       loader.read_into_f32(prefix + "w2.weight", lw.w2.data(), lw.w2.size());
+        lw.w3.resize((size_t)D * FFN);       loader.read_into_f32(prefix + "w3.weight", lw.w3.data(), lw.w3.size());
 
         // RMSNorm gains
-        lw.rms_attn.resize(D);               loader.read_into_f32((prefix + "rms_attn.weight").c_str(), lw.rms_attn.data());
-        lw.rms_ffn.resize(D);                loader.read_into_f32((prefix + "rms_ffn.weight").c_str(),  lw.rms_ffn.data());
+        lw.rms_attn.resize(D);               loader.read_into_f32(prefix + "rms_attn.weight", lw.rms_attn.data(), lw.rms_attn.size());
+        lw.rms_ffn.resize(D);                loader.read_into_f32(prefix + "rms_ffn.weight",  lw.rms_ffn.data(),  lw.rms_ffn.size());
 
         // QK-Norm gains (per-head RMSNorm over d_head before RoPE)
         uint32_t DH = cfg_.d_head;
         lw.q_norm.assign(DH, 1.0f);
         lw.k_norm.assign(DH, 1.0f);
-        if (loader.has_tensor(prefix + "q_norm.weight"))
-            loader.read_into_f32((prefix + "q_norm.weight").c_str(), lw.q_norm.data());
-        if (loader.has_tensor(prefix + "k_norm.weight"))
-            loader.read_into_f32((prefix + "k_norm.weight").c_str(), lw.k_norm.data());
+        bool has_q = loader.has_tensor(prefix + "q_norm.weight");
+        bool has_k = loader.has_tensor(prefix + "k_norm.weight");
+        if (has_q) loader.read_into_f32(prefix + "q_norm.weight", lw.q_norm.data(), lw.q_norm.size());
+        if (has_k) loader.read_into_f32(prefix + "k_norm.weight", lw.k_norm.data(), lw.k_norm.size());
+        if (cfg_.qk_norm && (!has_q || !has_k)) ++missing_qknorm_layers;
+    }
+
+    if (missing_qknorm_layers > 0) {
+        std::cerr << "[Transformer] WARNING: cfg.qk_norm=true but " << missing_qknorm_layers
+                  << "/" << L << " layers are missing q_norm/k_norm weights in " << path
+                  << " (defaulting to 1.0 — verify config matches checkpoint!)\n";
     }
 
     // Final RMSNorm
     final_rms_.resize(D);
-    loader.read_into_f32("final_rms.weight", final_rms_.data());
+    loader.read_into_f32("final_rms.weight", final_rms_.data(), final_rms_.size());
 
     std::cerr << "[Transformer] Loaded " << (1 + L * (cfg_.qk_norm ? 11 : 9) + 1) << " tensors (qk_norm="
               << (cfg_.qk_norm ? "on" : "off") << ")\n";
 
-    // Precompute RoPE tables
+    // Precompute RoPE tables (up to max_ctx_)
     precompute_rope();
 
-    // Allocate hybrid KV-cache (full max_seq for global layers, ring-buffer W for SWA layers)
-    uint32_t max_seq = cfg_.max_seq_len;
+    // Allocate hybrid KV-cache (capped to max_ctx_ for global layers, ring-buffer W for SWA layers)
+    uint32_t max_seq = max_ctx_;
     kv_cache_.resize(L);
     size_t total_kv_slots = 0;
     uint32_t n_global = 0;
@@ -236,7 +270,16 @@ void Transformer::forward_one_token(std::vector<float>& logits, int token_id, in
     uint32_t KVD = cfg_.kv_dim();
     uint32_t FFN = cfg_.ffn_dim;
 
-    const float eps = 1e-6f;
+    if (token_id < 0 || (uint32_t)token_id >= V) {
+        throw std::out_of_range("Transformer::forward_one_token: token_id " +
+                                std::to_string(token_id) + " out of range [0, " + std::to_string(V) + ")");
+    }
+    if (pos < 0 || (uint32_t)pos >= max_ctx_) {
+        throw std::out_of_range("Transformer::forward_one_token: pos " +
+                                std::to_string(pos) + " out of range [0, " + std::to_string(max_ctx_) + ")");
+    }
+
+    const float eps = (cfg_.rms_norm_eps > 0.0f) ? cfg_.rms_norm_eps : 1e-6f;
     const float attn_scale = 1.0f / std::sqrt((float)DH);
 
     // 1. Embedding lookup  x = embed[token_id]
@@ -317,7 +360,7 @@ void Transformer::forward_one_token(std::vector<float>& logits, int token_id, in
                 scratch_.scores[idx] = e;
                 sum_exp += e;
             }
-            float inv_sum = 1.0f / sum_exp;
+            float inv_sum = (sum_exp > 0.0f && std::isfinite(sum_exp)) ? (1.0f / sum_exp) : 0.0f;
 
             // Weighted sum of values
             std::memset(a_head, 0, DH * sizeof(float));
@@ -363,11 +406,14 @@ void Transformer::forward_one_token(std::vector<float>& logits, int token_id, in
 
     // 4. Logits via weight-tied output projection  logits = x_final @ embedᵗ
     logits.resize(V);
-    for (uint32_t v = 0; v < V; ++v) {
+#ifdef _OPENMP
+    #pragma omp parallel for schedule(static)
+#endif
+    for (int64_t v = 0; v < (int64_t)V; ++v) {
         const float* row = embed_.data() + (size_t)v * D;
         float dot = 0.0f;
         for (uint32_t d = 0; d < D; ++d)
             dot += x_final_[d] * row[d];
-        logits[v] = dot;
+        logits[(size_t)v] = dot;
     }
 }

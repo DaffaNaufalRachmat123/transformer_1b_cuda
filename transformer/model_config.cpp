@@ -1,17 +1,21 @@
 #include "model_config.h"
 
+#include <cctype>
+#include <cmath>
+#include <cstdint>
 #include <fstream>
 #include <iomanip>
 #include <iostream>
+#include <limits>
 #include <sstream>
 #include <stdexcept>
 #include <string>
 #include <unordered_map>
+#include <vector>
 
 // =============================================================================
 // Minimal JSON writer/parser — no external dependencies.
-// Supports the flat key-value config format used by ModelConfig::save/load.
-// Values are: uint32_t, float, bool, string, or string-array (ignored on load).
+// Token-based parser handles both pretty-printed and minified single-line JSON.
 // =============================================================================
 
 // ---------------------------------------------------------------------------
@@ -22,7 +26,7 @@ struct JsonWriter {
     bool first = true;
 
     void begin() { buf << "{\n"; }
-    void end()   { buf << "\n}"; }
+    void end()   { buf << "\n}\n"; }
 
     void sep() {
         if (!first) buf << ",\n";
@@ -30,32 +34,42 @@ struct JsonWriter {
         buf << "  ";
     }
 
+    static std::string escape_str(const std::string& v) {
+        std::string out;
+        out.reserve(v.size() + 4);
+        for (char c : v) {
+            if (c == '"')       out += "\\\"";
+            else if (c == '\\') out += "\\\\";
+            else if (c == '\n') out += "\\n";
+            else if (c == '\r') out += "\\r";
+            else if (c == '\t') out += "\\t";
+            else                out += c;
+        }
+        return out;
+    }
+
     void write(const std::string& key, uint32_t v) {
-        sep(); buf << "\"" << key << "\": " << v;
+        sep(); buf << "\"" << escape_str(key) << "\": " << v;
     }
     void write(const std::string& key, float v) {
         sep();
-        buf << "\"" << key << "\": ";
+        buf << "\"" << escape_str(key) << "\": ";
         // Write full precision so round-trip is lossless
         std::ostringstream tmp;
         tmp << std::setprecision(9) << v;
         buf << tmp.str();
     }
     void write(const std::string& key, bool v) {
-        sep(); buf << "\"" << key << "\": " << (v ? "true" : "false");
+        sep(); buf << "\"" << escape_str(key) << "\": " << (v ? "true" : "false");
     }
     void write(const std::string& key, const std::string& v) {
-        sep(); buf << "\"" << key << "\": \"" << v << "\"";
+        sep(); buf << "\"" << escape_str(key) << "\": \"" << escape_str(v) << "\"";
     }
-    // String array — written for readability, ignored on load
-    void write_array(const std::string& key,
-                     std::initializer_list<const char*> vals) {
-        sep(); buf << "\"" << key << "\": [";
-        bool f = true;
-        for (const char* s : vals) {
-            if (!f) buf << ", ";
-            buf << "\"" << s << "\"";
-            f = false;
+    void write_array(const std::string& key, const std::vector<std::string>& vals) {
+        sep(); buf << "\"" << escape_str(key) << "\": [";
+        for (size_t i = 0; i < vals.size(); ++i) {
+            if (i) buf << ", ";
+            buf << "\"" << escape_str(vals[i]) << "\"";
         }
         buf << "]";
     }
@@ -64,66 +78,200 @@ struct JsonWriter {
 };
 
 // ---------------------------------------------------------------------------
-// Parser: reads a flat JSON object written by JsonWriter.
-// Strips whitespace/quotes, splits on ':', handles bool/number/string values.
+// Token-based JSON object reader: handles minified & multi-line JSON cleanly,
+// parses string arrays, rejects negative values on unsigned fields, and throws
+// descriptive errors instead of silently swallowing invalid values.
 // ---------------------------------------------------------------------------
 struct JsonReader {
-    std::unordered_map<std::string, std::string> kv;
+    std::unordered_map<std::string, std::string>              kv;
+    std::unordered_map<std::string, std::vector<std::string>> arrays;
 
-    // Trim leading/trailing whitespace and optional surrounding quotes
-    static std::string trim(const std::string& s) {
-        size_t a = 0, b = s.size();
-        while (a < b && (s[a] == ' ' || s[a] == '\t' ||
-                         s[a] == '\n' || s[a] == '\r')) ++a;
-        while (b > a && (s[b-1] == ' ' || s[b-1] == '\t' ||
-                         s[b-1] == '\n' || s[b-1] == '\r')) --b;
-        std::string t = s.substr(a, b - a);
-        if (t.size() >= 2 && t.front() == '"' && t.back() == '"')
-            t = t.substr(1, t.size() - 2);
-        return t;
+    const char* p   = nullptr;
+    const char* end = nullptr;
+
+    void skip_ws() {
+        while (p < end && (*p == ' ' || *p == '\t' || *p == '\n' || *p == '\r')) ++p;
+    }
+    char peek() { skip_ws(); return (p < end) ? *p : '\0'; }
+    void expect(char c) {
+        skip_ws();
+        if (p >= end || *p != c) {
+            std::string got = (p < end) ? std::string(1, *p) : std::string("EOF");
+            throw std::runtime_error(std::string("Config JSON: expected '") + c + "' got '" + got + "'");
+        }
+        ++p;
+    }
+
+    std::string parse_string() {
+        expect('"');
+        std::string out;
+        while (p < end && *p != '"') {
+            if (*p == '\\') {
+                ++p;
+                if (p >= end) throw std::runtime_error("Config JSON: unterminated string escape");
+                switch (*p) {
+                    case '"':  out += '"';  break;
+                    case '\\': out += '\\'; break;
+                    case '/':  out += '/';  break;
+                    case 'n':  out += '\n'; break;
+                    case 'r':  out += '\r'; break;
+                    case 't':  out += '\t'; break;
+                    default:   out += *p;   break;
+                }
+            } else {
+                out += *p;
+            }
+            ++p;
+        }
+        expect('"');
+        return out;
+    }
+
+    void skip_nested(int depth = 0) {
+        if (depth > 32) throw std::runtime_error("Config JSON: nesting too deep");
+        char c = peek();
+        if (c == '"') { (void)parse_string(); return; }
+        if (c == '{') {
+            ++p;
+            if (peek() == '}') { ++p; return; }
+            while (true) {
+                (void)parse_string();
+                expect(':');
+                skip_nested(depth + 1);
+                if (peek() == ',') { ++p; continue; }
+                break;
+            }
+            expect('}');
+            return;
+        }
+        if (c == '[') {
+            ++p;
+            if (peek() == ']') { ++p; return; }
+            while (true) {
+                skip_nested(depth + 1);
+                if (peek() == ',') { ++p; continue; }
+                break;
+            }
+            expect(']');
+            return;
+        }
+        while (p < end && *p != ',' && *p != '}' && *p != ']' &&
+               *p != ' ' && *p != '\t' && *p != '\n' && *p != '\r') ++p;
+    }
+
+    std::string parse_scalar_token() {
+        skip_ws();
+        const char* start = p;
+        while (p < end && *p != ',' && *p != '}' && *p != ']' &&
+               *p != ' ' && *p != '\t' && *p != '\n' && *p != '\r') ++p;
+        if (p == start) throw std::runtime_error("Config JSON: empty value token");
+        return std::string(start, p);
     }
 
     void parse(std::istream& in) {
-        std::string line;
-        while (std::getline(in, line)) {
-            // Skip lines that don't contain a colon (braces, array lines, etc.)
-            auto colon = line.find(':');
-            if (colon == std::string::npos) continue;
+        std::ostringstream ss;
+        ss << in.rdbuf();
+        std::string content = ss.str();
+        p   = content.data();
+        end = content.data() + content.size();
 
-            std::string key = trim(line.substr(0, colon));
-            if (key.empty()) continue;
-
-            // Value: everything after ':', up to optional trailing comma
-            std::string val = line.substr(colon + 1);
-            // Drop trailing comma
-            while (!val.empty() && (val.back() == ',' ||
-                                     val.back() == ' ' ||
-                                     val.back() == '\n' ||
-                                     val.back() == '\r'))
-                val.pop_back();
-            // Skip array values (start with '[')
-            std::string vtrim = trim(val);
-            if (!vtrim.empty() && vtrim.front() == '[') continue;
-
-            kv[key] = vtrim;
+        // Strip optional UTF-8 BOM
+        if (content.size() >= 3 &&
+            (unsigned char)p[0] == 0xEF && (unsigned char)p[1] == 0xBB && (unsigned char)p[2] == 0xBF) {
+            p += 3;
         }
+
+        expect('{');
+        while (peek() != '}') {
+            if (p >= end) throw std::runtime_error("Config JSON: unterminated root object");
+            std::string key = parse_string();
+            expect(':');
+            char c = peek();
+            if (c == '"') {
+                kv[key] = parse_string();
+            } else if (c == '[') {
+                ++p;
+                std::vector<std::string> items;
+                bool all_strings = true;
+                if (peek() != ']') {
+                    while (true) {
+                        char ic = peek();
+                        if (ic == '"') {
+                            items.push_back(parse_string());
+                        } else {
+                            all_strings = false;
+                            skip_nested();
+                        }
+                        if (peek() == ',') { ++p; continue; }
+                        break;
+                    }
+                }
+                expect(']');
+                if (all_strings) arrays[key] = std::move(items);
+            } else if (c == '{') {
+                skip_nested();
+            } else {
+                kv[key] = parse_scalar_token();
+            }
+            if (peek() == ',') ++p;
+        }
+        expect('}');
     }
 
-    // Typed accessors with defaults
+    // Typed accessors with strict validation (rejects negative numbers on unsigned fields)
     uint32_t get_u32(const std::string& k, uint32_t def) const {
         auto it = kv.find(k);
         if (it == kv.end()) return def;
-        try { return (uint32_t)std::stoul(it->second); } catch (...) { return def; }
+        const std::string& s = it->second;
+        if (s.empty() || s[0] == '-') {
+            throw std::runtime_error("Config JSON: invalid unsigned integer for '" + k + "': " + s);
+        }
+        size_t pos = 0;
+        unsigned long long v = 0;
+        try {
+            v = std::stoull(s, &pos, 10);
+        } catch (const std::exception&) {
+            throw std::runtime_error("Config JSON: invalid unsigned integer for '" + k + "': " + s);
+        }
+        if (pos != s.size() || v > std::numeric_limits<uint32_t>::max()) {
+            throw std::runtime_error("Config JSON: out-of-range uint32 for '" + k + "': " + s);
+        }
+        return static_cast<uint32_t>(v);
     }
+
     float get_float(const std::string& k, float def) const {
         auto it = kv.find(k);
         if (it == kv.end()) return def;
-        try { return std::stof(it->second); } catch (...) { return def; }
+        const std::string& s = it->second;
+        size_t pos = 0;
+        float v = 0.0f;
+        try {
+            v = std::stof(s, &pos);
+        } catch (const std::exception&) {
+            throw std::runtime_error("Config JSON: invalid float for '" + k + "': " + s);
+        }
+        if (pos != s.size() || !std::isfinite(v)) {
+            throw std::runtime_error("Config JSON: invalid float for '" + k + "': " + s);
+        }
+        return v;
     }
+
     bool get_bool(const std::string& k, bool def) const {
         auto it = kv.find(k);
         if (it == kv.end()) return def;
-        return it->second == "true";
+        std::string low;
+        low.reserve(it->second.size());
+        for (char c : it->second) low += (char)std::tolower((unsigned char)c);
+        if (low == "true"  || low == "1") return true;
+        if (low == "false" || low == "0") return false;
+        throw std::runtime_error("Config JSON: invalid boolean for '" + k + "': " + it->second);
+    }
+
+    std::vector<std::string> get_string_array(const std::string& k,
+                                              const std::vector<std::string>& def) const {
+        auto it = arrays.find(k);
+        if (it == arrays.end()) return def;
+        return it->second;
     }
 };
 
@@ -176,6 +324,7 @@ void ModelConfig::save(const std::string& path) const {
     j.write("rope_theta_local",  rope_theta_local);
     j.write("swa_window",        swa_window);
     j.write("global_attn_every", global_attn_every);
+    j.write("rope_scale",        rope_scale);
     j.write("qk_norm",           qk_norm);
     j.write("weight_decay",      weight_decay);
     j.write("grad_clip",         grad_clip);
@@ -190,8 +339,9 @@ void ModelConfig::save(const std::string& path) const {
         arch_tag += "_rope";
     arch_tag += "_swiglu";
     if (qk_norm) arch_tag += "_qknorm";
+    if (!languages.empty()) arch_tag += "_" + std::to_string(languages.size()) + "lang";
     j.write("architecture", arch_tag);
-    j.write_array("languages", {"en", "ja", "id"});
+    j.write_array("languages", languages);
     j.end();
 
     std::ofstream f(path);
@@ -210,7 +360,9 @@ ModelConfig ModelConfig::load(const std::string& path) {
     r.parse(f);
 
     // Missing keys fall back to the struct defaults in model_config.h rather
-    // than to literals here, so there is a single source of truth for the arch.
+    // than to literals here, except legacy-unsafe toggles (`swa_window`,
+    // `global_attn_every`, `qk_norm`) which default OFF when absent from JSON
+    // so older checkpoints without those keys load cleanly.
     ModelConfig cfg;
     cfg.vocab_size   = r.get_u32  ("vocab_size",   cfg.vocab_size);
     cfg.d_model      = r.get_u32  ("d_model",      cfg.d_model);
@@ -228,16 +380,22 @@ ModelConfig ModelConfig::load(const std::string& path) {
     cfg.rope_theta_local  = r.get_float("rope_theta_local",  cfg.rope_theta_global);
     cfg.swa_window        = r.get_u32  ("swa_window",        0u);
     cfg.global_attn_every = r.get_u32  ("global_attn_every", 1u);
-    cfg.qk_norm      = r.get_bool ("qk_norm",      cfg.qk_norm);
-    cfg.weight_decay = r.get_float("weight_decay", cfg.weight_decay);
-    cfg.grad_clip    = r.get_float("grad_clip",    cfg.grad_clip);
-    cfg.weight_tying = r.get_bool ("weight_tying", cfg.weight_tying);
-    cfg.pad_token_id = r.get_u32  ("pad_token_id", cfg.pad_token_id);
-    cfg.eos_token_id = r.get_u32  ("eos_token_id", cfg.eos_token_id);
-    cfg.bos_token_id = r.get_u32  ("bos_token_id", cfg.bos_token_id);
+    cfg.rope_scale        = r.get_bool ("rope_scale",        false);
+    cfg.qk_norm           = r.get_bool ("qk_norm",           false);
+    cfg.weight_decay      = r.get_float("weight_decay",      cfg.weight_decay);
+    cfg.grad_clip         = r.get_float("grad_clip",         cfg.grad_clip);
+    cfg.weight_tying      = r.get_bool ("weight_tying",      cfg.weight_tying);
+    cfg.pad_token_id      = r.get_u32  ("pad_token_id",      cfg.pad_token_id);
+    cfg.eos_token_id      = r.get_u32  ("eos_token_id",      cfg.eos_token_id);
+    cfg.bos_token_id      = r.get_u32  ("bos_token_id",      cfg.bos_token_id);
+    cfg.languages         = r.get_string_array("languages",  cfg.languages);
     return cfg;
 }
 
+ModelConfig ModelConfig::default_1b() {
+    return ModelConfig{}; // all Tier A 1.37B defaults already set in struct
+}
+
 ModelConfig ModelConfig::default_100m() {
-    return ModelConfig{}; // all defaults already set in struct
+    return default_1b(); // legacy alias
 }

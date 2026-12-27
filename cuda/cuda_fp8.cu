@@ -32,11 +32,14 @@
 #include <cuda_fp8.h>
 #include <cublasLt.h>
 #include <unordered_map>
+#include <unordered_set>
 #endif
 
 namespace cuda {
 
 #ifndef USE_FP8
+
+void clear_fp8_algo_cache() {}
 
 void matmul_fp8_into(CudaTensor& C, const CudaTensor& A, const CudaTensor& B,
                      bool trans_a, bool trans_b, float beta,
@@ -131,6 +134,27 @@ __global__ void fp8_absmax_kernel(const act_t* __restrict__ src,
     }
 }
 
+constexpr int kFp8AbsmaxBlock = 256;
+static_assert(kFp8AbsmaxBlock % 32 == 0 && (kFp8AbsmaxBlock / 32) == 8,
+              "fp8_absmax_kernel assumes 8 warps (256 threads)");
+
+template <bool IS_E5M2>
+__device__ __forceinline__ uint8_t fp8_quantize_scalar(act_t val, float inv_scale) {
+    const float x = act2float(val);
+    const unsigned int bits = __float_as_uint(x);
+    if ((bits & 0x7f800000u) == 0x7f800000u) {
+        // Propagate +/-Inf and NaN instead of silently saturating +/-Inf to finite max.
+        if constexpr (IS_E5M2) {
+            return (uint8_t)__nv_cvt_float_to_fp8(x, __NV_NOSAT, __NV_E5M2);
+        } else {
+            // E4M3 has no Inf representation; emit canonical quiet NaN (0x7f) so overflow is detected.
+            return 0x7fu;
+        }
+    }
+    constexpr __nv_fp8_interpretation_t kFmt = IS_E5M2 ? __NV_E5M2 : __NV_E4M3;
+    return (uint8_t)__nv_cvt_float_to_fp8(x * inv_scale, __NV_SATFINITE, kFmt);
+}
+
 // ─── Direct Quantization Kernel (act_t -> FP8 E4M3/E5M2) ────────────────────
 template <bool IS_E5M2>
 __global__ void fp8_quantize_kernel(const act_t* __restrict__ src,
@@ -144,7 +168,6 @@ __global__ void fp8_quantize_kernel(const act_t* __restrict__ src,
         *d_dequant_scale = dequant_scale;
     }
 
-    constexpr __nv_fp8_interpretation_t kFmt = IS_E5M2 ? __NV_E5M2 : __NV_E4M3;
     const size_t tid    = (size_t)blockIdx.x * blockDim.x + threadIdx.x;
     const size_t stride = (size_t)gridDim.x * blockDim.x;
 
@@ -157,15 +180,13 @@ __global__ void fp8_quantize_kernel(const act_t* __restrict__ src,
             U8x8 out;
             #pragma unroll
             for (int j = 0; j < 8; j++) {
-                float scaled = act2float(in.v[j]) * inv_scale;
-                out.v[j] = (uint8_t)__nv_cvt_float_to_fp8(scaled, __NV_SATFINITE, kFmt);
+                out.v[j] = fp8_quantize_scalar<IS_E5M2>(in.v[j], inv_scale);
             }
             vdst[i] = out;
         }
     } else {
         for (size_t i = tid; i < n; i += stride) {
-            float scaled = act2float(src[i]) * inv_scale;
-            dst[i] = (uint8_t)__nv_cvt_float_to_fp8(scaled, __NV_SATFINITE, kFmt);
+            dst[i] = fp8_quantize_scalar<IS_E5M2>(src[i], inv_scale);
         }
     }
 }
@@ -183,7 +204,6 @@ __global__ void fp8_quantize_transpose_kernel(const act_t* __restrict__ src,
         *d_dequant_scale = dequant_scale;
     }
 
-    constexpr __nv_fp8_interpretation_t kFmt = IS_E5M2 ? __NV_E5M2 : __NV_E4M3;
     __shared__ uint8_t s_tile[32][33]; // +1 padding eliminates shared-memory bank conflicts
 
     const int in_x = blockIdx.x * 32 + threadIdx.x; // col in [0, cols)
@@ -192,9 +212,8 @@ __global__ void fp8_quantize_transpose_kernel(const act_t* __restrict__ src,
     for (int j = 0; j < 32; j += 8) {
         const int r = in_y + j;
         if (r < rows && in_x < cols) {
-            float scaled = act2float(src[(size_t)r * (size_t)cols + (size_t)in_x]) * inv_scale;
             s_tile[threadIdx.y + j][threadIdx.x] =
-                (uint8_t)__nv_cvt_float_to_fp8(scaled, __NV_SATFINITE, kFmt);
+                fp8_quantize_scalar<IS_E5M2>(src[(size_t)r * (size_t)cols + (size_t)in_x], inv_scale);
         }
     }
     __syncthreads();
@@ -213,10 +232,10 @@ __global__ void fp8_quantize_transpose_kernel(const act_t* __restrict__ src,
 static inline void launch_fp8_absmax(const act_t* src, size_t n,
                                      float* d_amax, cudaStream_t stream) {
     const size_t work = ((((uintptr_t)src & 15u) == 0u) && ((n & 7u) == 0u)) ? (n >> 3) : n;
-    int grid = (int)((work + 255) / 256);
+    int grid = (int)((work + kFp8AbsmaxBlock - 1) / kFp8AbsmaxBlock);
     if (grid < 1) grid = 1;
     if (grid > 1024) grid = 1024;
-    fp8_absmax_kernel<<<grid, 256, 0, stream>>>(src, n, d_amax);
+    fp8_absmax_kernel<<<grid, kFp8AbsmaxBlock, 0, stream>>>(src, n, d_amax);
 }
 
 static inline void launch_fp8_quantize(const act_t* src, uint8_t* dst,
@@ -294,13 +313,15 @@ struct Fp8AlgoKey {
     int    b_type;
     int    c_type;
     int    fast_accum;
+    int    beta_nonzero;
     size_t workspace_bytes;
 
     bool operator==(const Fp8AlgoKey& o) const {
         return device_id == o.device_id &&
                m == o.m && n == o.n && k == o.k &&
                a_type == o.a_type && b_type == o.b_type && c_type == o.c_type &&
-               fast_accum == o.fast_accum && workspace_bytes == o.workspace_bytes;
+               fast_accum == o.fast_accum && beta_nonzero == o.beta_nonzero &&
+               workspace_bytes == o.workspace_bytes;
     }
 };
 
@@ -317,6 +338,7 @@ struct Fp8AlgoKeyHash {
         mix((size_t)k.b_type);
         mix((size_t)k.c_type);
         mix((size_t)k.fast_accum);
+        mix((size_t)k.beta_nonzero);
         mix(k.workspace_bytes);
         return h;
     }
@@ -328,7 +350,7 @@ struct Fp8CachedAlgo {
 };
 
 static std::unordered_map<Fp8AlgoKey, Fp8CachedAlgo, Fp8AlgoKeyHash> g_fp8_algo_cache;
-static bool g_fp8_fallback_warned = false;
+static std::unordered_set<Fp8AlgoKey, Fp8AlgoKeyHash> g_fp8_fallback_warned_keys;
 
 static inline cudaDataType_t fp8_out_cu_dtype(DType dt) {
     switch (dt) {
@@ -356,6 +378,11 @@ static inline void ensure_fp8_gemm_output(
 }
 
 } // anonymous namespace
+
+void clear_fp8_algo_cache() {
+    g_fp8_algo_cache.clear();
+    g_fp8_fallback_warned_keys.clear();
+}
 
 void matmul_fp8_into(CudaTensor& C, const CudaTensor& A, const CudaTensor& B,
                      bool trans_a, bool trans_b, float beta,
@@ -438,12 +465,14 @@ void matmul_fp8_into(CudaTensor& C, const CudaTensor& A, const CudaTensor& B,
                     matmul_desc, CUBLASLT_MATMUL_DESC_FAST_ACCUM, &fast_acc_val, sizeof(fast_acc_val));
             }
 
+            const Fp8AlgoKey key{
+                ctx.device_id, m, n, k,
+                (int)a_lt_type, (int)b_lt_type, (int)c_type,
+                fast_accum ? 1 : 0, (beta != 0.0f) ? 1 : 0,
+                ctx.cublas_workspace_bytes
+            };
+
             if (desc_ok) {
-                Fp8AlgoKey key{
-                    ctx.device_id, m, n, k,
-                    (int)a_lt_type, (int)b_lt_type, (int)c_type,
-                    fast_accum ? 1 : 0, ctx.cublas_workspace_bytes
-                };
                 auto it = g_fp8_algo_cache.find(key);
                 Fp8CachedAlgo cached;
                 if (it != g_fp8_algo_cache.end()) {
@@ -520,11 +549,16 @@ void matmul_fp8_into(CudaTensor& C, const CudaTensor& A, const CudaTensor& B,
     } // Reclaims temporary FP8 arena buffers before any fallback matmul_into
 
     if (!fp8_ok) {
-        if (!g_fp8_fallback_warned) {
+        const Fp8AlgoKey warn_key{
+            ctx.device_id, m, n, k,
+            (int)a_lt_type, (int)b_lt_type, (int)c_type,
+            fast_accum ? 1 : 0, (beta != 0.0f) ? 1 : 0,
+            ctx.cublas_workspace_bytes
+        };
+        if (g_fp8_fallback_warned_keys.insert(warn_key).second) {
             printf("[FP8] WARN: cuBLASLt FP8 matmul fallback to %s for shape (%d,%d,%d) "
-                   "(out_dt=%d, beta=%.1f) — continuing safely\n",
-                   ACT_DTYPE_NAME, m, n, k, (int)C.dtype, beta);
-            g_fp8_fallback_warned = true;
+                   "(out_dt=%s, beta=%.1f) — continuing safely\n",
+                   ACT_DTYPE_NAME, m, n, k, dtype_name(C.dtype), beta);
         }
         matmul_into(C, A, B, trans_a, trans_b, beta);
     }

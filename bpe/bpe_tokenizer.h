@@ -1,6 +1,6 @@
 #pragma once
 // =============================================================================
-// BPE Tokenizer — Quadrilingual (ID + EN + JA + KO)
+// BPE Tokenizer — 6-Language (EN + JA + ID + KO + ZH + AR), Tier A 1.37B
 // CUDA-only build: MLX dependencies removed.
 // =============================================================================
 
@@ -12,6 +12,7 @@
 #include <fstream>
 #include <functional>
 #include <iostream>
+#include <memory>
 #include <mutex>
 #include <queue>
 #include <string>
@@ -25,7 +26,7 @@
 // Constants
 // ---------------------------------------------------------------------------
 // Training target only; BPEEncoder takes its vocab size from the loaded file.
-static constexpr uint32_t VOCAB_SIZE          = 49152;  // EN/JA/code
+static constexpr uint32_t VOCAB_SIZE          = 98304;  // 6-lang + code (vocab_10)
 static constexpr uint32_t MIN_FREQUENCY       = 15;
 static constexpr uint32_t MIN_FREQUENCY_CJK   = 10;
 static constexpr uint32_t MIN_FREQUENCY_LATIN = 25;
@@ -206,6 +207,8 @@ private:
     std::vector<std::string> pretokenize(const std::string& text) const;
     uint32_t pair_min_freq(TokenID a, TokenID b) const;
     void build_pair_counts_parallel();
+    void build_word_index();
+    void apply_merge_and_update(const SymbolPair& pair, TokenID new_id);
     void update_pair_counts(const SymbolPair& merged_pair, TokenID new_id,
                             const std::vector<size_t>& affected_word_ids);
     std::vector<size_t> apply_merge(const SymbolPair& pair, TokenID new_id);
@@ -224,11 +227,13 @@ private:
     std::vector<std::string>                  words_;
     std::vector<uint64_t>                     word_freqs_;
     std::vector<std::vector<TokenID>>         word_tokens_;
+    std::vector<std::vector<size_t>>          word_index_;
     PairTracker                               tracker_;
     size_t                                    merge_step_ = 0;
     std::unique_ptr<BPEThreadPool> pool_;
     std::vector<std::pair<std::string, std::string>> seed_merges_;
     std::atomic<bool>       paused_  {false};
+    std::atomic<bool>       stopped_ {false};
     std::mutex              pause_mtx_;
     std::condition_variable pause_cv_;
     mutable std::mutex mtx_;

@@ -1,23 +1,15 @@
 // =============================================================================
-// train_cuda_unified.cu — SFT / DPO / Phone Training (CUDA)
+// train_cuda_unified.cu — Unified Post-Training Engine: SFT / DPO / Phone / RL
 //
 // Single binary, stage selected via --stage flag:
-//   --stage 2  = SFT (Supervised Fine-Tuning)
-//   --stage 3  = DPO (Direct Preference Optimization)
-//   --stage 4  = Phone Adapter
+//   --stage 2  = SFT   (Supervised Fine-Tuning)
+//   --stage 3  = DPO   (Direct Preference Optimization — chosen + rejected)
+//   --stage 4  = Phone (Phone Adapter)
+//   --stage 5  = RL    (GRPO-lite with rule-based verifier)
 //
-// Architecture: runtime-selected via --arch_config (default 492M EN/JA:
-// D=1280, L=24, QH=20, KVH=5, DH=64, FFN=3584, vocab 49152)
-// Target: Kaggle T4 x2 (sm_75, FP16)
-//
-// This file uses the SAME correct forward/backward as pretraining:
-//   - ts::forward / ts::backward       (transformer/train_step.cuh)
-//   - launch_gqa_attn_fwd/bwd          (cuda/attn_kernels.cuh)  — real attention
-//   - launch_ce_fwd_bwd                (cuda/ce_embed_kernels.cuh) — safe CE
-//   - weight-tied embedding gradient   (seed embed_accum before backward)
-//   - global-L2 gradient clipping
-// The old broken cuda::flash_attention / cuda::training_backward /
-// cuda::cross_entropy_* paths are NO LONGER used here.
+// Architecture: runtime-selected via --arch_config (default Tier A 1.37B 6-lang:
+// D=2048, L=26, QH=32, KVH=8, DH=64, FFN=5632, vocab 98304, SWA 3:1, QK-Norm)
+// Precision: native BF16 (sm_80+) or FP16 (sm_75) via `act_t` / `cuda::kActDType`
 // =============================================================================
 
 #include <cstdio>
@@ -30,7 +22,9 @@
 #include <filesystem>
 #include <fstream>
 #include <numeric>
+#include <sstream>
 #include <string>
+#include <unordered_map>
 #include <vector>
 #include <csignal>
 #include <random>
@@ -56,20 +50,17 @@ namespace fs = std::filesystem;
 using Clock = std::chrono::high_resolution_clock;
 
 // ─── Architecture (runtime-configurable via --arch_config) ────────────────
-// Defaults = 492M EN/JA, matching the pretrain trainer. Must match the
-// checkpoint passed as --base_model, otherwise tensor shapes will not line up.
-// The literals below are placeholders; sync_arch() always overwrites them from
-// g_arch, whose real defaults live in transformer/model_config.h.
+// Defaults = Tier A 1.37B 6-lang (model_config.h). Must match --base_model.
 static ModelConfig g_arch;
-static std::string g_arch_config = "";  // empty = keep defaults
+static std::string g_arch_config = "";  // empty = keep Tier A 1.37B defaults
 
-static int   D_MODEL     = 1792;
+static int   D_MODEL     = 2048;
 static int   N_LAYERS    = 26;
-static int   N_Q_HEADS   = 28;
-static int   N_KV_HEADS  = 7;
+static int   N_Q_HEADS   = 32;
+static int   N_KV_HEADS  = 8;
 static int   D_HEAD      = 64;
-static int   FFN_DIM     = 4864;
-static int   MODEL_VOCAB = 65536;
+static int   FFN_DIM     = 5632;
+static int   MODEL_VOCAB = 98304;
 static int   MAX_SEQ_LEN       = 32768;
 static float ROPE_THETA        = 500000.0f;
 static float ROPE_THETA_GLOBAL = 500000.0f;
@@ -104,7 +95,7 @@ static std::string g_checkpoint_dir   = "checkpoints";
 static std::string g_base_model       = "checkpoints/ckpt_pretrain_final.safetensors";
 static std::string g_ref_model        = "";
 static std::string g_bpe_path         = "";
-static std::string g_vocab_dir        = "vocab_9";
+static std::string g_vocab_dir        = "vocab_10";
 static int    g_max_steps             = -1;
 static int    g_max_seq               = 1024;
 static int    g_batch_size            = 4;
@@ -119,10 +110,51 @@ static float  g_grad_clip             = 1.0f;
 static bool   g_use_ddp               = false;
 static int    g_num_gpus              = 2;
 static bool   g_resume                = false;
+static bool   g_init_chat_tokens      = false;  // opt-in: copy BOS/EOS into untrained chat special tokens
 static int    g_upload_every          = 0;      // 0 = disabled (fallback for all stages)
 static int    g_sft_upload_every      = -1;     // -1 = use g_upload_every; >=0 overrides for SFT
 static int    g_dpo_upload_every      = -1;     // -1 = use g_upload_every; >=0 overrides for DPO
 static std::string g_upload_script    = "";     // path to upload_gdrive.py
+
+// ─── Shell quoting & hard-link snapshot helpers ────────────────────────────
+static std::string shell_quote(const std::string& s) {
+    std::string out = "'";
+    for (char c : s) {
+        if (c == '\'') out += "'\\''";
+        else out += c;
+    }
+    out += "'";
+    return out;
+}
+
+static std::string make_stage_upload_snapshot(const std::string& ckpt_dir,
+                                              const char* stage, int step) {
+    std::string snap_dir = ckpt_dir + "/upload_snap_" + stage + "_s" + std::to_string(step);
+    std::error_code ec;
+    fs::remove_all(snap_dir, ec);
+    ec.clear();
+    fs::create_directories(snap_dir, ec);
+    if (ec) return ckpt_dir;
+
+    std::string ckpt_f  = std::string("ckpt_") + stage + ".safetensors";
+    std::string final_f = std::string("ckpt_") + stage + "_final.safetensors";
+    std::string opt_f   = std::string("ckpt_") + stage + "_optim.safetensors";
+    std::string state_f = std::string("train_state_") + stage + ".txt";
+    bool linked_any = false;
+    for (const auto& fn : {ckpt_f, final_f, opt_f, state_f}) {
+        fs::path src = fs::path(ckpt_dir) / fn;
+        fs::path dst = fs::path(snap_dir) / fn;
+        ec.clear();
+        if (!fs::exists(src, ec) || ec) continue;
+        fs::create_hard_link(src, dst, ec);
+        if (ec) {
+            ec.clear();
+            fs::copy_file(src, dst, fs::copy_options::overwrite_existing, ec);
+        }
+        if (!ec) linked_any = true;
+    }
+    return linked_any ? snap_dir : ckpt_dir;
+}
 
 static volatile bool g_stop = false;
 void sig_handler(int) { g_stop = true; }
@@ -141,15 +173,15 @@ static std::string g_rl_workdir    = "rl_work";
 static int TOK_BOS = -1, TOK_EOS = -1, TOK_PAD = -1;
 static int TOK_SYSTEM = -1, TOK_USER = -1, TOK_ASSISTANT = -1, TOK_END = -1;
 
-// ─── Load model from safetensors ───────────────────────────────────────────
+// ─── Load model from safetensors (with strict shape/numel validation) ──────
 std::vector<cuda::CudaTensor> load_model(const std::string& path) {
     std::vector<cuda::CudaTensor> params;
     SafeTensorsLoader loader(path);
 
     // Embedding
     cuda::CudaTensor embed({MODEL_VOCAB, D_MODEL}, cuda::kActDType);
-    std::vector<act_t> buf(MODEL_VOCAB * D_MODEL);
-    loader.read_into_act("embed.weight", buf.data());
+    std::vector<act_t> buf((size_t)MODEL_VOCAB * (size_t)D_MODEL);
+    loader.read_into_act("embed.weight", buf.data(), embed.numel());
     cudaMemcpy(embed.data, buf.data(), embed.nbytes, cudaMemcpyHostToDevice);
     params.push_back(std::move(embed));
 
@@ -164,9 +196,9 @@ std::vector<cuda::CudaTensor> load_model(const std::string& path) {
             {D_MODEL, N_KV_HEADS * D_HEAD},  // wk
             {D_MODEL, N_KV_HEADS * D_HEAD},  // wv
             {D_MODEL, D_MODEL},              // wo
-            {D_MODEL, FFN_DIM},              // w1 (gate)
+            {D_MODEL, FFN_DIM},              // w1 (linear)
             {FFN_DIM, D_MODEL},              // w2 (down)
-            {D_MODEL, FFN_DIM},              // w3 (up)
+            {D_MODEL, FFN_DIM},              // w3 (SiLU)
             {D_MODEL, 0},                    // rms_attn (1D)
             {D_MODEL, 0},                    // rms_ffn (1D)
             {D_HEAD,  0},                    // q_norm (1D)
@@ -185,7 +217,7 @@ std::vector<cuda::CudaTensor> load_model(const std::string& path) {
             if (n >= 9 && !loader.has_tensor(tname)) {
                 for (auto& v : pbuf) v = float2act(1.0f);
             } else {
-                loader.read_into_act(tname, pbuf.data());
+                loader.read_into_act(tname, pbuf.data(), t.numel());
             }
             cudaMemcpy(t.data, pbuf.data(), t.nbytes, cudaMemcpyHostToDevice);
             params.push_back(std::move(t));
@@ -195,41 +227,183 @@ std::vector<cuda::CudaTensor> load_model(const std::string& path) {
     // Final RMS
     cuda::CudaTensor frms({(int64_t)D_MODEL}, cuda::kActDType);
     std::vector<act_t> frms_buf(D_MODEL);
-    loader.read_into_act("final_rms.weight", frms_buf.data());
+    loader.read_into_act("final_rms.weight", frms_buf.data(), frms.numel());
     cudaMemcpy(frms.data, frms_buf.data(), frms.nbytes, cudaMemcpyHostToDevice);
     params.push_back(std::move(frms));
 
-    printf("[MODEL] Loaded %zu params from %s\n", params.size(), path.c_str());
+    printf("[MODEL] Loaded %zu params (%s) from %s\n",
+           params.size(), ACT_DTYPE_NAME, path.c_str());
     return params;
 }
 
-// ─── JSON string extraction helper ─────────────────────────────────────────
-static std::string extract_json_string(const std::string& line, const std::string& key) {
-    std::string search = "\"" + key + "\":";
-    auto pos = line.find(search);
-    if (pos == std::string::npos) return "";
-    pos += search.size();
-    while (pos < line.size() && (line[pos] == ' ' || line[pos] == '\t')) pos++;
-    if (pos >= line.size() || line[pos] != '"') return "";
-    pos++; // skip opening quote
-    std::string result;
-    for (; pos < line.size() && line[pos] != '"'; pos++) {
-        if (line[pos] == '\\' && pos + 1 < line.size()) {
-            pos++;
-            if (line[pos] == 'n') result += '\n';
-            else if (line[pos] == 't') result += '\t';
-            else if (line[pos] == 'r') result += '\r';
-            else if (line[pos] == 'b') result += '\b';
-            else if (line[pos] == 'f') result += '\f';
-            else if (line[pos] == '/') result += '/';
-            else if (line[pos] == '"') result += '"';
-            else if (line[pos] == '\\') result += '\\';
-            else { result += '\\'; result += line[pos]; }
+// ─── RFC-8259 top-level JSON string-field parser (\uXXXX + UTF-16 surrogates) ─
+static void append_utf8_codepoint(std::string& out, uint32_t cp) {
+    if (cp <= 0x7Fu) {
+        out += static_cast<char>(cp);
+    } else if (cp <= 0x7FFu) {
+        out += static_cast<char>(0xC0u | (cp >> 6));
+        out += static_cast<char>(0x80u | (cp & 0x3Fu));
+    } else if (cp <= 0xFFFFu) {
+        out += static_cast<char>(0xE0u | (cp >> 12));
+        out += static_cast<char>(0x80u | ((cp >> 6) & 0x3Fu));
+        out += static_cast<char>(0x80u | (cp & 0x3Fu));
+    } else if (cp <= 0x10FFFFu) {
+        out += static_cast<char>(0xF0u | (cp >> 18));
+        out += static_cast<char>(0x80u | ((cp >> 12) & 0x3Fu));
+        out += static_cast<char>(0x80u | ((cp >> 6) & 0x3Fu));
+        out += static_cast<char>(0x80u | (cp & 0x3Fu));
+    }
+}
+
+static int parse_hex4(const char* p, const char* end) {
+    if (end - p < 4) return -1;
+    int v = 0;
+    for (int i = 0; i < 4; i++) {
+        char c = p[i];
+        int d = -1;
+        if (c >= '0' && c <= '9') d = c - '0';
+        else if (c >= 'a' && c <= 'f') d = 10 + (c - 'a');
+        else if (c >= 'A' && c <= 'F') d = 10 + (c - 'A');
+        else return -1;
+        v = (v << 4) | d;
+    }
+    return v;
+}
+
+static bool json_parse_string_at(const char*& p, const char* end, std::string& out) {
+    if (p >= end || *p != '"') return false;
+    ++p;
+    out.clear();
+    while (p < end && *p != '"') {
+        if (*p == '\\') {
+            ++p;
+            if (p >= end) return false;
+            char esc = *p++;
+            switch (esc) {
+                case '"':  out += '"';  break;
+                case '\\': out += '\\'; break;
+                case '/':  out += '/';  break;
+                case 'b':  out += '\b'; break;
+                case 'f':  out += '\f'; break;
+                case 'n':  out += '\n'; break;
+                case 'r':  out += '\r'; break;
+                case 't':  out += '\t'; break;
+                case 'u': {
+                    int u1 = parse_hex4(p, end);
+                    if (u1 < 0) return false;
+                    p += 4;
+                    uint32_t cp = (uint32_t)u1;
+                    // Decode UTF-16 surrogate pair (\uD800..\uDBFF followed by \uDC00..\uDFFF)
+                    if (cp >= 0xD800u && cp <= 0xDBFFu &&
+                        (end - p) >= 6 && p[0] == '\\' && p[1] == 'u') {
+                        int u2 = parse_hex4(p + 2, end);
+                        if (u2 >= 0xDC00 && u2 <= 0xDFFF) {
+                            p += 6;
+                            cp = 0x10000u + (((cp - 0xD800u) << 10) | ((uint32_t)u2 - 0xDC00u));
+                        }
+                    }
+                    append_utf8_codepoint(out, cp);
+                    break;
+                }
+                default:
+                    out += '\\';
+                    out += esc;
+                    break;
+            }
         } else {
-            result += line[pos];
+            out += *p++;
         }
     }
-    return result;
+    if (p >= end || *p != '"') return false;
+    ++p;
+    return true;
+}
+
+static void json_skip_ws(const char*& p, const char* end) {
+    while (p < end && (*p == ' ' || *p == '\t' || *p == '\n' || *p == '\r')) ++p;
+}
+
+static bool json_skip_value(const char*& p, const char* end, int depth = 0) {
+    if (depth > 32) return false;
+    json_skip_ws(p, end);
+    if (p >= end) return false;
+    if (*p == '"') {
+        std::string dummy;
+        return json_parse_string_at(p, end, dummy);
+    }
+    if (*p == '{') {
+        ++p;
+        json_skip_ws(p, end);
+        if (p < end && *p == '}') { ++p; return true; }
+        while (p < end) {
+            std::string dummy;
+            json_skip_ws(p, end);
+            if (!json_parse_string_at(p, end, dummy)) return false;
+            json_skip_ws(p, end);
+            if (p >= end || *p != ':') return false;
+            ++p;
+            if (!json_skip_value(p, end, depth + 1)) return false;
+            json_skip_ws(p, end);
+            if (p < end && *p == ',') { ++p; continue; }
+            if (p < end && *p == '}') { ++p; return true; }
+            return false;
+        }
+        return false;
+    }
+    if (*p == '[') {
+        ++p;
+        json_skip_ws(p, end);
+        if (p < end && *p == ']') { ++p; return true; }
+        while (p < end) {
+            if (!json_skip_value(p, end, depth + 1)) return false;
+            json_skip_ws(p, end);
+            if (p < end && *p == ',') { ++p; continue; }
+            if (p < end && *p == ']') { ++p; return true; }
+            return false;
+        }
+        return false;
+    }
+    // Primitive (number, true, false, null)
+    const char* start = p;
+    while (p < end && *p != ',' && *p != '}' && *p != ']' &&
+           *p != ' ' && *p != '\t' && *p != '\n' && *p != '\r') ++p;
+    return p > start;
+}
+
+static std::unordered_map<std::string, std::string> parse_json_top_level_strings(const std::string& line) {
+    std::unordered_map<std::string, std::string> fields;
+    const char* p = line.data();
+    const char* end = p + line.size();
+    json_skip_ws(p, end);
+    if (p >= end || *p != '{') return fields;
+    ++p;
+    while (p < end) {
+        json_skip_ws(p, end);
+        if (p < end && *p == '}') break;
+        std::string key;
+        if (!json_parse_string_at(p, end, key)) break;
+        json_skip_ws(p, end);
+        if (p >= end || *p != ':') break;
+        ++p;
+        json_skip_ws(p, end);
+        if (p < end && *p == '"') {
+            std::string val;
+            if (!json_parse_string_at(p, end, val)) break;
+            fields[std::move(key)] = std::move(val);
+        } else {
+            if (!json_skip_value(p, end, 0)) break;
+        }
+        json_skip_ws(p, end);
+        if (p < end && *p == ',') { ++p; continue; }
+        if (p < end && *p == '}') break;
+        break;
+    }
+    return fields;
+}
+
+static std::string get_field_str(const std::unordered_map<std::string, std::string>& m, const char* k) {
+    auto it = m.find(k);
+    return (it == m.end()) ? std::string() : it->second;
 }
 
 // ─── Loss mask for chat samples ─────────────────────────────────────────────
@@ -266,6 +440,10 @@ struct SFTSample {
 
 std::vector<SFTSample> load_sft_data(const std::string& dir, BPEEncoder& tok, int max_seq) {
     std::vector<SFTSample> samples;
+    if (!fs::exists(dir) || !fs::is_directory(dir)) {
+        fprintf(stderr, "[ERR][SFT] Data directory not found: %s\n", dir.c_str());
+        return samples;
+    }
     std::vector<fs::path> jsonl_files;
     for (auto& entry : fs::directory_iterator(dir)) {
         if (entry.path().extension() != ".jsonl") continue;
@@ -285,40 +463,22 @@ std::vector<SFTSample> load_sft_data(const std::string& dir, BPEEncoder& tok, in
         std::ifstream f(fpath);
         std::string line;
         while (std::getline(f, line)) {
-            auto text_pos = line.find("\"text\":\"");
-            if (text_pos == std::string::npos) {
-                // Try with space: "text": "
-                auto alt_pos = line.find("\"text\": \"");
-                if (alt_pos == std::string::npos) continue;
-                text_pos = alt_pos;
-            }
-            auto text_start = (line[text_pos + 7] == ' ') ? text_pos + 9 : text_pos + 8;
-            // Find the closing quote scanning from text_start, unescaping JSON
-            // escapes ("\n", "\t", "\"", "\\", ...) so multi-line responses
-            // (e.g. code solutions) survive the naive line parser.
-            std::string text;
-            for (size_t i = text_start; i < line.size() && line[i] != '"'; i++) {
-                if (line[i] == '\\' && i + 1 < line.size()) {
-                    i++;
-                    if (line[i] == 'n') text += '\n';
-                    else if (line[i] == 't') text += '\t';
-                    else if (line[i] == 'r') text += '\r';
-                    else if (line[i] == 'b') text += '\b';
-                    else if (line[i] == 'f') text += '\f';
-                    else if (line[i] == '/') text += '/';
-                    else if (line[i] == '"') text += '"';
-                    else if (line[i] == '\\') text += '\\';
-                    else { text += '\\'; text += line[i]; }
-                } else {
-                    text += line[i];
-                }
-            }
+            auto fields = parse_json_top_level_strings(line);
+            std::string text = get_field_str(fields, "text");
             if (text.empty()) continue;
 
-            // The row text already ends with <|end|>; asking encode() to append
-            // another one trains a useless "<|end|> -> <|end|>" target.
-            const bool has_end = text.size() >= 7 &&
-                text.compare(text.size() - 7, 7, SpecialTokens::END) == 0;
+            // Trim trailing whitespace before checking whether text already ends with <|end|>
+            size_t trimmed_len = text.size();
+            while (trimmed_len > 0 &&
+                   (text[trimmed_len - 1] == '\n' || text[trimmed_len - 1] == '\r' ||
+                    text[trimmed_len - 1] == ' '  || text[trimmed_len - 1] == '\t')) {
+                trimmed_len--;
+            }
+            const size_t end_len = std::strlen(SpecialTokens::END);
+            const bool has_end = trimmed_len >= end_len &&
+                text.compare(trimmed_len - end_len, end_len, SpecialTokens::END) == 0;
+            if (has_end && trimmed_len < text.size()) text.resize(trimmed_len);
+
             auto ids = tok.encode(text, true, !has_end);
             if ((int)ids.size() > max_seq) {
                 // Drop over-length rows instead of slicing off <|end|> mid-answer.
@@ -356,6 +516,10 @@ struct DPOSample {
 
 std::vector<DPOSample> load_dpo_data(const std::string& dir, BPEEncoder& tok, int max_seq) {
     std::vector<DPOSample> samples;
+    if (!fs::exists(dir) || !fs::is_directory(dir)) {
+        fprintf(stderr, "[ERR][DPO] Data directory not found: %s\n", dir.c_str());
+        return samples;
+    }
     std::vector<fs::path> files;
     for (auto& entry : fs::directory_iterator(dir)) {
         if (entry.path().extension() != ".jsonl") continue;
@@ -377,10 +541,11 @@ std::vector<DPOSample> load_dpo_data(const std::string& dir, BPEEncoder& tok, in
         std::ifstream f(path);
         std::string line;
         while (std::getline(f, line)) {
-            std::string system_txt = extract_json_string(line, "system");
-            std::string prompt_txt = extract_json_string(line, "prompt");
-            std::string chosen_txt = extract_json_string(line, "chosen");
-            std::string rejected_txt = extract_json_string(line, "rejected");
+            auto fields = parse_json_top_level_strings(line);
+            std::string system_txt   = get_field_str(fields, "system");
+            std::string prompt_txt   = get_field_str(fields, "prompt");
+            std::string chosen_txt   = get_field_str(fields, "chosen");
+            std::string rejected_txt = get_field_str(fields, "rejected");
 
             if (prompt_txt.empty() || chosen_txt.empty() || rejected_txt.empty()) continue;
 
@@ -418,7 +583,8 @@ std::vector<DPOSample> load_dpo_data(const std::string& dir, BPEEncoder& tok, in
 
 // ─── RL Data Loading (JSONL, verifiable coding & math tasks) ───────────────
 struct RLSample {
-    std::string lang;                 // "en" | "ja"
+    std::string lang;                 // "en" | "ja" | "id" | "ko" | "zh" | "ar"
+    std::string task;                 // optional explicit task/kind tag for verifier routing
     std::string prompt_text;          // human-readable instruction
     std::vector<int> prompt_tokens;   // encoded <|system|>..<|user|>..<|assistant|> prefix
     std::string mock_input;           // stdin content for the verifier
@@ -429,6 +595,10 @@ struct RLSample {
 
 std::vector<RLSample> load_rl_data(const std::string& dir, BPEEncoder& tok, int max_seq) {
     std::vector<RLSample> samples;
+    if (!fs::exists(dir) || !fs::is_directory(dir)) {
+        fprintf(stderr, "[ERR][RL] Data directory not found: %s\n", dir.c_str());
+        return samples;
+    }
     std::vector<fs::path> files;
     for (auto& entry : fs::directory_iterator(dir)) {
         if (entry.path().extension() != ".jsonl") continue;
@@ -448,13 +618,15 @@ std::vector<RLSample> load_rl_data(const std::string& dir, BPEEncoder& tok, int 
         std::ifstream f(path);
         std::string line;
         while (std::getline(f, line)) {
-            std::string lang = extract_json_string(line, "lang");
-            std::string prompt_txt = extract_json_string(line, "prompt");
-            std::string mock_input = extract_json_string(line, "mock_input");
-            std::string expected   = extract_json_string(line, "expected_output");
-            std::string tests      = extract_json_string(line, "tests");
-            std::string setup      = extract_json_string(line, "setup");
-            std::string system     = extract_json_string(line, "system");
+            auto fields = parse_json_top_level_strings(line);
+            std::string lang       = get_field_str(fields, "lang");
+            std::string task       = get_field_str(fields, "task");
+            std::string prompt_txt = get_field_str(fields, "prompt");
+            std::string mock_input = get_field_str(fields, "mock_input");
+            std::string expected   = get_field_str(fields, "expected_output");
+            std::string tests      = get_field_str(fields, "tests");
+            std::string setup      = get_field_str(fields, "setup");
+            std::string system     = get_field_str(fields, "system");
             if (prompt_txt.empty() || (expected.empty() && tests.empty())) continue;
 
             if (system.empty())
@@ -470,6 +642,7 @@ std::vector<RLSample> load_rl_data(const std::string& dir, BPEEncoder& tok, int 
 
             RLSample s;
             s.lang = lang;
+            s.task = task;
             s.prompt_text = prompt_txt;
             s.prompt_tokens = std::vector<int>(ids.begin(), ids.end());
             s.mock_input = mock_input;
@@ -484,16 +657,16 @@ std::vector<RLSample> load_rl_data(const std::string& dir, BPEEncoder& tok, int 
     return samples;
 }
 
-// ─── CUDA kernels for RL sampling / scaling (128-bit uint4 vectorized) ────
+// ─── CUDA kernels for RL sampling (128-bit uint4 vectorized, BF16/FP16 safe) ─
 // Gather logits rows (one per sequence) from a [M, V] tensor into a [G, V]
 // buffer, so only the positions we sample from are copied to host.
 __global__ void gather_logits_rows_kernel(
-    const __half* __restrict__ logits, const int* __restrict__ rows,
-    __half* __restrict__ out, int V)
+    const act_t* __restrict__ logits, const int* __restrict__ rows,
+    act_t* __restrict__ out, int V)
 {
     const int g = blockIdx.x;
-    const __half* src_row = logits + (size_t)rows[g] * V;
-    __half*       dst_row = out    + (size_t)g * V;
+    const act_t* src_row = logits + (size_t)rows[g] * V;
+    act_t*       dst_row = out    + (size_t)g * V;
     const int tid = threadIdx.x;
 
     if ((((((uintptr_t)src_row) | ((uintptr_t)dst_row)) & 15u) == 0u) && V >= 8) {
@@ -511,109 +684,104 @@ __global__ void gather_logits_rows_kernel(
 }
 
 static inline void launch_gather_logits_rows(
-    const __half* logits, const int* rows, __half* out, int G, int V,
+    const act_t* logits, const int* rows, act_t* out, int G, int V,
     cudaStream_t stream)
 {
     if (G <= 0 || V <= 0) return;
     gather_logits_rows_kernel<<<G, 256, 0, stream>>>(logits, rows, out, V);
 }
 
-// Scale each row of a [R, V] FP16 tensor by its own per-token scalar.
-__global__ void scale_rows_fp16_kernel(
-    __half* __restrict__ d, const float* __restrict__ scale, int R, int V)
-{
-    const int r = blockIdx.x;
-    if (r >= R) return;
-    const float s   = scale[r];
-    const int   tid = threadIdx.x;
-    __half* row     = d + (size_t)r * V;
-
-    if (s == 0.0f) {
-        ce_zero_row_fp16(row, V, tid, blockDim.x);
-        return;
-    }
-    if (((((uintptr_t)row) & 15u) == 0u) && V >= 8) {
-        const int vec_V = V >> 3;
-        uint4* r8 = reinterpret_cast<uint4*>(row);
-        for (int idx = tid; idx < vec_V; idx += blockDim.x) {
-            uint4 pack = r8[idx];
-            __half* h  = reinterpret_cast<__half*>(&pack);
-            #pragma unroll
-            for (int k = 0; k < 8; k++)
-                h[k] = __float2half(__half2float(h[k]) * s);
-            r8[idx] = pack;
-        }
-        for (int v = (vec_V << 3) + tid; v < V; v += blockDim.x)
-            row[v] = __float2half(__half2float(row[v]) * s);
-    } else {
-        for (int v = tid; v < V; v += blockDim.x)
-            row[v] = __float2half(__half2float(row[v]) * s);
-    }
-}
-
-static inline void launch_scale_rows_fp16(
-    __half* d, const float* scale, int R, int V, cudaStream_t stream)
-{
-    if (R <= 0 || V <= 0) return;
-    scale_rows_fp16_kernel<<<R, 256, 0, stream>>>(d, scale, R, V);
-}
-
 // ─── Host-side top-k + temperature sampling over a [G, V] logits buffer ───
-// Returns the sampled token per alive sequence; fills next_tok[g] (or -1 if
-// the sequence is already dead). EOS stops the sequence.
+// Reuses scratch buffers across all G sequences (zero per-sequence heap churn)
+// and guards against NaN/Inf logit rows (falls back to TOK_EOS with warning).
 static void sample_top_k_host(
-    const std::vector<__half>& logits,   // [G, V], logits for current position
+    const std::vector<act_t>& logits,    // [G, V], logits for current position
     const std::vector<int>& alive,       // alive[g] != 0
     std::vector<int>& next_tok,          // out
     int G, int V, float temp, int top_k,
     std::mt19937& rng)
 {
+    std::vector<float> probs(V);
+    std::vector<int>   idx;
+    std::vector<float> topk_vals;
+    if (top_k > 0 && top_k < V) {
+        idx.resize(V);
+        topk_vals.resize(top_k);
+    }
+    static bool warned_nan_logits = false;
+
     for (int g = 0; g < G; g++) {
         if (!alive[g]) { next_tok[g] = -1; continue; }
-        const __half* row = &logits[(size_t)g * V];
+        const act_t* row = &logits[(size_t)g * V];
         if (temp <= 0.0f) {
-            int best = 0; float bestv = -1e30f;
+            int best = -1; float bestv = -1e30f;
             for (int v = 0; v < V; v++) {
-                float f = __half2float(row[v]);
-                if (f > bestv) { bestv = f; best = v; }
+                float f = act2float(row[v]);
+                if (std::isfinite(f) && (best < 0 || f > bestv)) { bestv = f; best = v; }
             }
-            next_tok[g] = best;
+            next_tok[g] = (best >= 0) ? best : TOK_EOS;
             continue;
         }
-        // Temperature softmax
-        std::vector<float> probs(V);
+        // Temperature softmax (skip non-finite entries; detect all-NaN collapse)
         float max_l = -1e30f;
-        for (int v = 0; v < V; v++) max_l = fmaxf(max_l, __half2float(row[v]));
+        bool any_finite = false;
+        for (int v = 0; v < V; v++) {
+            float f = act2float(row[v]);
+            if (std::isfinite(f)) {
+                if (!any_finite || f > max_l) max_l = f;
+                any_finite = true;
+            }
+        }
+        if (!any_finite) {
+            if (!warned_nan_logits) {
+                fprintf(stderr, "[WARN][RL] Non-finite logits during sampling — emitting EOS\n");
+                warned_nan_logits = true;
+            }
+            next_tok[g] = TOK_EOS;
+            continue;
+        }
         float sum = 0.0f;
         for (int v = 0; v < V; v++) {
-            probs[v] = expf((__half2float(row[v]) - max_l) / temp);
-            sum += probs[v];
+            float f = act2float(row[v]);
+            float p = std::isfinite(f) ? expf((f - max_l) / temp) : 0.0f;
+            if (!std::isfinite(p)) p = 0.0f;
+            probs[v] = p;
+            sum += p;
         }
-        if (sum < 1e-8f) { next_tok[g] = 0; continue; }
-        for (int v = 0; v < V; v++) probs[v] /= sum;
+        if (!std::isfinite(sum) || sum <= 1e-8f) {
+            next_tok[g] = TOK_EOS;
+            continue;
+        }
+        const float inv_sum = 1.0f / sum;
+        for (int v = 0; v < V; v++) probs[v] *= inv_sum;
 
         // Top-K filter
         if (top_k > 0 && top_k < V) {
-            std::vector<int> idx(V);
             std::iota(idx.begin(), idx.end(), 0);
             std::partial_sort(idx.begin(), idx.begin() + top_k, idx.end(),
                               [&](int a, int b){ return probs[a] > probs[b]; });
             float s_topk = 0.0f;
-            for (int i = 0; i < top_k; i++) s_topk += probs[idx[i]];
-            std::vector<float> topk_vals(top_k);
-            for (int i = 0; i < top_k; i++) topk_vals[i] = probs[idx[i]];
+            for (int i = 0; i < top_k; i++) {
+                topk_vals[i] = probs[idx[i]];
+                s_topk += topk_vals[i];
+            }
             std::fill(probs.begin(), probs.end(), 0.0f);
-            if (s_topk > 1e-8f)
-                for (int i = 0; i < top_k; i++) probs[idx[i]] = topk_vals[i] / s_topk;
+            if (std::isfinite(s_topk) && s_topk > 1e-8f) {
+                const float inv_topk = 1.0f / s_topk;
+                for (int i = 0; i < top_k; i++) probs[idx[i]] = topk_vals[i] * inv_topk;
+            }
         }
 
         // Multinomial sample
         float total = 0.0f;
         for (float p : probs) total += p;
-        if (total <= 1e-8f) { next_tok[g] = 0; continue; }
+        if (!std::isfinite(total) || total <= 1e-8f) {
+            next_tok[g] = TOK_EOS;
+            continue;
+        }
         std::uniform_real_distribution<float> u(0.0f, 1.0f);
         float r = u(rng) * total, cum = 0.0f;
-        int tok = V - 1;
+        int tok = TOK_EOS;
         for (int v = 0; v < V; v++) {
             cum += probs[v];
             if (r <= cum) { tok = v; break; }
@@ -632,7 +800,6 @@ struct TrainState {
     std::vector<cuda::CudaTensor>* opt_v = nullptr;
     float* rope_cos  = nullptr;
     float* rope_sin  = nullptr;
-    float* d_norm_sq = nullptr; // persistent scalar scratch
     std::vector<cuda::CudaTensor*> opt_grad_ptrs;
     std::vector<float>             opt_wd_mults;
     cuda::MultiTensorAdamW         mt_opt;
@@ -650,26 +817,26 @@ static void init_posttrain_arena() {
     }
 }
 
-// ─── Allocate persistent gradient buffers (once) ────────────────────────────
+// ─── Allocate persistent gradient buffers (once, active build precision) ────
 static void alloc_grads(ts::Grads& grads, const std::vector<cuda::CudaTensor>& params) {
-    grads.d_embed     = cuda::CudaTensor({MODEL_VOCAB, D_MODEL}, cuda::DType::FP16);
+    grads.d_embed     = cuda::CudaTensor({MODEL_VOCAB, D_MODEL}, cuda::kActDType);
     grads.embed_accum = cuda::CudaTensor({MODEL_VOCAB, D_MODEL}, cuda::DType::F32);
-    grads.d_final_rms = cuda::CudaTensor({D_MODEL}, cuda::DType::FP16);
+    grads.d_final_rms = cuda::CudaTensor({D_MODEL}, cuda::kActDType);
     grads.layers.resize(N_LAYERS);
     for (int l = 0; l < N_LAYERS; l++) {
         int base = ts::layer_base(l);
         auto& lg = grads.layers[l];
-        lg.dwq = cuda::CudaTensor(params[base+0].shape_vec(), cuda::DType::FP16);
-        lg.dwk = cuda::CudaTensor(params[base+1].shape_vec(), cuda::DType::FP16);
-        lg.dwv = cuda::CudaTensor(params[base+2].shape_vec(), cuda::DType::FP16);
-        lg.dwo = cuda::CudaTensor(params[base+3].shape_vec(), cuda::DType::FP16);
-        lg.dw1 = cuda::CudaTensor(params[base+4].shape_vec(), cuda::DType::FP16);
-        lg.dw2 = cuda::CudaTensor(params[base+5].shape_vec(), cuda::DType::FP16);
-        lg.dw3 = cuda::CudaTensor(params[base+6].shape_vec(), cuda::DType::FP16);
-        lg.drms_attn = cuda::CudaTensor(params[base+7].shape_vec(), cuda::DType::FP16);
-        lg.drms_ffn  = cuda::CudaTensor(params[base+8].shape_vec(), cuda::DType::FP16);
-        lg.dq_norm   = cuda::CudaTensor(params[base+9].shape_vec(), cuda::DType::FP16);
-        lg.dk_norm   = cuda::CudaTensor(params[base+10].shape_vec(), cuda::DType::FP16);
+        lg.dwq = cuda::CudaTensor(params[base+0].shape_vec(), cuda::kActDType);
+        lg.dwk = cuda::CudaTensor(params[base+1].shape_vec(), cuda::kActDType);
+        lg.dwv = cuda::CudaTensor(params[base+2].shape_vec(), cuda::kActDType);
+        lg.dwo = cuda::CudaTensor(params[base+3].shape_vec(), cuda::kActDType);
+        lg.dw1 = cuda::CudaTensor(params[base+4].shape_vec(), cuda::kActDType);
+        lg.dw2 = cuda::CudaTensor(params[base+5].shape_vec(), cuda::kActDType);
+        lg.dw3 = cuda::CudaTensor(params[base+6].shape_vec(), cuda::kActDType);
+        lg.drms_attn = cuda::CudaTensor(params[base+7].shape_vec(), cuda::kActDType);
+        lg.drms_ffn  = cuda::CudaTensor(params[base+8].shape_vec(), cuda::kActDType);
+        lg.dq_norm   = cuda::CudaTensor(params[base+9].shape_vec(), cuda::kActDType);
+        lg.dk_norm   = cuda::CudaTensor(params[base+10].shape_vec(), cuda::kActDType);
     }
 }
 
@@ -685,64 +852,6 @@ static std::vector<cuda::CudaTensor*> gather_grads(ts::Grads& grads) {
         all.push_back(&lg.dq_norm); all.push_back(&lg.dk_norm);
     }
     return all;
-}
-
-// ─── Global-L2 gradient clipping (zero per-step allocation) ──────────────────
-static void clip_grads(ts::Grads& grads, float clip, float* d_norm_sq) {
-    if (clip <= 0.0f) return;
-    bool temp_alloc = false;
-    if (!d_norm_sq) {
-        cudaMalloc(&d_norm_sq, sizeof(float));
-        temp_alloc = true;
-    }
-    cudaMemsetAsync(d_norm_sq, 0, sizeof(float), cuda::ctx.compute_stream);
-
-    auto acc = gather_grads(grads);
-    for (auto* g : acc)
-        launch_l2_norm_sq((const __half*)g->data, d_norm_sq, g->numel(), cuda::ctx.compute_stream);
-
-    float h_norm_sq = 0.0f;
-    if (cuda::ctx.pinned_scalars) {
-        cudaMemcpyAsync(&cuda::ctx.pinned_scalars[0], d_norm_sq, sizeof(float),
-                        cudaMemcpyDeviceToHost, cuda::ctx.compute_stream);
-        cuda::sync_compute();
-        h_norm_sq = cuda::ctx.pinned_scalars[0];
-    } else {
-        cuda::sync_compute();
-        cudaMemcpy(&h_norm_sq, d_norm_sq, sizeof(float), cudaMemcpyDeviceToHost);
-    }
-    if (temp_alloc) cudaFree(d_norm_sq);
-
-    float global_norm = sqrtf(h_norm_sq);
-    if (std::isfinite(global_norm) && global_norm > clip) {
-        float coeff = clip / (global_norm + 1e-6f);
-        for (auto* g : acc)
-            launch_scale_fp16((__half*)g->data, coeff, g->numel(), cuda::ctx.compute_stream);
-    }
-}
-
-// ─── AdamW update over all params ───────────────────────────────────────────
-static void adamw_all(std::vector<cuda::CudaTensor>& params,
-                      std::vector<cuda::CudaTensor>& master,
-                      std::vector<cuda::CudaTensor>& opt_m,
-                      std::vector<cuda::CudaTensor>& opt_v,
-                      ts::Grads& grads, float lr, float wd, int step) {
-    cuda::adamw_step(params[0], master[0], opt_m[0], opt_v[0],
-                     grads.d_embed, lr, 0.9f, 0.95f, 1e-8f, wd, step + 1);
-    for (int l = 0; l < N_LAYERS; l++) {
-        int base = ts::layer_base(l);
-        auto& lg = grads.layers[l];
-        cuda::CudaTensor* lgrads[ts::kLayerParams] = {
-            &lg.dwq,&lg.dwk,&lg.dwv,&lg.dwo,
-            &lg.dw1,&lg.dw2,&lg.dw3,&lg.drms_attn,&lg.drms_ffn,&lg.dq_norm,&lg.dk_norm
-        };
-        for (int i = 0; i < ts::kLayerParams; i++)
-            cuda::adamw_step(params[base+i], master[base+i], opt_m[base+i], opt_v[base+i],
-                             *lgrads[i], lr, 0.9f, 0.95f, 1e-8f, (i < 7 ? wd : 0.0f), step + 1);
-    }
-    int frms_idx = ts::final_rms_index(N_LAYERS);
-    cuda::adamw_step(params[frms_idx], master[frms_idx], opt_m[frms_idx], opt_v[frms_idx],
-                     grads.d_final_rms, lr, 0.9f, 0.95f, 1e-8f, 0.0f, step + 1);
 }
 
 // ─── Multi-Tensor Fused GradNorm + NaN/Inf Guard + Clip + AdamW (2 launches, 0 sync) ─
@@ -766,7 +875,7 @@ static void ddp_allreduce(ts::Grads& grads) {
 
 // ─── One masked-CE training step (SFT / Phone) ──────────────────────────────
 // Returns the mean loss over non-masked tokens. Runs forward → CE → backward →
-// (DDP allreduce) → clip → AdamW. Weight-tying handled correctly.
+// (DDP allreduce) → fused clip+AdamW. Weight-tying handled correctly.
 static float train_step_ce(TrainState& st,
                            const std::vector<int>& tokens_cpu,
                            const std::vector<int>& targets_cpu,
@@ -795,14 +904,14 @@ static float train_step_ce(TrainState& st,
 
     cuda::CudaTensor d_loss_sum({1}, cuda::DType::F32);
     d_loss_sum.fill_zero(cuda::ctx.compute_stream);
-    cuda::CudaTensor d_logits({(int64_t)BS, (int64_t)MODEL_VOCAB}, cuda::DType::FP16);
+    cuda::CudaTensor d_logits({(int64_t)BS, (int64_t)MODEL_VOCAB}, cuda::kActDType);
     {
         cuda::ArenaScope logits_scope;
         auto logits = cuda::matmul_transb(x_final, params[0]);   // [B*S, V]
-        launch_ce_fwd_bwd_scaled((const __half*)logits.data, (const int*)d_targets.data,
+        launch_ce_fwd_bwd_scaled((const act_t*)logits.data, (const int*)d_targets.data,
                                  (const float*)d_mask.data,
                                  ce_grad_scale, nullptr,
-                                 nullptr, (float*)d_loss_sum.data, (__half*)d_logits.data,
+                                 nullptr, (float*)d_loss_sum.data, (act_t*)d_logits.data,
                                  BS, MODEL_VOCAB, cuda::ctx.compute_stream);
     }
 
@@ -904,6 +1013,7 @@ int main(int argc, char** argv) {
         else if (arg == "--ddp")                     g_use_ddp = true;
         else if (arg == "--num_gpus" && i+1 < argc)  g_num_gpus = std::stoi(argv[++i]);
         else if (arg == "--resume")                  g_resume = true;
+        else if (arg == "--init_chat_tokens")        g_init_chat_tokens = true;
         else if (arg == "--rl_dir" && i+1 < argc)    g_rl_dir = argv[++i];
         else if (arg == "--n_samples" && i+1 < argc) g_rl_n_samples = std::stoi(argv[++i]);
         else if (arg == "--rl_max_new" && i+1 < argc) g_rl_max_new = std::stoi(argv[++i]);
@@ -914,34 +1024,69 @@ int main(int argc, char** argv) {
         else if (arg == "--rl_workdir" && i+1 < argc) g_rl_workdir = argv[++i];
         else if (arg == "--help") {
             printf("Usage: train_sft_cuda --stage <2|3|4|5> [options]\n");
-            printf("  --stage 2          SFT (Supervised Fine-Tuning)\n");
-            printf("  --stage 3          DPO (Direct Preference Optimization)\n");
-            printf("  --stage 4          Phone Adapter\n");
-            printf("  --stage 5          RL (GRPO-lite, rule-based verifier)\n");
-            printf("  --arch_config      Architecture JSON [built-in 492M]\n");
-            printf("  --base_model       Pretrained model checkpoint\n");
-            printf("  --sft_dir          SFT data directory\n");
-            printf("  --dpo_dir          DPO data directory\n");
-            printf("  --rl_dir           RL data directory (JSONL verifiable tasks)\n");
-            printf("  --n_samples        RL completions sampled per prompt [6]\n");
-            printf("  --rl_max_new       RL max new tokens per completion [80]\n");
-            printf("  --rl_beta          RL KL penalty coefficient [0.1]\n");
-            printf("  --rl_temp          RL sampling temperature [0.8]\n");
-            printf("  --rl_top_k         RL top-k sampling [50]\n");
-            printf("  --verifier_cmd     Verifier command (req.jsonl out.jsonl) [python3 scripts/rl_verifier.py]\n");
-            printf("  --rl_workdir       RL scratch dir for verifier I/O [rl_work]\n");
-            printf("  --batch_size       Batch size [4]\n");
-            printf("  --epochs           Number of epochs [3]\n");
-            printf("  --lr               Learning rate [3e-5]\n");
-            printf("  --max_seq          Max sequence length [512]\n");
-            printf("  --grad_clip        Global grad-norm clip [1.0]\n");
-            printf("  --save_every       Save checkpoint every N steps [200]\n");
-            printf("  --upload_every     Upload checkpoint to GDrive every N steps [0=off]\n");
-            printf("  --upload_script    Path to upload_gdrive.py [scripts/upload_gdrive.py]\n");
-            printf("  --ddp              Enable multi-GPU DDP (NCCL)\n");
-            printf("  --resume           Resume from checkpoint (weights + optim + step)\n");
+            printf("  --stage 2            SFT (Supervised Fine-Tuning)\n");
+            printf("  --stage 3            DPO (Direct Preference Optimization)\n");
+            printf("  --stage 4            Phone Adapter\n");
+            printf("  --stage 5            RL (GRPO-lite, rule-based verifier)\n");
+            printf("  --arch_config <path> Architecture JSON [built-in Tier A 1.37B]\n");
+            printf("  --base_model <path>  Pretrained/base checkpoint [checkpoints/ckpt_pretrain_final.safetensors]\n");
+            printf("  --ref_model <path>   Frozen reference model for DPO/RL [defaults to --base_model]\n");
+            printf("  --vocab_dir <path>   Vocab directory [vocab_10]\n");
+            printf("  --bpe <path>         BPE binary model path (optional)\n");
+            printf("  --checkpoint_dir <p> Checkpoint output dir [checkpoints]\n");
+            printf("  --sft_dir <path>     SFT data directory [sft_data/sft_mixed_enja]\n");
+            printf("  --dpo_dir <path>     DPO data directory [sft_data/dpo_ceiling_enja]\n");
+            printf("  --phone_dir <path>   Phone adapter data directory [sft_data/phone]\n");
+            printf("  --rl_dir <path>      RL data directory [rl_data/ceiling_enja]\n");
+            printf("  --dpo_beta <float>   DPO beta [0.1]\n");
+            printf("  --dpo_max_margin <f> DPO reward margin clip [4.0]\n");
+            printf("  --n_samples <N>      RL completions sampled per prompt [6]\n");
+            printf("  --rl_max_new <N>     RL max new tokens per completion [384]\n");
+            printf("  --rl_beta <float>    RL KL penalty coefficient [0.1]\n");
+            printf("  --rl_temp <float>    RL sampling temperature [0.8]\n");
+            printf("  --rl_top_k <N>       RL top-k sampling [50]\n");
+            printf("  --verifier_cmd <cmd> Verifier command [python3 scripts/rl_verifier.py]\n");
+            printf("  --rl_workdir <path>  RL scratch dir for verifier I/O [rl_work]\n");
+            printf("  --batch_size <N>     Batch size per GPU [4]\n");
+            printf("  --epochs <N>         Number of epochs [2]\n");
+            printf("  --max_steps <N>      Max optimizer steps (-1=all) [-1]\n");
+            printf("  --lr <float>         Learning rate [2e-5]\n");
+            printf("  --warmup <N>         LR warmup steps [100]\n");
+            printf("  --max_seq <N>        Max sequence length [1024]\n");
+            printf("  --grad_clip <float>  Global grad-norm clip [1.0]\n");
+            printf("  --log_every <N>      Log every N steps [10]\n");
+            printf("  --save_every <N>     Save checkpoint every N steps [200]\n");
+            printf("  --upload_every <N>   Upload checkpoint every N steps [0=off]\n");
+            printf("  --sft_upload_every N Override upload interval for SFT\n");
+            printf("  --dpo_upload_every N Override upload interval for DPO\n");
+            printf("  --upload_script <p>  Path to upload_gdrive.py (empty=disabled unless interval>0)\n");
+            printf("  --init_chat_tokens   Opt-in: warm-start SYSTEM/USER/ASSISTANT/PAD from BOS/EOS (Stage 2)\n");
+            printf("  --ddp                Enable multi-GPU DDP (NCCL)\n");
+            printf("  --num_gpus <N>       Number of GPUs for DDP [2]\n");
+            printf("  --resume             Resume from checkpoint (weights + optim + FP32 master + step)\n");
             return 0;
         }
+        else {
+            fprintf(stderr, "[ERR] Unknown or incomplete CLI argument: '%s' (run with --help)\n", arg.c_str());
+            return 1;
+        }
+    }
+
+    // Validate CLI parameters before touching GPU or indexing stage tables
+    if (g_stage < 2 || g_stage > 5) {
+        fprintf(stderr, "[ERR] --stage must be 2 (SFT), 3 (DPO), 4 (Phone), or 5 (RL); got %d\n", g_stage);
+        return 1;
+    }
+    if (g_batch_size <= 0 || g_max_seq <= 1 || g_epochs <= 0 ||
+        g_log_every <= 0 || g_save_every <= 0 ||
+        g_rl_n_samples <= 0 || g_rl_max_new <= 0 ||
+        !std::isfinite(g_lr) || g_lr <= 0.0f ||
+        !std::isfinite(g_grad_clip) || g_grad_clip < 0.0f) {
+        fprintf(stderr, "[ERR] Invalid CLI parameters: batch_size=%d max_seq=%d epochs=%d "
+                        "log_every=%d save_every=%d lr=%g grad_clip=%g n_samples=%d rl_max_new=%d\n",
+                g_batch_size, g_max_seq, g_epochs, g_log_every, g_save_every,
+                g_lr, g_grad_clip, g_rl_n_samples, g_rl_max_new);
+        return 1;
     }
 
     // ─── Init CUDA (DDP: fork BEFORE any CUDA call) ─────────────────────────
@@ -959,6 +1104,10 @@ int main(int argc, char** argv) {
 #ifdef USE_DDP
     int ddp_device = 0;
     if (g_use_ddp) {
+        if (g_num_gpus < 2) {
+            fprintf(stderr, "[ERR] --ddp requires --num_gpus >= 2 (got %d)\n", g_num_gpus);
+            return 1;
+        }
         if (!cuda::ddp::init(g_num_gpus)) {   // fork only, no CUDA yet
             fprintf(stderr, "[ERR] DDP fork failed\n");
             return 1;
@@ -974,15 +1123,20 @@ int main(int argc, char** argv) {
         }
     }
 #else
+    if (g_use_ddp) {
+        fprintf(stderr, "[ERR] --ddp requested, but binary was built without USE_DDP (NCCL). Rebuild with -DUSE_DDP=ON.\n");
+        return 1;
+    }
     cuda::ctx.init(0);
     cuda::nvml_init();
 #endif
 
     const char* stage_names[] = {"", "", "SFT", "DPO", "Phone", "RL"};
-    printf("\n[Stage %d: %s] %.1fM model | FP16 | batch=%d | seq=%d | lr=%.1e%s\n",
+    printf("\n[Stage %d: %s] %.1fM model | %s | batch=%d | seq=%d | lr=%.1e",
            g_stage, stage_names[g_stage], g_arch.param_count() / 1e6,
-           g_batch_size, g_max_seq, g_lr,
-           g_use_ddp ? " | DDP x2" : "");
+           ACT_DTYPE_NAME, g_batch_size, g_max_seq, g_lr);
+    if (g_use_ddp) printf(" | DDP x%d", ddp_world());
+    printf("\n");
 
     // Load tokenizer
     BPEEncoder tok;
@@ -1012,6 +1166,12 @@ int main(int argc, char** argv) {
     }
     if (tok.vocab_size() == 0) {
         fprintf(stderr, "[ERR] Tokenizer loaded zero tokens.\n");
+        return 1;
+    }
+    if ((int)tok.vocab_size() != MODEL_VOCAB) {
+        fprintf(stderr, "[ERR] Tokenizer vocab_size (%zu) != model vocab_size (%d) — "
+                        "point --vocab_dir/--bpe and --arch_config at the matching build.\n",
+                tok.vocab_size(), MODEL_VOCAB);
         return 1;
     }
     printf("[TOK] Loaded: vocab_size=%zu\n", tok.vocab_size());
@@ -1062,15 +1222,59 @@ int main(int argc, char** argv) {
                 "[ERR] Tokenizer special IDs invalid: bos=%d eos=%d pad=%d system=%d user=%d assistant=%d end=%d\n",
                 TOK_BOS, TOK_EOS, TOK_PAD, TOK_SYSTEM, TOK_USER, TOK_ASSISTANT, TOK_END);
         fprintf(stderr,
-                "[ERR] Ensure the runtime can load the matching bpe_v9.bin or vocab_9 files before Stage %d.\n",
+                "[ERR] Ensure the runtime can load the matching bpe_v10.bin or vocab_10 files before Stage %d.\n",
                 g_stage);
         return 1;
     }
     printf("[TOK] Special ids: bos=%d eos=%d pad=%d system=%d user=%d assistant=%d end=%d\n",
            TOK_BOS, TOK_EOS, TOK_PAD, TOK_SYSTEM, TOK_USER, TOK_ASSISTANT, TOK_END);
 
-    // Load base model + master/optimizer
-    auto params = load_model(g_base_model);
+    // ─── Resolve resume metadata BEFORE loading model weights ──────────────
+    // Avoids loading --base_model twice and allows resuming even if --base_model was moved.
+    const char* stage_tag = (g_stage == 2) ? "sft" : (g_stage == 3) ? "dpo" : (g_stage == 4) ? "phone" : "rl";
+    int    start_step       = 0;
+    int    start_epoch      = 0;
+    size_t start_sample_idx = 0;
+    std::string resume_weights_path;
+    bool   resumed_from_stage = false;
+
+    if (g_resume) {
+        std::string sp = g_checkpoint_dir + "/train_state_" + stage_tag + ".txt";
+        if (fs::exists(sp)) {
+            std::string last_ckpt;
+            std::ifstream sf(sp);
+            std::string line;
+            while (std::getline(sf, line)) {
+                while (!line.empty() && (line.back() == '\r' || line.back() == '\n')) line.pop_back();
+                if      (line.rfind("step=", 0)       == 0) start_step       = std::stoi(line.substr(5));
+                else if (line.rfind("epoch=", 0)      == 0) start_epoch      = std::stoi(line.substr(6));
+                else if (line.rfind("sample_idx=", 0) == 0) start_sample_idx = std::stoull(line.substr(11));
+                else if (line.rfind("last_ckpt=", 0)  == 0) last_ckpt        = line.substr(10);
+            }
+            if (!last_ckpt.empty()) {
+                std::string candidate = g_checkpoint_dir + "/" + last_ckpt;
+                if (fs::exists(candidate)) {
+                    resume_weights_path = candidate;
+                    resumed_from_stage  = true;
+                }
+            }
+        } else {
+            printf("[RESUME] No train_state found for stage '%s' — starting fresh from --base_model\n",
+                   stage_tag);
+        }
+    }
+
+    // Load initial weights (from resumed stage checkpoint if present, else --base_model)
+    const std::string init_weights_path = resumed_from_stage ? resume_weights_path : g_base_model;
+    std::vector<cuda::CudaTensor> params;
+    try {
+        params = load_model(init_weights_path);
+    } catch (const std::exception& e) {
+        fprintf(stderr, "[ERR] Failed to load model weights from %s: %s\n",
+                init_weights_path.c_str(), e.what());
+        return 1;
+    }
+
     std::vector<cuda::CudaTensor> master_params, opt_m, opt_v;
     for (auto& p : params) {
         master_params.push_back(cuda::astype(p, cuda::DType::F32));
@@ -1078,23 +1282,19 @@ int main(int argc, char** argv) {
         opt_v.push_back(cuda::zeros_like(cuda::CudaTensor(p.shape_vec(), cuda::DType::F32)));
     }
 
-    // ─── Init untrained special-token embeddings from trained ones ────────
-    // Tokens 1,2,3,15 were never seen during pretraining — their embeddings
-    // are close to random init. Copy BOS(0) → SYSTEM(1), USER(2), ASSISTANT(3)
-    // and EOS(4) → PAD(15) so SFT doesn't start from untrained embeddings.
-    // NOTE: This is a temporary workaround until pretraining is re-run with
-    // chat data mixed in via data/corpus_final/mixed/.
-    if (g_stage == 2 && !g_resume) {
+    // ─── Optional warm-start of untrained chat special-token embeddings ────
+    // Opt-in via --init_chat_tokens so trained chat embeddings are never overwritten by surprise.
+    if (g_stage == 2 && g_init_chat_tokens && !resumed_from_stage) {
         auto copy_embed_row = [&](int dst_id, int src_id, const char* dst_name, const char* src_name) {
             if (bad_tok(dst_id) || bad_tok(src_id)) {
-                fprintf(stderr,
-                        "[ERR] Cannot initialize %s from %s: dst=%d src=%d\n",
+                fprintf(stderr, "[ERR] Cannot initialize %s from %s: dst=%d src=%d\n",
                         dst_name, src_name, dst_id, src_id);
                 return false;
             }
-            size_t row_bytes = (size_t)D_MODEL * sizeof(__half);
-            cudaError_t err = cudaMemcpy((__half*)params[0].data + (size_t)dst_id * D_MODEL,
-                                         (const __half*)params[0].data + (size_t)src_id * D_MODEL,
+            if (dst_id == src_id) return true;
+            size_t row_bytes = (size_t)D_MODEL * sizeof(act_t);
+            cudaError_t err = cudaMemcpy((act_t*)params[0].data + (size_t)dst_id * D_MODEL,
+                                         (const act_t*)params[0].data + (size_t)src_id * D_MODEL,
                                          row_bytes, cudaMemcpyDeviceToDevice);
             if (err != cudaSuccess) {
                 fprintf(stderr, "[ERR] Failed to copy %s embedding from %s: %s\n",
@@ -1115,18 +1315,16 @@ int main(int argc, char** argv) {
         if (!copy_embed_row(TOK_SYSTEM, TOK_BOS, "SYSTEM", "BOS") ||
             !copy_embed_row(TOK_USER, TOK_BOS, "USER", "BOS") ||
             !copy_embed_row(TOK_ASSISTANT, TOK_BOS, "ASSISTANT", "BOS") ||
-            !copy_embed_row(TOK_PAD, TOK_EOS, "PAD", "EOS")) {
+            (TOK_PAD != TOK_BOS && !copy_embed_row(TOK_PAD, TOK_EOS, "PAD", "EOS"))) {
             return 1;
         }
-        printf("[INIT] Copied BOS(%d) embedding → SYSTEM(%d) USER(%d) ASSISTANT(%d)\n",
-            TOK_BOS, TOK_SYSTEM, TOK_USER, TOK_ASSISTANT);
-        printf("[INIT] Copied EOS(%d) embedding → PAD(%d)\n", TOK_EOS, TOK_PAD);
+        printf("[INIT] Warm-started chat special tokens from BOS(%d)/EOS(%d)\n", TOK_BOS, TOK_EOS);
     } else {
-        printf("[INIT] Preserving trained chat special-token embeddings from %s (stage=%d, resume=%d)\n",
-               g_base_model.c_str(), g_stage, (int)g_resume);
+        printf("[INIT] Preserving trained special-token embeddings from %s (stage=%d, resume=%d)\n",
+               init_weights_path.c_str(), g_stage, (int)resumed_from_stage);
     }
 
-    // Dual RoPE tables (global full-attn & local SWA)
+    // Dual RoPE tables (global full-attn & local SWA) computed in FP64 for 128K accuracy
     float *rope_cos = nullptr, *rope_sin = nullptr;
     float *rope_cos_local = nullptr, *rope_sin_local = nullptr;
     {
@@ -1134,16 +1332,30 @@ int main(int argc, char** argv) {
             int half_dim = D_HEAD / 2;
             std::vector<float> cos_h((size_t)MAX_SEQ_LEN * half_dim),
                                sin_h((size_t)MAX_SEQ_LEN * half_dim);
-            for (int pos = 0; pos < MAX_SEQ_LEN; pos++)
+            const double d_theta = (double)theta;
+            const double d_dh    = (double)D_HEAD;
+            for (int pos = 0; pos < MAX_SEQ_LEN; pos++) {
                 for (int j = 0; j < half_dim; j++) {
-                    float freq = (float)pos / powf(theta, 2.0f * j / D_HEAD);
-                    cos_h[(size_t)pos * half_dim + j] = cosf(freq);
-                    sin_h[(size_t)pos * half_dim + j] = sinf(freq);
+                    double freq = (double)pos / std::pow(d_theta, (2.0 * (double)j) / d_dh);
+                    cos_h[(size_t)pos * half_dim + j] = (float)std::cos(freq);
+                    sin_h[(size_t)pos * half_dim + j] = (float)std::sin(freq);
                 }
-            cudaMalloc(&d_cos, cos_h.size() * sizeof(float));
-            cudaMalloc(&d_sin, sin_h.size() * sizeof(float));
-            cudaMemcpy(d_cos, cos_h.data(), cos_h.size() * sizeof(float), cudaMemcpyHostToDevice);
-            cudaMemcpy(d_sin, sin_h.data(), sin_h.size() * sizeof(float), cudaMemcpyHostToDevice);
+            }
+            const size_t nbytes = cos_h.size() * sizeof(float);
+            cudaError_t e1 = cudaMalloc(&d_cos, nbytes);
+            cudaError_t e2 = cudaMalloc(&d_sin, nbytes);
+            if (e1 != cudaSuccess || e2 != cudaSuccess || !d_cos || !d_sin) {
+                fprintf(stderr, "[FATAL][RoPE] cudaMalloc failed (%zu bytes): %s / %s\n",
+                        nbytes, cudaGetErrorString(e1), cudaGetErrorString(e2));
+                std::abort();
+            }
+            cudaError_t c1 = cudaMemcpy(d_cos, cos_h.data(), nbytes, cudaMemcpyHostToDevice);
+            cudaError_t c2 = cudaMemcpy(d_sin, sin_h.data(), nbytes, cudaMemcpyHostToDevice);
+            if (c1 != cudaSuccess || c2 != cudaSuccess) {
+                fprintf(stderr, "[FATAL][RoPE] cudaMemcpy failed: %s / %s\n",
+                        cudaGetErrorString(c1), cudaGetErrorString(c2));
+                std::abort();
+            }
         };
         build_rope_dev(ROPE_THETA_GLOBAL, rope_cos, rope_sin);
         build_rope_dev(ROPE_THETA_LOCAL,  rope_cos_local, rope_sin_local);
@@ -1164,115 +1376,64 @@ int main(int argc, char** argv) {
     st.dims.global_attn_every = GLOBAL_ATTN_EVERY;
     st.dims.rope_cos_local = rope_cos_local;
     st.dims.rope_sin_local = rope_sin_local;
+    st.dims.rope_max_pos   = MAX_SEQ_LEN;
     alloc_grads(st.grads, params);
-    cudaMalloc(&st.d_norm_sq, sizeof(float));
     cuda::sync_compute();
 
-    // ─── Resume state (populated by --resume block below) ─────────────────
-    const char* stage_tag_early = (g_stage == 2) ? "sft" : (g_stage == 3) ? "dpo" : (g_stage == 4) ? "phone" : "rl";
-    int   start_step   = 0;
-    int   start_epoch  = 0;
-    size_t start_sample_idx = 0;
-
-    if (g_resume) {
-        std::string sp = g_checkpoint_dir + "/train_state_" + stage_tag_early + ".txt";
-        if (fs::exists(sp)) {
-            std::string last_ckpt;
-            std::ifstream sf(sp);
-            std::string line;
-            while (std::getline(sf, line)) {
-                if      (line.rfind("step=", 0)        == 0) start_step        = std::stoi(line.substr(5));
-                else if (line.rfind("epoch=", 0)       == 0) start_epoch       = std::stoi(line.substr(6));
-                else if (line.rfind("sample_idx=", 0)  == 0) start_sample_idx  = std::stoull(line.substr(11));
-                else if (line.rfind("last_ckpt=", 0)   == 0) last_ckpt         = line.substr(10);
-            }
-            sf.close();
-
-            // Reload weights from the last saved checkpoint (overrides base_model).
-            if (!last_ckpt.empty()) {
-                std::string wpath = g_checkpoint_dir + "/" + last_ckpt;
-                if (fs::exists(wpath)) {
-                    printf("[RESUME] Loading weights: %s\n", wpath.c_str());
-                    SafeTensorsLoader loader(wpath);
-                    std::vector<__half> buf(params[0].numel());
-                    loader.read_into_fp16("embed.weight", buf.data());
-                    cudaMemcpy(params[0].data, buf.data(), params[0].nbytes, cudaMemcpyHostToDevice);
-                    const char* names[ts::kLayerParams] = {
-                        "wq","wk","wv","wo","w1","w2","w3","rms_attn","rms_ffn","q_norm","k_norm"
-                    };
-                    for (int l = 0; l < N_LAYERS; l++) {
-                        int base = ts::layer_base(l);
-                        for (int n = 0; n < ts::kLayerParams; n++) {
-                            std::string tn = "layer." + std::to_string(l) + "." + names[n] + ".weight";
-                            auto& p = params[base + n];
-                            if (n >= 9 && !loader.has_tensor(tn)) continue;
-                            std::vector<__half> pbuf(p.numel());
-                            loader.read_into_fp16(tn, pbuf.data());
-                            cudaMemcpy(p.data, pbuf.data(), p.nbytes, cudaMemcpyHostToDevice);
-                        }
-                    }
-                    auto& frms = params[ts::final_rms_index(N_LAYERS)];
-                    std::vector<__half> fb(frms.numel());
-                    loader.read_into_fp16("final_rms.weight", fb.data());
-                    cudaMemcpy(frms.data, fb.data(), frms.nbytes, cudaMemcpyHostToDevice);
-                    // Refresh master (FP32) from reloaded FP16 weights.
-                    for (size_t i = 0; i < params.size(); i++)
-                        master_params[i] = cuda::astype(params[i], cuda::DType::F32);
-                }
-            }
-
-            // Load optimizer state (m, v FP32).
-            std::string opath = g_checkpoint_dir + "/ckpt_" + stage_tag_early + "_optim.safetensors";
-            if (fs::exists(opath)) {
-                printf("[RESUME] Loading optimizer: %s\n", opath.c_str());
+    // ─── Restore optimizer states + FP32 master weights on --resume ────────
+    if (resumed_from_stage) {
+        std::string opath = g_checkpoint_dir + "/ckpt_" + stage_tag + "_optim.safetensors";
+        if (fs::exists(opath)) {
+            printf("[RESUME] Loading optimizer+master: %s\n", opath.c_str());
+            try {
                 SafeTensorsLoader ol(opath);
                 const char* layer_names[ts::kLayerParams] = {
                     "wq","wk","wv","wo","w1","w2","w3","rms_attn","rms_ffn","q_norm","k_norm"
                 };
-                auto load_f32 = [&](cuda::CudaTensor& t, const std::string& name) {
+                size_t restored_opt = 0, restored_master = 0;
+                auto load_f32 = [&](cuda::CudaTensor& t, const std::string& name, size_t& cnt) {
                     if (!ol.has_tensor(name)) return;
                     std::vector<float> hbuf(t.numel());
-                    ol.read_into_f32(name, hbuf.data());
+                    ol.read_into_f32(name, hbuf.data(), t.numel());
                     cudaMemcpy(t.data, hbuf.data(), t.numel() * sizeof(float), cudaMemcpyHostToDevice);
+                    cnt++;
                 };
-                load_f32(opt_m[0], "m.embed");
-                load_f32(opt_v[0], "v.embed");
+                load_f32(opt_m[0], "m.embed", restored_opt);
+                load_f32(opt_v[0], "v.embed", restored_opt);
+                load_f32(master_params[0], "master.embed", restored_master);
                 for (int l = 0; l < N_LAYERS; l++) {
                     int base = ts::layer_base(l);
                     for (int i = 0; i < ts::kLayerParams; i++) {
                         std::string pfx = "layer." + std::to_string(l) + "." + layer_names[i];
-                        load_f32(opt_m[base + i], "m." + pfx);
-                        load_f32(opt_v[base + i], "v." + pfx);
+                        load_f32(opt_m[base + i], "m." + pfx, restored_opt);
+                        load_f32(opt_v[base + i], "v." + pfx, restored_opt);
+                        load_f32(master_params[base + i], "master." + pfx, restored_master);
                     }
                 }
                 int frms_idx = ts::final_rms_index(N_LAYERS);
-                load_f32(opt_m[frms_idx], "m.final_rms");
-                load_f32(opt_v[frms_idx], "v.final_rms");
-                printf("[RESUME] Optimizer states restored (%zu tensors)\n", opt_m.size() * 2);
-            } else {
-                printf("[RESUME] No optimizer file — cold optimizer (m=0, v=0)\n");
+                load_f32(opt_m[frms_idx], "m.final_rms", restored_opt);
+                load_f32(opt_v[frms_idx], "v.final_rms", restored_opt);
+                load_f32(master_params[frms_idx], "master.final_rms", restored_master);
+                printf("[RESUME] Restored %zu optimizer tensors + %zu FP32 master tensors%s\n",
+                       restored_opt, restored_master,
+                       restored_master == 0 ? " (legacy ckpt: master rebuilt from weights)" : "");
+            } catch (const std::exception& e) {
+                fprintf(stderr, "[ERR][RESUME] Failed to load optimizer state (%s): %s\n",
+                        opath.c_str(), e.what());
+                return 1;
             }
-
-            printf("[RESUME] Restored at step=%d, epoch=%d, sample_idx=%zu\n",
-                   start_step, start_epoch, start_sample_idx);
         } else {
-            printf("[RESUME] No train_state found for stage '%s' — starting fresh\n",
-                   stage_tag_early);
+            printf("[RESUME] No optimizer file — cold optimizer (m=0, v=0)\n");
         }
+        printf("[RESUME] Restored at step=%d, epoch=%d, sample_idx=%zu\n",
+               start_step, start_epoch, start_sample_idx);
     }
 
     // Build persistent Multi-Tensor Fused Optimizer table (BEFORE arena init!)
     ts::build_param_grad_table(N_LAYERS, st.grads, st.opt_grad_ptrs, st.opt_wd_mults);
     st.mt_opt.init(params, master_params, opt_m, opt_v, st.opt_grad_ptrs, st.opt_wd_mults);
 
-    // ─── Save checkpoint utility (weights + optimizer + train_state) ──────
-    // Layout on disk:
-    //   ckpt<suffix>.safetensors     — FP16 model weights
-    //   ckpt_<tag>_optim.safetensors — FP32 optimizer m,v (single file, overwritten)
-    //   train_state_<tag>.txt        — step, epoch, sample_idx (single file, overwritten)
-    // where <tag> = sft | dpo | phone (derived from stage).
-    const char* stage_tag = (g_stage == 2) ? "sft" : (g_stage == 3) ? "dpo" : (g_stage == 4) ? "phone" : "rl";
-
+    // ─── Save checkpoint utility (weights + FP32 optimizer/master + atomic train_state) ─
     auto save_stage_checkpoint = [&](const std::string& suffix,
                                      int cur_step = -1, int cur_epoch = -1,
                                      size_t cur_sample_idx = 0) {
@@ -1284,14 +1445,14 @@ int main(int argc, char** argv) {
         SafeTensorsWriter w;
 
         // Keep all host buffers alive until finalize() (writer stores pointers).
-        std::vector<std::vector<__half>> host_bufs;
+        std::vector<std::vector<act_t>> host_bufs;
         host_bufs.reserve(1 + N_LAYERS * ts::kLayerParams + 1);
 
         {
             host_bufs.emplace_back(params[0].numel());
             auto& host = host_bufs.back();
             cudaMemcpy(host.data(), params[0].data, params[0].nbytes, cudaMemcpyDeviceToHost);
-            w.add_tensor("embed.weight", STDtype::F16,
+            w.add_tensor("embed.weight", kActSTDtype,
                          {(uint32_t)params[0].shape[0], (uint32_t)params[0].shape[1]}, host.data());
         }
         const char* layer_names[ts::kLayerParams] = {
@@ -1306,9 +1467,9 @@ int main(int argc, char** argv) {
                 cudaMemcpy(host.data(), p.data, p.nbytes, cudaMemcpyDeviceToHost);
                 std::string tname = "layer." + std::to_string(l) + "." + layer_names[i] + ".weight";
                 if (p.ndim == 1)
-                    w.add_tensor(tname, STDtype::F16, {(uint32_t)p.numel()}, host.data());
+                    w.add_tensor(tname, kActSTDtype, {(uint32_t)p.numel()}, host.data());
                 else
-                    w.add_tensor(tname, STDtype::F16,
+                    w.add_tensor(tname, kActSTDtype,
                                  {(uint32_t)p.shape[0], (uint32_t)p.shape[1]}, host.data());
             }
         }
@@ -1317,17 +1478,18 @@ int main(int argc, char** argv) {
             host_bufs.emplace_back(frms.numel());
             auto& host = host_bufs.back();
             cudaMemcpy(host.data(), frms.data, frms.nbytes, cudaMemcpyDeviceToHost);
-            w.add_tensor("final_rms.weight", STDtype::F16, {(uint32_t)frms.numel()}, host.data());
+            w.add_tensor("final_rms.weight", kActSTDtype, {(uint32_t)frms.numel()}, host.data());
         }
         w.finalize(path);
-        printf("[CKPT] Saved FP16: %s (%.1f MB)\n", path.c_str(), (float)fs::file_size(path) / 1e6f);
+        printf("[CKPT] Saved %s: %s (%.1f MB)\n",
+               ACT_DTYPE_NAME, path.c_str(), (float)fs::file_size(path) / 1e6f);
 
-        // ── Save optimizer state (m, v FP32) — overwrite single file ──
+        // ── Save optimizer state (m, v, AND FP32 master weights) — atomic overwrite ──
         {
             std::string opt_path = g_checkpoint_dir + "/ckpt_" + stage_tag + "_optim.safetensors";
             SafeTensorsWriter ow;
             std::vector<std::vector<float>> obufs;
-            obufs.reserve(params.size() * 2);
+            obufs.reserve(params.size() * 3);
             auto save_f32 = [&](const cuda::CudaTensor& t, const std::string& name) {
                 obufs.emplace_back(t.numel());
                 auto& hbuf = obufs.back();
@@ -1340,54 +1502,82 @@ int main(int argc, char** argv) {
             };
             save_f32(opt_m[0], "m.embed");
             save_f32(opt_v[0], "v.embed");
+            save_f32(master_params[0], "master.embed");
             for (int l = 0; l < N_LAYERS; l++) {
                 int base = ts::layer_base(l);
                 for (int i = 0; i < ts::kLayerParams; i++) {
                     std::string pfx = "layer." + std::to_string(l) + "." + layer_names[i];
                     save_f32(opt_m[base + i], "m." + pfx);
                     save_f32(opt_v[base + i], "v." + pfx);
+                    save_f32(master_params[base + i], "master." + pfx);
                 }
             }
             int frms_idx = ts::final_rms_index(N_LAYERS);
             save_f32(opt_m[frms_idx], "m.final_rms");
             save_f32(opt_v[frms_idx], "v.final_rms");
+            save_f32(master_params[frms_idx], "master.final_rms");
             ow.finalize(opt_path);
-            printf("[CKPT] Optimizer: %s (%.1f MB)\n", opt_path.c_str(),
+            printf("[CKPT] Optimizer+Master(FP32): %s (%.1f MB)\n", opt_path.c_str(),
                    (float)fs::file_size(opt_path) / 1e6f);
         }
 
-        // ── Save train_state (step/epoch/sample_idx + last-ckpt suffix) ──
+        // ── Save train_state atomically (.tmp -> rename) ──
         if (cur_step >= 0) {
             std::string sp = g_checkpoint_dir + "/train_state_" + stage_tag + ".txt";
-            std::ofstream sf(sp);
-            sf << "step=" << cur_step << "\n";
-            sf << "epoch=" << cur_epoch << "\n";
-            sf << "sample_idx=" << cur_sample_idx << "\n";
-            sf << "last_ckpt=ckpt" << suffix << ".safetensors\n";
-            sf.close();
+            std::string tmp = sp + ".tmp";
+            std::ostringstream ss;
+            ss << "step=" << cur_step << "\n";
+            ss << "epoch=" << cur_epoch << "\n";
+            ss << "sample_idx=" << cur_sample_idx << "\n";
+            ss << "last_ckpt=ckpt" << suffix << ".safetensors\n";
+            {
+                std::ofstream sf(tmp, std::ios::binary | std::ios::trunc);
+                sf << ss.str();
+                sf.flush();
+            }
+            std::error_code rec;
+            fs::rename(tmp, sp, rec);
+            if (rec) {
+                std::ofstream sf(sp, std::ios::binary | std::ios::trunc);
+                sf << ss.str();
+            }
         }
     };
 
-    // ─── Upload to Google Drive (async: snapshot+compress+upload) ──────────
-    // Resolve effective upload interval per stage
-    int sft_upload_interval  = (g_sft_upload_every >= 0) ? g_sft_upload_every : g_upload_every;
-    int dpo_upload_interval  = (g_dpo_upload_every >= 0) ? g_dpo_upload_every : g_upload_every;
+    // ─── Upload to Google Drive (gated; snapshot for async, sync for final) ──
+    int sft_upload_interval = (g_sft_upload_every >= 0) ? g_sft_upload_every : g_upload_every;
+    int dpo_upload_interval = (g_dpo_upload_every >= 0) ? g_dpo_upload_every : g_upload_every;
+    int rl_upload_interval  = g_upload_every;
 
-    auto trigger_upload = [&](int cur_step, const char* stage) {
+    auto trigger_upload = [&](int cur_step, const char* stage, bool async_mode) {
 #ifdef USE_DDP
         if (g_use_ddp && !cuda::ddp::is_main()) return;
 #endif
         std::string script = g_upload_script.empty()
             ? "python3 scripts/upload_gdrive.py"
             : g_upload_script;
-        std::string cmd = script
-            + " --ckpt_dir " + g_checkpoint_dir
-            + " --step " + std::to_string(cur_step)
-            + " --stage " + stage
-            + " --zip"
-            + " &";
-        printf("[UPLOAD] Triggering upload (step=%d, stage=%s)...\n", cur_step, stage);
-        (void)system(cmd.c_str());
+        if (async_mode) {
+            std::string snap_dir = make_stage_upload_snapshot(g_checkpoint_dir, stage, cur_step);
+            std::string up = script
+                + " --ckpt_dir " + shell_quote(snap_dir)
+                + " --step " + std::to_string(cur_step)
+                + " --stage " + shell_quote(stage)
+                + " --zip";
+            std::string cmd = (snap_dir != g_checkpoint_dir)
+                ? ("(" + up + "; rm -rf " + shell_quote(snap_dir) + ") &")
+                : (up + " &");
+            printf("[UPLOAD] Triggering async upload from %s (step=%d, stage=%s)...\n",
+                   snap_dir.c_str(), cur_step, stage);
+            (void)system(cmd.c_str());
+        } else {
+            std::string cmd = script
+                + " --ckpt_dir " + shell_quote(g_checkpoint_dir)
+                + " --step " + std::to_string(cur_step)
+                + " --stage " + shell_quote(stage)
+                + " --zip";
+            printf("[UPLOAD] Running final upload (step=%d, stage=%s)...\n", cur_step, stage);
+            (void)system(cmd.c_str());
+        }
     };
 
     // ═══════════════════════════════════════════════════════════════════════
@@ -1415,6 +1605,11 @@ int main(int argc, char** argv) {
         const int   ddp_w      = ddp_world();
         const int   ddp_r      = ddp_rank();
         const size_t global_bs = (size_t)g_batch_size * (size_t)ddp_w;
+        if (samples.size() < global_bs) {
+            fprintf(stderr, "[ERR][%s] Dataset has only %zu samples (< global_bs=%zu); cannot run 1 step.\n",
+                    tag, samples.size(), global_bs);
+            return 1;
+        }
 
         // total_steps counts GLOBAL batches: one optimizer step consumes
         // global_bs samples, so the cosine schedule spans the real number of
@@ -1423,9 +1618,11 @@ int main(int argc, char** argv) {
         if (total_steps < 1) total_steps = 1;
         if (g_max_steps > 0) total_steps = std::min(total_steps, g_max_steps);
 
-        auto t0 = Clock::now();
+        auto t_last_log = Clock::now();
         int step = start_step;
-        float running_loss = 0;
+        float running_loss = 0.0f;
+        int   steps_since_log = 0;
+        uint64_t toks_since_log = 0;
 
         for (int epoch = start_epoch; epoch < g_epochs && !g_stop; epoch++) {
             // Same seed on every rank => same permutation => the disjoint
@@ -1473,6 +1670,8 @@ int main(int argc, char** argv) {
                 float loss_val = train_step_ce(st, batch_tokens, batch_targets, batch_mask,
                                                 B, S, lr, 0.01f, step);
                 running_loss += loss_val;
+                steps_since_log++;
+                toks_since_log += (uint64_t)global_bs * (uint64_t)S;
                 step++;
 
                 if (step % g_log_every == 0) {
@@ -1480,34 +1679,40 @@ int main(int argc, char** argv) {
                     if (!g_use_ddp || cuda::ddp::is_main())
 #endif
                     {
-                        double elapsed = std::chrono::duration<double>(Clock::now() - t0).count();
+                        auto now = Clock::now();
+                        double dt = std::chrono::duration<double>(now - t_last_log).count();
                         printf("[%s] ep=%d step=%d/%d loss=%.4f lr=%.2e %.1f tok/s\n",
-                               tag, epoch + 1, step, total_steps, running_loss / g_log_every, lr,
-                               (double)(step - start_step) * (double)global_bs * S / elapsed);
+                               tag, epoch + 1, step, total_steps,
+                               running_loss / (float)std::max(1, steps_since_log), lr,
+                               dt > 0.0 ? (double)toks_since_log / dt : 0.0);
+                        t_last_log = now;
                     }
-                    running_loss = 0;
+                    running_loss = 0.0f;
+                    steps_since_log = 0;
+                    toks_since_log = 0;
                 }
                 if (step % g_save_every == 0)
                     save_stage_checkpoint(std::string("_") + (g_stage == 2 ? "sft" : "phone"),
                                           step, epoch, bi + global_bs);
                 if (sft_upload_interval > 0 && step % sft_upload_interval == 0)
-                    trigger_upload(step, (g_stage == 2) ? "sft" : "phone");
+                    trigger_upload(step, (g_stage == 2) ? "sft" : "phone", /*async_mode=*/true);
             }
         }
         save_stage_checkpoint(std::string("_") + (g_stage == 2 ? "sft" : "phone") + "_final",
                               step, g_epochs, 0);
         printf("\n[DONE] %s complete. %d steps.\n", tag, step);
         cuda::arena.print_stats();
-        trigger_upload(step, (g_stage == 2) ? "sft" : "phone");
+        if (sft_upload_interval > 0 || !g_upload_script.empty())
+            trigger_upload(step, (g_stage == 2) ? "sft" : "phone", /*async_mode=*/false);
     }
 
     // ═══════════════════════════════════════════════════════════════════════
-    // Stage 3: DPO Training Loop
+    // Stage 3: DPO Training Loop (full chosen + rejected backprop via accum_grads)
     //
     // DPO loss = -log(sigmoid(beta * ((lp_c - ref_lp_c) - (lp_r - ref_lp_r))))
-    // Gradient wrt policy logits (per DPO): the standard CE gradient of each
-    // response, scaled by the DPO coefficient. We backprop the CHOSEN branch
-    // (dominant signal) with the correct ts::backward pass.
+    // Both CHOSEN (+beta*sig_neg/(B*Tc)) and REJECTED (-beta*sig_neg/(B*Tr))
+    // branches accumulate directly into `st.grads` (FP32 `embed_accum`, zero
+    // duplicate `r_grads` VRAM!).
     // ═══════════════════════════════════════════════════════════════════════
     else if (g_stage == 3) {
         auto dpo_samples = load_dpo_data(g_dpo_dir, tok, g_max_seq);
@@ -1518,12 +1723,16 @@ int main(int argc, char** argv) {
 
         // Reference model (frozen copy of base)
         std::string ref_path = g_ref_model.empty() ? g_base_model : g_ref_model;
-        auto ref_params = load_model(ref_path);
+        std::vector<cuda::CudaTensor> ref_params;
+        try {
+            ref_params = load_model(ref_path);
+        } catch (const std::exception& e) {
+            fprintf(stderr, "[ERR][DPO] Failed to load reference model %s: %s\n",
+                    ref_path.c_str(), e.what());
+            return 1;
+        }
         printf("[DPO] Reference model loaded from: %s\n", ref_path.c_str());
 
-        // Persistent rejected-branch gradient buffers (allocated once outside arena!)
-        ts::Grads r_grads;
-        alloc_grads(r_grads, params);
         cuda::sync_compute();
         init_posttrain_arena();
 
@@ -1531,14 +1740,21 @@ int main(int argc, char** argv) {
         const int    ddp_w      = ddp_world();
         const int    ddp_r      = ddp_rank();
         const size_t global_bs  = (size_t)g_batch_size * (size_t)ddp_w;
+        if (dpo_samples.size() < global_bs) {
+            fprintf(stderr, "[ERR][DPO] Dataset has only %zu pairs (< global_bs=%zu); cannot run 1 step.\n",
+                    dpo_samples.size(), global_bs);
+            return 1;
+        }
 
         int total_steps = (int)((size_t)g_epochs * dpo_samples.size() / global_bs);
         if (total_steps < 1) total_steps = 1;
         if (g_max_steps > 0) total_steps = std::min(total_steps, g_max_steps);
 
-        auto t0 = Clock::now();
+        auto t_last_log = Clock::now();
         int step = start_step;
-        float running_loss = 0, running_margin = 0;
+        float running_loss = 0.0f, running_margin = 0.0f;
+        int   steps_since_log = 0;
+        uint64_t toks_since_log = 0;
 
         // Helper: forward + logits only (no grad) for reference/log-prob use.
         // Caller wraps each call in cuda::ArenaScope after consuming logits on compute_stream.
@@ -1679,119 +1895,104 @@ int main(int argc, char** argv) {
                 auto d_scale_c = cuda::CudaTensor::from_host(scale_c.data(), {BS});
                 auto d_scale_r = cuda::CudaTensor::from_host(scale_r.data(), {BS});
 
-                // ── Backward through the CHOSEN branch (ArenaScope reclaims cache_c before cache_r!) ──
+                // ── Backward through the CHOSEN branch (accum_grads=false, keep FP32 embed_accum open) ──
                 st.dims.B = B; st.dims.S = S;
                 {
                     cuda::ArenaScope scope;
                     ts::FwdCache cache_c;
                     cuda::CudaTensor x_final_c = ts::forward(params, d_chosen_tok, st.dims,
                                                              rope_cos, rope_sin, cache_c);
-                    cuda::CudaTensor d_logits_c({(int64_t)BS, (int64_t)MODEL_VOCAB}, cuda::DType::FP16);
+                    cuda::CudaTensor d_logits_c({(int64_t)BS, (int64_t)MODEL_VOCAB}, cuda::kActDType);
                     {
                         cuda::ArenaScope logits_scope;
                         auto logits_c = cuda::matmul_transb(x_final_c, params[0]);
-                        launch_ce_fwd_bwd_scaled((const __half*)logits_c.data, (const int*)d_chosen_tgt.data,
+                        launch_ce_fwd_bwd_scaled((const act_t*)logits_c.data, (const int*)d_chosen_tgt.data,
                                                  (const float*)d_chosen_mask.data,
                                                  1.0f, (const float*)d_scale_c.data,
-                                                 nullptr, nullptr, (__half*)d_logits_c.data,
+                                                 nullptr, nullptr, (act_t*)d_logits_c.data,
                                                  BS, MODEL_VOCAB, cuda::ctx.compute_stream);
                     }
 
                     auto dx_final_c = cuda::matmul(d_logits_c, params[0]);
                     cuda::matmul_into(st.grads.embed_accum, d_logits_c, x_final_c, true, false, 0.0f);
                     ts::backward(params, d_chosen_tok, x_final_c, dx_final_c, st.dims,
-                                 rope_cos, rope_sin, cache_c, st.grads);
+                                 rope_cos, rope_sin, cache_c, st.grads,
+                                 /*accum_grads=*/false, /*finalize_embed=*/false);
                 }
 
-                // ── Backward through the REJECTED branch (writes into persistent r_grads) ──
+                // ── Backward through the REJECTED branch (accumulates directly into st.grads & FP32 embed_accum!) ──
                 {
                     cuda::ArenaScope scope;
                     ts::FwdCache cache_r;
                     cuda::CudaTensor x_final_r = ts::forward(params, d_rejected_tok, st.dims,
                                                              rope_cos, rope_sin, cache_r);
-                    cuda::CudaTensor d_logits_r({(int64_t)BS, (int64_t)MODEL_VOCAB}, cuda::DType::FP16);
+                    cuda::CudaTensor d_logits_r({(int64_t)BS, (int64_t)MODEL_VOCAB}, cuda::kActDType);
                     {
                         cuda::ArenaScope logits_scope;
                         auto logits_r = cuda::matmul_transb(x_final_r, params[0]);
-                        launch_ce_fwd_bwd_scaled((const __half*)logits_r.data, (const int*)d_rejected_tgt.data,
+                        launch_ce_fwd_bwd_scaled((const act_t*)logits_r.data, (const int*)d_rejected_tgt.data,
                                                  (const float*)d_rejected_mask.data,
                                                  1.0f, (const float*)d_scale_r.data,
-                                                 nullptr, nullptr, (__half*)d_logits_r.data,
+                                                 nullptr, nullptr, (act_t*)d_logits_r.data,
                                                  BS, MODEL_VOCAB, cuda::ctx.compute_stream);
                     }
 
                     auto dx_final_r = cuda::matmul(d_logits_r, params[0]);
-                    cuda::matmul_into(r_grads.embed_accum, d_logits_r, x_final_r, true, false, 0.0f);
+                    cuda::matmul_into(st.grads.embed_accum, d_logits_r, x_final_r, true, false, 1.0f);
                     ts::backward(params, d_rejected_tok, x_final_r, dx_final_r, st.dims,
-                                 rope_cos, rope_sin, cache_r, r_grads);
-
-                    // Accumulate rejected gradients into main grads
-                    elementwise_add_fp16((__half*)st.grads.d_embed.data,
-                                         (__half*)r_grads.d_embed.data,
-                                         (__half*)st.grads.d_embed.data,
-                                         st.grads.d_embed.numel(), cuda::ctx.compute_stream);
-                    elementwise_add_fp16((__half*)st.grads.d_final_rms.data,
-                                         (__half*)r_grads.d_final_rms.data,
-                                         (__half*)st.grads.d_final_rms.data,
-                                         st.grads.d_final_rms.numel(), cuda::ctx.compute_stream);
-                    launch_f32_add((const float*)r_grads.embed_accum.data,
-                                   (float*)st.grads.embed_accum.data,
-                                   (size_t)MODEL_VOCAB * D_MODEL, cuda::ctx.compute_stream);
-                    for (int l = 0; l < N_LAYERS; l++) {
-                        auto& lg = st.grads.layers[l];
-                        auto& rg = r_grads.layers[l];
-                        cuda::CudaTensor* lga[ts::kLayerParams] = {&lg.dwq,&lg.dwk,&lg.dwv,&lg.dwo,&lg.dw1,&lg.dw2,&lg.dw3,&lg.drms_attn,&lg.drms_ffn,&lg.dq_norm,&lg.dk_norm};
-                        cuda::CudaTensor* rga[ts::kLayerParams] = {&rg.dwq,&rg.dwk,&rg.dwv,&rg.dwo,&rg.dw1,&rg.dw2,&rg.dw3,&rg.drms_attn,&rg.drms_ffn,&rg.dq_norm,&rg.dk_norm};
-                        for (int i = 0; i < ts::kLayerParams; i++)
-                            elementwise_add_fp16((__half*)lga[i]->data, (__half*)rga[i]->data,
-                                                 (__half*)lga[i]->data, lga[i]->numel(),
-                                                 cuda::ctx.compute_stream);
-                    }
+                                 rope_cos, rope_sin, cache_r, st.grads,
+                                 /*accum_grads=*/true, /*finalize_embed=*/true);
                 }
 
 #ifdef USE_DDP
                 ddp_allreduce(st.grads);
 #endif
-                clip_grads(st.grads, 0.0f, nullptr); // no-op; fused below
                 float lr = sched_lr(step, total_steps);
                 optimizer_step_fused(st, lr, 0.005f, step);
 
                 step++;
+                steps_since_log++;
+                toks_since_log += (uint64_t)global_bs * (uint64_t)S * 2ULL;
                 if (step % g_log_every == 0) {
 #ifdef USE_DDP
                     if (!g_use_ddp || cuda::ddp::is_main())
 #endif
                     {
-                        double elapsed = std::chrono::duration<double>(Clock::now() - t0).count();
+                        auto now = Clock::now();
+                        double dt = std::chrono::duration<double>(now - t_last_log).count();
                         printf("[DPO] ep=%d step=%d/%d loss=%.4f margin=%.3f lr=%.2e %.1f tok/s\n",
                                epoch + 1, step, total_steps,
-                               running_loss / g_log_every, running_margin / g_log_every,
-                               lr, (double)(step - start_step) * (double)global_bs * S * 2 / elapsed);
+                               running_loss / (float)std::max(1, steps_since_log),
+                               running_margin / (float)std::max(1, steps_since_log),
+                               lr, dt > 0.0 ? (double)toks_since_log / dt : 0.0);
+                        t_last_log = now;
                     }
-                    running_loss = 0; running_margin = 0;
+                    running_loss = 0.0f; running_margin = 0.0f;
+                    steps_since_log = 0; toks_since_log = 0;
                 }
                 if (step % g_save_every == 0)
                     save_stage_checkpoint("_dpo",
                                           step, epoch, bi + global_bs);
                 if (dpo_upload_interval > 0 && step % dpo_upload_interval == 0)
-                    trigger_upload(step, "dpo");
+                    trigger_upload(step, "dpo", /*async_mode=*/true);
             }
         }
         save_stage_checkpoint("_dpo_final", step, g_epochs, 0);
         printf("\n[DONE] DPO complete. %d steps.\n", step);
         cuda::arena.print_stats();
-        trigger_upload(step, "dpo");
+        if (dpo_upload_interval > 0 || !g_upload_script.empty())
+            trigger_upload(step, "dpo", /*async_mode=*/false);
     }
 
     // ═══════════════════════════════════════════════════════════════════════
-    // Stage 5: RL — GRPO-lite with rule-based verifier (coding)
+    // Stage 5: RL — GRPO-lite with rule-based verifier (coding & math)
     //
     // Per training step:
     //   1. Sample N completions per prompt from the policy (top-k + temp).
-    //   2. Decode code, run rule-based verifier (executes code, compares stdout).
+    //   2. Decode code, run rule-based verifier (sandboxed subprocess + nonce).
     //   3. Group-normalised advantage A[g] = (r - mean)/(std+eps) per prompt.
-    //   4. Per-token KL penalty vs reference: kl_t = loss_pol - loss_ref.
-    //   5. Backprop CE gradient scaled by (A[g] - beta*kl_t)/Nt[g].
+    //   4. Per-token KL penalty vs reference: r_t = clamp(loss_pol - loss_ref, -20, 20).
+    //   5. Backprop CE gradient scaled by (A[g] - beta*(1 - exp(r_t))) / (G * Nt[g]).
     // ═══════════════════════════════════════════════════════════════════════
     else if (g_stage == 5) {
         auto rl_samples = load_rl_data(g_rl_dir, tok, g_max_seq);
@@ -1802,18 +2003,27 @@ int main(int argc, char** argv) {
 
         // Reference model (frozen) for the KL penalty.
         std::string ref_path = g_ref_model.empty() ? g_base_model : g_ref_model;
-        auto ref_params = load_model(ref_path);
+        std::vector<cuda::CudaTensor> ref_params;
+        try {
+            ref_params = load_model(ref_path);
+        } catch (const std::exception& e) {
+            fprintf(stderr, "[ERR][RL] Failed to load reference model %s: %s\n",
+                    ref_path.c_str(), e.what());
+            return 1;
+        }
         printf("[RL] Reference model: %s\n", ref_path.c_str());
 
-        // Persistent chunk gradient accumulator (allocated once outside arena!)
-        ts::Grads chunk_grads;
-        alloc_grads(chunk_grads, params);
         cuda::sync_compute();
         init_posttrain_arena();
 
         const int ddp_w = ddp_world();
         const int ddp_r = ddp_rank();
         const size_t global_bs = (size_t)g_batch_size * (size_t)ddp_w;
+        if (rl_samples.size() < global_bs) {
+            fprintf(stderr, "[ERR][RL] Dataset has only %zu tasks (< global_bs=%zu); cannot run 1 step.\n",
+                    rl_samples.size(), global_bs);
+            return 1;
+        }
 
         int total_steps = (int)((size_t)g_epochs * rl_samples.size() / global_bs);
         if (total_steps < 1) total_steps = 1;
@@ -1822,9 +2032,11 @@ int main(int argc, char** argv) {
         if (ddp_w > 1) g_rl_workdir += "/rank-" + std::to_string(ddp_r);
         fs::create_directories(g_rl_workdir);
 
-        auto t0 = Clock::now();
+        auto t_last_log = Clock::now();
         int step = start_step;
         float running_loss = 0.0f, running_rew = 0.0f;
+        int   steps_since_log = 0;
+        uint64_t toks_since_log = 0;
 
         // Forward + logits (no grad) for reference log-prob & rollout sampling.
         auto forward_logits = [&](std::vector<cuda::CudaTensor>& p,
@@ -1880,12 +2092,12 @@ int main(int argc, char** argv) {
 
                 std::vector<int> alive(G, 1);
                 std::vector<int> next_tok(G);
-                std::vector<__half> gathered_logits((size_t)G * MODEL_VOCAB);
+                std::vector<act_t> gathered_logits((size_t)G * MODEL_VOCAB);
                 std::mt19937 sampler_rng(1234 + step + ddp_r);
 
                 // Allocate [G, V] gathered-logits buffer ONCE below the rollout ArenaScope
                 // so all `gen_steps` token iterations reuse the exact same arena memory!
-                cuda::CudaTensor d_rows({(int64_t)G, (int64_t)MODEL_VOCAB}, cuda::DType::FP16);
+                cuda::CudaTensor d_rows({(int64_t)G, (int64_t)MODEL_VOCAB}, cuda::kActDType);
                 for (int t = 0; t < gen_steps; t++) {
                     int L = max_prompt + t;
                     // Cap rollout sub-batch tokens <= 4096 so L -> 2048 stays <=16.5 GB on 24 GB GPUs
@@ -1905,9 +2117,9 @@ int main(int argc, char** argv) {
                         auto d_tok_rs  = cuda::CudaTensor::from_host(tok_slice.data(), {mg, L});
                         auto logits    = forward_logits(params, d_tok_rs, mg, L);
                         auto d_row_idx = cuda::CudaTensor::from_host(sub_row_idx.data(), {mg});
-                        launch_gather_logits_rows((const __half*)logits.data,
+                        launch_gather_logits_rows((const act_t*)logits.data,
                                                   (const int*)d_row_idx.data,
-                                                  ((__half*)d_rows.data) + (size_t)g0 * MODEL_VOCAB,
+                                                  ((act_t*)d_rows.data) + (size_t)g0 * MODEL_VOCAB,
                                                   mg, MODEL_VOCAB,
                                                   cuda::ctx.compute_stream);
                     }
@@ -1944,12 +2156,21 @@ int main(int argc, char** argv) {
                     std::ofstream rf(req_path);
                     auto esc = [](const std::string& x) {
                         std::string o;
-                        for (char c : x) {
-                            if (c == '"' || c == '\\') { o += '\\'; o += c; }
+                        o.reserve(x.size() + 16);
+                        for (unsigned char c : x) {
+                            if (c == '"' || c == '\\') { o += '\\'; o += (char)c; }
                             else if (c == '\n') o += "\\n";
                             else if (c == '\r') o += "\\r";
                             else if (c == '\t') o += "\\t";
-                            else o += c;
+                            else if (c == '\b') o += "\\b";
+                            else if (c == '\f') o += "\\f";
+                            else if (c < 0x20u) {
+                                char ubuf[8];
+                                snprintf(ubuf, sizeof(ubuf), "\\u%04x", (unsigned)c);
+                                o += ubuf;
+                            } else {
+                                o += (char)c;
+                            }
                         }
                         return o;
                     };
@@ -1967,7 +2188,8 @@ int main(int argc, char** argv) {
                         std::string code = tok.decode(comp, false);
                         std::string lang_out = s.lang.empty() ? "en" : s.lang;
                         rf << "{\"id\":" << g
-                           << ",\"lang\":\"" << lang_out << "\""
+                           << ",\"lang\":\"" << esc(lang_out) << "\""
+                           << ",\"task\":\"" << esc(s.task) << "\""
                            << ",\"code\":\"" << esc(code) << "\""
                            << ",\"input\":\"" << esc(s.mock_input) << "\""
                            << ",\"expected\":\"" << esc(s.expected_output) << "\""
@@ -1976,12 +2198,19 @@ int main(int argc, char** argv) {
                     }
                     rf.close();
                 }
-                std::string cmd = g_verifier_cmd + " " + req_path + " " + rew_path;
+                std::string cmd = g_verifier_cmd + " " + shell_quote(req_path) + " " + shell_quote(rew_path);
                 std::remove(rew_path.c_str()); // do not reuse rewards from a prior batch
                 int rc = system(cmd.c_str());
-                if (rc != 0) {
-                    fprintf(stderr, "[RL][ERROR] verifier failed (rc=%d); stopping instead of training on infrastructure errors\n", rc);
-                    std::exit(1);
+                bool ver_failed = (rc != 0);
+#ifdef USE_DDP
+                if (g_use_ddp) {
+                    ver_failed = cuda::ddp::allreduce_scalar_max(ver_failed ? 1.0f : 0.0f) > 0.5f;
+                }
+#endif
+                if (ver_failed) {
+                    fprintf(stderr, "[RL][ERROR] verifier failed (local rc=%d); stopping cleanly across all ranks\n", rc);
+                    g_stop = true;
+                    break;
                 }
 
                 std::vector<float> rewards(G, 0.0f);
@@ -2119,12 +2348,14 @@ int main(int argc, char** argv) {
                             int g = g0 + j;
                             int nt = Nt[g];
                             if (nt <= 0) continue;
+                            const float inv_g_nt = 1.0f / ((float)G * (float)nt);
                             for (int i = 0; i < S; i++) {
                                 int sub_idx = j * S + i;
                                 int glb_idx = g * S + i;
                                 if (mask[glb_idx] <= 0.0f) continue;
                                 float r_t = h_pol[sub_idx] - h_ref[glb_idx];
-                                sub_scale[sub_idx] = (adv[g] - g_rl_beta * (1.0f - expf(r_t))) / (float)nt;
+                                float r_t_clamped = fmaxf(-20.0f, fminf(20.0f, r_t));
+                                sub_scale[sub_idx] = (adv[g] - g_rl_beta * (1.0f - expf(r_t_clamped))) * inv_g_nt;
                                 loss_sum += h_pol[sub_idx];
                                 mask_count++;
                             }
@@ -2138,35 +2369,16 @@ int main(int argc, char** argv) {
                                                  mBS, MODEL_VOCAB, cuda::ctx.compute_stream);
                     }
 
-                    ts::Grads& dst_grads = (g0 == 0) ? st.grads : chunk_grads;
+                    // Accumulate directly into st.grads & FP32 embed_accum across chunks (zero duplicate chunk_grads VRAM!)
+                    const bool is_first_chunk = (g0 == 0);
+                    const bool is_last_chunk  = (g0 + mg >= G);
                     auto dx_final = cuda::matmul(d_logits, params[0]);
-                    cuda::matmul_into(dst_grads.embed_accum, d_logits, x_final, true, false, 0.0f);
+                    cuda::matmul_into(st.grads.embed_accum, d_logits, x_final, true, false,
+                                      is_first_chunk ? 0.0f : 1.0f);
                     ts::backward(params, d_sub_tok, x_final, dx_final, st.dims,
-                                 rope_cos, rope_sin, cache, dst_grads);
-
-                    if (g0 > 0) {
-                        elementwise_add_fp16((act_t*)st.grads.d_embed.data,
-                                             (act_t*)chunk_grads.d_embed.data,
-                                             (act_t*)st.grads.d_embed.data,
-                                             st.grads.d_embed.numel(), cuda::ctx.compute_stream);
-                        elementwise_add_fp16((act_t*)st.grads.d_final_rms.data,
-                                             (act_t*)chunk_grads.d_final_rms.data,
-                                             (act_t*)st.grads.d_final_rms.data,
-                                             st.grads.d_final_rms.numel(), cuda::ctx.compute_stream);
-                        launch_f32_add((const float*)chunk_grads.embed_accum.data,
-                                       (float*)st.grads.embed_accum.data,
-                                       (size_t)MODEL_VOCAB * D_MODEL, cuda::ctx.compute_stream);
-                        for (int l = 0; l < N_LAYERS; l++) {
-                            auto& lg = st.grads.layers[l];
-                            auto& cg = chunk_grads.layers[l];
-                            cuda::CudaTensor* lga[ts::kLayerParams] = {&lg.dwq,&lg.dwk,&lg.dwv,&lg.dwo,&lg.dw1,&lg.dw2,&lg.dw3,&lg.drms_attn,&lg.drms_ffn,&lg.dq_norm,&lg.dk_norm};
-                            cuda::CudaTensor* cga[ts::kLayerParams] = {&cg.dwq,&cg.dwk,&cg.dwv,&cg.dwo,&cg.dw1,&cg.dw2,&cg.dw3,&cg.drms_attn,&cg.drms_ffn,&cg.dq_norm,&cg.dk_norm};
-                            for (int i = 0; i < ts::kLayerParams; i++)
-                                elementwise_add_fp16((act_t*)lga[i]->data, (act_t*)cga[i]->data,
-                                                     (act_t*)lga[i]->data, lga[i]->numel(),
-                                                     cuda::ctx.compute_stream);
-                        }
-                    }
+                                 rope_cos, rope_sin, cache, st.grads,
+                                 /*accum_grads=*/!is_first_chunk,
+                                 /*finalize_embed=*/is_last_chunk);
                 }
                 float loss_val = mask_count > 0 ? (float)(loss_sum / mask_count) : 0.0f;
 
@@ -2182,40 +2394,55 @@ int main(int argc, char** argv) {
                 mean_rew /= (float)G;
                 running_loss += loss_val;
                 running_rew += mean_rew;
+                steps_since_log++;
+                toks_since_log += (uint64_t)G * (uint64_t)S * (uint64_t)ddp_w;
 
                 if (step % g_log_every == 0) {
 #ifdef USE_DDP
                     if (!g_use_ddp || cuda::ddp::is_main())
 #endif
                     {
-                        double elapsed = std::chrono::duration<double>(Clock::now() - t0).count();
+                        auto now = Clock::now();
+                        double dt = std::chrono::duration<double>(now - t_last_log).count();
                         printf("[RL] ep=%d step=%d/%d loss=%.4f reward=%.3f lr=%.2e %.1f tok/s\n",
                                epoch + 1, step, total_steps,
-                               running_loss / g_log_every, running_rew / g_log_every,
-                               lr, (double)(step - start_step) * (double)G * S / elapsed);
+                               running_loss / (float)std::max(1, steps_since_log),
+                               running_rew  / (float)std::max(1, steps_since_log),
+                               lr, dt > 0.0 ? (double)toks_since_log / dt : 0.0);
+                        t_last_log = now;
                     }
                     running_loss = 0.0f; running_rew = 0.0f;
+                    steps_since_log = 0; toks_since_log = 0;
                 }
                 if (step % g_save_every == 0)
                     save_stage_checkpoint("_rl", step, epoch, bi + global_bs);
-                if (g_upload_every > 0 && step % g_upload_every == 0)
-                    trigger_upload(step, "rl");
+                if (rl_upload_interval > 0 && step % rl_upload_interval == 0)
+                    trigger_upload(step, "rl", /*async_mode=*/true);
             }
         }
         save_stage_checkpoint("_rl_final", step, g_epochs, 0);
         printf("\n[DONE] RL complete. %d steps.\n", step);
         cuda::arena.print_stats();
-        trigger_upload(step, "rl");
+        if (rl_upload_interval > 0 || !g_upload_script.empty())
+            trigger_upload(step, "rl", /*async_mode=*/false);
     }
 
-    if (st.d_norm_sq) cudaFree(st.d_norm_sq);
+    // Explicit deterministic GPU teardown before static destructor phase
+    st.mt_opt.destroy();
+    st.grads = ts::Grads{};
+    opt_v.clear();
+    opt_m.clear();
+    master_params.clear();
+    params.clear();
     cudaFree(rope_cos);
     cudaFree(rope_sin);
     cudaFree(rope_cos_local);
     cudaFree(rope_sin_local);
+    cuda::arena.destroy();
 #ifdef USE_DDP
     if (g_use_ddp) cuda::ddp::shutdown();
 #endif
     cuda::nvml_shutdown();
+    cuda::ctx.destroy();
     return 0;
 }

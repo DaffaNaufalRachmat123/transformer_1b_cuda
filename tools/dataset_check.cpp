@@ -19,6 +19,13 @@
 #include <string>
 #include <vector>
 
+static std::string utf8_truncate_safe(const std::string& s, size_t max_bytes) {
+    if (s.size() <= max_bytes) return s;
+    size_t cut = max_bytes;
+    while (cut > 0 && (((unsigned char)s[cut] & 0xC0) == 0x80)) --cut;
+    return s.substr(0, cut);
+}
+
 int main(int argc, char** argv) {
     // --encode_stdin <vocab_dir|bpe.bin>: read one text per line, print the
     // token ids. Used to diff the C++ encoder against scripts/bpe_reference.py.
@@ -32,6 +39,7 @@ int main(int argc, char** argv) {
         }
         std::string line;
         while (std::getline(std::cin, line)) {
+            if (!line.empty() && line.back() == '\r') line.pop_back();
             if (line.empty()) continue;
             auto ids = e.encode(line, false, false);
             for (size_t i = 0; i < ids.size(); ++i)
@@ -41,10 +49,16 @@ int main(int argc, char** argv) {
         return 0;
     }
 
-    std::string corpus = (argc > 1) ? argv[1] : "data/corpus_pretrain_v8";
-    std::string vocab  = (argc > 2) ? argv[2] : "vocab_9";
-    uint32_t seq_len   = (argc > 3) ? (uint32_t)std::atoi(argv[3]) : 512;
-    uint32_t batch     = (argc > 4) ? (uint32_t)std::atoi(argv[4]) : 4;
+    std::string corpus = (argc > 1) ? argv[1] : "data/corpus_180b_6lang";
+    std::string vocab  = (argc > 2) ? argv[2] : "vocab_10";
+    int seq_len_in     = (argc > 3) ? std::atoi(argv[3]) : 512;
+    int batch_in       = (argc > 4) ? std::atoi(argv[4]) : 4;
+    if (seq_len_in <= 0 || batch_in <= 0) {
+        fprintf(stderr, "FAIL: seq_len (%d) and batch (%d) must be > 0\n", seq_len_in, batch_in);
+        return 1;
+    }
+    uint32_t seq_len = (uint32_t)seq_len_in;
+    uint32_t batch   = (uint32_t)batch_in;
 
     BPEEncoder tok;
     tok.load_vocab(vocab);
@@ -88,10 +102,10 @@ int main(int argc, char** argv) {
            "out_of_range=%zu unique=%zu\n",
            batch, seq_len, buf.size(), unwritten, zeros, oob, hist.size());
 
-    printf("[decode] first 300 chars of sample 0:\n");
+    printf("[decode] first 300 bytes of sample 0:\n");
     std::vector<TokenID> s0(buf.begin(), buf.begin() + std::min<size_t>(seq_len, 160));
     std::string text = tok.decode(s0, false);
-    printf("%s\n", text.substr(0, 300).c_str());
+    printf("%s\n", utf8_truncate_safe(text, 300).c_str());
 
     bool ok = true;
     if (unwritten) { printf("FAIL: %zu tokens never written (seq_len mismatch)\n", unwritten); ok = false; }

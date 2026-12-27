@@ -606,30 +606,6 @@ The inhabitants of Ebeye rely primarily on fishing and tourism for their livelih
 <|translate|><|lang_en|>
 Participatory arts are art forms in which the audience moves beyond being passive recipients and actively engages in the creative process. They provide opportunities for the audience to express their creativity, connect with artists, and build a sense of community. Participatory arts can take various forms, including workshops, performances, and installations.
 <|endoftext|>
-새가 나뭇가지에 앉아 탁! 하고 똥을 쌌다.
-<|translate|><|lang_en|>
-A bird sat on a branch and pooped with a plop!
-
-패치 클램프 기법은 세포막의 전기적 특성을 연구하는 데 널리 사용됩니다. 이 기술을 통해 이온 채널의 개폐 동역학, 이온 선택성, 약물에 대한 민감성 등을 연구할 수 있습니다.
-<|translate|><|lang_en|>
-The patch clamp technique is widely used to study the electrical properties of cell membranes. This technique can be used to study the opening and closing dynamics of ion channels, their ion selectivity, and their sensitivity to drugs.
-
-덩크는 농구에서 가장 멋진 기술 중 하나입니다. 덩크를 하려면 뛰어난 점프력과 몸놀림이 필요합니다.
-<|translate|><|lang_en|>
-Dunking is one of the coolest techniques in basketball. Dunking requires excellent jumping ability and body control.
-
-탈색은 물체의 색이 사라지는 것을 말합니다. 햇빛, 열, 화학 물질 등 다양한 요인으로 인해 탈색이 발생할 수 있습니다.
-<|translate|><|lang_en|>
-Discoloration refers to the loss of color in an object. Discoloration can occur due to various factors, including sunlight, heat, and chemicals.
-
-누군가가 나에게 거짓된 비난을 했을 때, 나는 매우 화가 났고 상처를 받았습니다. 나는 아무것도 하지 않았는데도 불구하고 나쁜 사람으로 여겨졌습니다.
-<|translate|><|lang_en|>
-When someone falsely accused me, I was very angry and hurt. I was being treated like a bad person, even though I had done nothing wrong.
-
-익룡의 두개골에는 날개를 지탱하는 뼈가 있는데, 이를 익수라고 합니다. 익수는 두개골의 측두골과 연결되어 있으며, 날개막을 펼치고 수축하는 데 도움이 됩니다.
-<|translate|><|lang_en|>
-Pterosaurs had a bone in their skulls that supported their wings, called the pterotic bone. The pterotic bone connected to the temporal bone of the skull and helped to spread and contract the wing membrane.
-<|endoftext|>
 프레네티컬한 움직임으로 그는 방 안을 돌아다녔다. 마치 갇힌 짐승처럼 좌우로 뛰어다녔다.
 <|translate|><|lang_en|>
 With frenetic movements, he paced around the room. He dashed from side to side like a caged beast.
@@ -963,7 +939,6 @@ Some organisms also perform anoxygenic photosynthesis, which does not produce ox
 Fotosintesis adalah suatu proses biokimia pembentukan karbohidrat dari bahan anorganik yang dilakukan oleh tumbuhan, terutama tumbuhan yang mengandung zat hijau daun, yaitu klorofil. Selain yang mengandung zat hijau daun, ada juga makhluk hidup yang berfotosintesis yaitu alga, dan beberapa jenis bakteri dengan menggunakan zat hara, karbon dioksida, dan air serta dibutuhkan bantuan energi cahaya matahari.
 Hampir semua makhluk hidup bergantung pada energi yang dihasilkan dalam proses fotosintesis. Akibatnya, fotosintesis menjadi sangat penting bagi kehidupan di bumi. Fotosintesis juga berjasa menghasilkan sebagian besar oksigen yang terdapat di atmosfer bumi. Organisme yang menghasilkan energi melalui fotosintesis (photos berarti cahaya) disebut sebagai fototrof. Fotosintesis merupakan salah satu cara asimilasi karbon karena dalam fotosintesis karbon bebas dari CO2 diikat (difiksasi) menjadi gula sebagai molekul penyimpan energi. Cara lain yang ditempuh organisme untuk mengasimilasi karbon adalah melalui kemosintesis, yang dilakukan oleh sejumlah bakteri belerang.
 
-
 == Sejarah penemuan ==
 Meskipun ada langkah-langkah dalam fotosintesis yang masih belum dipahami, persamaan umum fotosintesis...
 <|translate|><|lang_ko|> # 광합성
@@ -976,7 +951,6 @@ Meskipun ada langkah-langkah dalam fotosintesis yang masih belum dipahami, persa
 地球上的光合作用始于太古宙中期的原始微生物菌落中，使得自养生物不再依赖海底热泉提供化合作用所需的热能、无机物和酸碱度，生物圈得以脱离深海向浅海和潮间带扩展。光合作用也因此彻底取代化合作用成为主流初级生产模式。初期的光合作用主要是不产氧的，形式包括直接吸收日光驅動跨膜蛋白生产三磷酸腺苷和通过分解硫化物（如硫化氢）生产碳水化合物；但随着蓝绿菌和其后来与真核细胞发生内共生后演化出的原始质体生物（藻类和植物）的出现和演化辐射，通过分解水来进行固碳的产氧光合作用在元古宙成为主流。此类光合自养者使用卟啉衍生物——叶绿素作为反应中心的感光色素，主要吸收可见光谱中的红蓝色波段（不吸收绿光，因此呈现绿色），并以此光分解水分子获取氢正离子将二氧化碳聚合成碳水化合物，其过程中会释放游离态的单质氧气作为副产物，其理论最高能量轉換效率約為4.6～6％，实际效率仅有1.9～2.5％。光合自养者生产的有机物可以被不参与初级生产的异养生物（消费者和分解者）摄入并消化，然后通过食物链将生物能传递给其它营养级更高的生物供其生存和种群繁衍。光合作用因此是除深海以外絕大多數生态系统賴以维持的關鍵，也是地球碳循环和氧循环中最重要的一环。
 许多现生的微生物仍保留了不产氧光合作用的初级生产方式。一些厌氧菌（如绿硫细菌、紫细菌、酸杆菌和太阳杆菌）主要用菌绿素分解硫化氢获取氢离子和二氧化碳发生固碳反应并产生碳水化合物和硫，这种光合方式曾在硫化缺氧的元古宙中期十亿年期间占据生物圈主流；除此之外，一些古菌（如盐杆菌）可以用基于视黄醛的视紫质（菌紫质）来吸收绿光（因此呈现紫色）驱动离子泵直接生产三磷酸腺苷，这种更简单直接的光合作用很可能在古太古代就已经出现（参见紫色地球假说），是地球史上最早的一种利用光能生产有机物的生化现象，但在大氧化事件和休伦大冰期之后被彻底边缘化，现今这类古菌只能作为嗜极生物存在于其它生物都难以生存的火山硫磺温泉与缺氧的高盐湖泊和盐田中。
 
-
 == 研究历史 ==
 
 虽然一些在光合作用中的步骤仍不能被完全理解，但是整体的光合方程式自19世纪以来是已知的。
@@ -988,50 +962,18 @@ Meskipun ada langkah-langkah dalam fotosintesis yang masih belum dipahami, persa
 التركيب الضوئي أو الاصطناع الضوئي أو التخليق الضوئي أو البناء الضوئي (الإنجليزية: Photosynthesis) هو عملية تستخدمها النباتات وبعض الكائنات الحية الأخرى لتحويل الطاقة الضوئية إلى طاقة كيميائية يمكن من خلال التنفس الخلوي، تحريرها لاحقًا لتغذية أنشطة الكائن الحي. تُخزن هذه الطاقة الكيميائية في جزيئات الكربوهيدرات، مثل السكريات والنشويات، والتي تُصنع من ثاني أكسيد الكربون والماء - ومن هنا جاء اسم التركيب الضوئي. في معظم الحالات، يجري إطلاق الأكسجين أيضًا كمنتج ثانوي. تقوم معظم النباتات والطحالب والبكتيريا الزرقاء بعملية التركيب الضوئي. تسمى هذه الكائنات الحية كائنات ضوئية ذاتي التغذية.  يُعتبر التركيب الضوئي مسؤولًا بدرجة كبيرة عن إنتاج محتوى الأكسجين الموجود في الغلاف الجوي للأرض والحفاظ عليه، ويوفر معظم الطاقة اللازمة للحياة على الأرض.
 على الرغم من أن آلية التركيب الضوئي تختلف باختلاف الأنواع، تبدأ العملية دائمًا عندما تُمتص الطاقة الضوئية بواسطة بروتينات تُسمى مراكز التفاعل التي تحتوي على الكلوروفيل الأخضر وأصباغ/كروموفورات ملونة أخرى. في النباتات، تُحفظ هذه البروتينات داخل عضيات تسمى البلاستيدات الخضراء، التي توجد بكثرة في خلايا الأوراق، بينما توجد في غشاء البلازما الخلوي الخاص بالبكتيريا. في هذه التفاعلات المعتمدة على الضوء، تُستخدم بعض الطاقة لانتزاع الإلكترونات من مواد مناسبة، مثل...
 <|endoftext|>
-<|lang_en|> # DNA
-Deoxyribonucleic acid (; DNA) is a polymer composed of two polynucleotide chains that coil around each other in a double helical structure. DNA carries genetic instructions for the development, functioning, growth and reproduction of all known organisms and many viruses. DNA and ribonucleic acid (RNA) are the two nucleic acids found in all known living organisms.
-The two DNA strands are series of monomeric units called nucleotides. Each nucleotide is composed of one of four nitrogen-containing nucleobases (cytosine [C], guanine [G], adenine [A] or thymine [T]), a  deoxyribose sugar, and a phosphate group. The nucleotides are joined to one another in a chain by covalent bonds (known as the phosphodiester bonds) between the sugar of one nucleotide and the phosphate of the next, resulting in an alternating sugar-phosphate backbone. The nitrogenous bases of the two separate polynucleotide strands are bound together, according to Watson–Crick base pairing rules (A with T and C with G), with hydrogen bonds to make double-stranded DNA. Thymine and cytosine are single-ringed pyrimidines and adenine and guanine are double-ringed purines.
-Both strands of double-stranded DNA store the same biological...
-<|translate|><|lang_ja|> # デオキシリボ核酸
-デオキシリボ核酸（デオキシリボかくさん、英: deoxyribonucleic acid、DNA）は、2本のポリヌクレオチド鎖が互いに巻きついて二重らせんを形成しているポリマーである。このポリマーは、すべての既知の生物と多くのウイルスの発生、機能、成長、および生殖のための遺伝的命令を伝達する。DNAはリボ核酸（英: ribonucleic acid、RNA）とともに核酸と総称される。核酸はタンパク質、脂質、複合多糖と並んで、すべての既知の生命体にとって不可欠な4大生体高分子のひとつである。
-DNAの二本鎖は、ヌクレオチドと呼ばれるより単純な単量体単位から構成されていることから、ポリヌクレオチドと呼ばれる。各ヌクレオチドは、4つの窒素含有核酸塩基（シトシン: C、グアニン: G、アデニン: A、チミン: T）のうちの1つ、デオキシリボースと呼ばれる糖、およびリン酸基で構成されている。あるヌクレオチドの糖と、次のヌクレオチドのリン酸が共有結合（ホスホジエステル結合と呼ばれる）によって鎖状に結合し、糖-リン酸が交互に繰り返される主鎖が形成される。二本のポリヌクレオチド鎖の窒素塩基は、塩基対合則（AとT、CとG）に従って水素結合で結合し、二本鎖DNAを形成する。窒素塩基は、単環のピリミジンと二重環のプリンという2つのグループに分類される。DNAでは、チミンとシトシンがピリミジン、アデニンとグアニンがプリンである。
-二本鎖DNAの両鎖は同一の生物学的情報を保存している。この情報は2本の鎖が分離するときに複製される。DNAの大部分（ヒトでは98％以上）はノンコーディングであり、これらの部分はタンパク質配列のパターンとしては機能しない。DNAの2本の鎖は互いに反対方向に走っているため、逆平行になっている。それぞれの糖には4種類の核酸塩基（または塩基）のうちの1つが結合している。遺伝情報をコード（符号化）するのは、主鎖に沿ったこれら4種類の核酸塩基の配列である。RNA（リボ核酸）鎖はDNA鎖を鋳型として転写と呼ばれる過程で作られ、その際にDNA塩基は対応する塩基と交換されるが、チミン（T）の場合は例外で、RNAはウラシル（U）と交換する。これらのRNA鎖は翻訳と呼ばれる過程で、遺伝暗号に基づいてタンパク質のアミノ酸配列を決定する。
-
-真核細胞では、DNAは染色体と呼ばれる長い構造体に組織化されている。これらの染色体は、通常の細胞分裂の前にDNA複製過程で複製され、それぞれの娘細胞に完全な染色体の集合を提供する。真核生物（動物、植物、真菌類、原生生物）はDNAの大部分を核DNAとして細胞核内に保存し、一部をミトコンドリアDNAとしてミトコンドリア内、あるいは葉緑体DNAとして葉緑体内に保存している。対照的に、原核生物（細菌と古細菌）はDNAを細胞質内の環状染色体にのみ保存している…
-<|translate|><|lang_id|> # Asam deoksiribonukleat
-Asam deoksiribonukleat, lebih dikenal dengan singkatan DNA (bahasa Inggris: deoxyribonucleic acid), adalah salah satu jenis asam nukleat yang memiliki kemampuan pewarisan sifat. Keberadaan asam deoksiribonukleat ditemukan di dalam nukleoprotein yang membentuk inti sel. James Dewey Watson dan Francis Crick merupakan ilmuwan pertama yang mengajukan model struktur DNA pada tahun 1953 dengan bentuk pilinan ganda. Setiap DNA tersusun dari dua buah rantai polinukleotida. DNA merupakan sejenis biomolekul yang menyimpan dan menyandi instruksi-instruksi genetika setiap organisme dan banyak jenis virus. Instruksi-instruksi genetika ini berperan penting dalam pertumbuhan, perkembangan, dan fungsi organisme dan virus. DNA merupakan asam nukleat; bersamaan dengan protein dan karbohidrat, asam nukleat adalah makromolekul esensial bagi seluruh makhluk hidup yang diketahui. Kebanyakan molekul DNA terdiri dari dua unting biopolimer yang berpilin satu sama lainnya membentuk heliks ganda. Dua unting DNA ini dikenal sebagai polinukleotida karena keduanya terdiri dari satuan-satuan molekul yang disebut nukleotida. Tiap-tiap nukleotida terdiri atas salah satu jenis basa nitrogen (guanina (G), adenina (A...
-<|translate|><|lang_ko|> # DNA
-DNA(Deoxyribo Nucleic Acid, 디옥사이리보 핵산)는 뉴클레오타이드의 중합체인 두 개의 긴 가닥이 서로 꼬여있는 이중나선 구조로 되어있는 고분자화합물이다. 세포 핵에서 발견되어 핵산이라는 이름이 붙게 되었지만 미토콘드리아 DNA와 같이 핵 이외의 세포소기관도 독립된 DNA를 갖고 있는 것이 있다.
-DNA는 4종류의 뉴클레오타이드가 중합 과정을 통해 연결된 가닥으로 이루어져 있다. 이 가닥은 사이토신, 구아닌, 아데닌, 티민은 독특한 핵염기(nucleobase)로 구분되기 때문에 흔히 DNA 염기서열이라고 부른다. DNA 염기서열은 유전정보를 나타내는 유전자 구간과 그렇지 않은 비부호화 DNA 구간으로 나눌 수 있다. 과거에 기능을 가진 유전자였더라도 돌연변이를 통해 기능을 상실한 슈도진이 되면 비부호화 DNA가 된다.
-DNA는 스스로를 복제하고 유전정보를 통해 유전자 발현이 일어나게 한다. 유전자는 DNA 사슬의 특정 구간으로 실제 단백질 형성과 같은 발현에 관여하는 엑손 구간과 그렇지 않은 인트론을 포함한다. DNA가 직접 유전자 발현을 실행하는 것은 아니며 실제 발현 과정은 DNA에서 전사된 전령 RNA(mRNA)가 지닌 코돈에 의해 진행된다. 코돈은 세 개의 염기서열이 묶인 유전단위로 시작 코돈과 종결 코돈 그리고 그 사이에 실제 아미노산 결합을 지시하는 코돈들로 이루어져 있다. mRNA는 리보솜에서 효소와 같은 단백질을 합성하게 한다.
-DNA는 1869년 스위스의 프리드리히 미셔가 처음 발견했다. 그는 세포 핵 안에서 발견한 산이라는 의미로 뉴클레인이라고 불렀다. 이후 DNA는 유전의 원인으로 오랫동안 지목되어 왔으며 1944년 오즈월드 에이버리의 형질전환 실험을 통해 DNA가 유전물질임이 확인되었고 1952년 앨프리드 허시(Alfred Hershey)와 마사 체이스의 허시-체이스 실험으로 확정되었다. DNA의 이중나선 구조는 제임스 왓슨과 프랜시스 크릭이 1953년 네이처지에 실은 논문에서 처음으로 밝혔다. 그러나 DNA가 이중나선 구조를 가졌다는 결정적인 증거인 DNA의 X선 회절 사진은 로절린드 프랭클린이 찍은 것이었으며, 그녀와 앙숙이었던 동료 과학자 윌킨스가 프랭클린의 사전 허락 없이 회절사진을 분석하고 왓슨과 크릭에게 제공함으로써 왓슨과 크릭의 연구가 가능했기에 이후 그들은 "프랭클린의 영광을 도둑질했다"는 비판을 받았다. 한편 프랭클린은 암으로 인해 1958년에 사망하여 노벨상...
-<|translate|>[ZH] # 脱氧核糖核酸
-脱氧核糖核酸（英語：deoxyribonucleic acid，缩写：DNA，台湾称去氧核糖核酸）是一種生物大分子，可組成遺傳指令，引導生物發育與生命機能運作。主要功能是資訊儲存，可比喻為「藍圖」或「配方」。其中包含的指令，是建構細胞內其他的化合物，如蛋白質與核醣核酸所需。帶有蛋白質編碼的DNA片段稱為基因。其他的DNA序列，有些直接以本身構造發揮作用，有些則參與調控遺傳訊息的表現。
-DNA是一種長鏈聚合物，組成單位稱為脱氧核糖核苷酸，而糖類與磷酸藉由酯鍵相連，組成其長鏈骨架。每個糖單位都與四種鹼基裡的其中一種相接，這些鹼基沿著DNA長鏈所排列而成的序列，可組成遺傳密碼，是蛋白質氨基酸序列合成的依據。讀取密碼的過程稱為轉錄，是根據DNA序列複製出一段稱為RNA的核酸分子。多數RNA帶有合成蛋白質的訊息，另有一些本身就擁有特殊功能，例如核糖體RNA、小核RNA與小干擾RNA。
-在細胞內，DNA能組織成染色體結構，整組染色體則統稱為基因組。染色體在細胞分裂之前會先行複製，此過程稱為DNA複製。對真核生物，如動物、植物及真菌而言，染色體是存放於細胞核內；對於原核生物而言，如細菌，則是存放在細胞質中的拟核裡。染色體上的染色質蛋白，如組織蛋白，能夠將DNA組織並壓縮，以幫助DNA與其他蛋白質進行交互作用，進而調節基因的轉錄。
-
-一股脱氧核醣核酸上所具有的各類型含氮碱基，都只會與另一股上的一個特定類型鹼基產生鍵結。此種情形稱為互補性鹼基配對。嘌呤與嘧啶之間會形成氫鍵，在一般情况下，A只與T相連，而C只與G相連。因此排列於雙螺旋上的核苷酸，便以這種稱為鹼基對的方式相互联结。除此之外，與脱氧核醣核酸序列無關的疏水性效應，以及π重疊效應所產生的力，也是兩股脱氧核醣核酸能維持結合狀態的原因。由於氫鍵比共價鍵更容易斷裂，這使雙股脱氧核醣核酸可能會因為機械力或高溫作用，而有如拉鍊一般地解開，这种现象被称为DNA变性。由於互補的特性，使位於雙股序列上的訊息，皆以雙倍的形式存在，這種特性對於脱氧核醣核酸複製過程來說相當重要。互補鹼基之間可逆且具專一性的交互作用，是生物脱氧核醣核酸所共同擁有的關鍵功能。
-兩種不同的鹼基對分別是以不同數目的氫鍵結合：A-T之間有兩條；G-C之間則有三條（如本段上方左圖所示）。多一條氫鍵使GC配對的穩定性高於AT配對，也因此兩股脱氧核醣核酸的結合強度，是由GC配對所佔比例，以及雙螺旋的總長度來決定。當脱氧核醣核酸雙螺旋較長且GC含量較高時，其雙股之間的結合能力較強；長度較短且AT含量較高時，結合能力則較弱。雙螺旋上有某些部位必須能夠輕易解開，這些部位通常含有有較多的AT配對，例如細菌啟動子上一段含有TATAAT序列的普里布諾盒。在實驗室中，若找出解開氫鍵所需的溫度，也就是所謂熔點（Tm），便能計算出兩股之間的結合強度。當脱氧核醣核酸雙螺旋上所有的鹼基配對都解開之後…
-<|translate|>[AR] # حمض نووي ريبوزي منقوص الأكسجين
-الحمض الريبي النووي منزوع الأكسجين أو حمض الديوكسي ريبونيوكليك أو الحمض النووي الصبغي (الإنجليزية: Deoxyribonucleic acid) واختصارًا (دنا: DNA) هو جزيء ضخم يوجد داخل خلايا كل الكائنات الحية وعدَّة فيروسات ويحوي المعلومات الوراثية التي تسمح بعمل وتكاثر وتطور هذه الكائنات، الدنا والحمض النووي الريبوزي (الرنا RNA) هي أحماض نووية تُشكِّل مع كُلٍّ من البروتينات والليبيدات والسكريات المتعددة الجزيئات الضخمة الأربعة الضرورية للحياة، تتكون معظم جزيئات الدنا من سلسلتي بوليميرات بيولوجية ملتفة حول بعضها البعض على شكل لولب مزدوج.
-تسمى سلسلة الدنا الواحدة عديد النوكليوتيد وهي مكونة من وحدات أبسط تُسمى نوكليوتيدات. تتكون النوكليوتيدة الواحدة من سكر يسمى ريبوز منقوص الأكسجين ومجموعة فوسفات وقاعدة نيتروجينية واحدة من ضمنِ أربع قواعد نيتروجينية (أدينين [A]، ثايمين [T]، غوانين [G]، سايتوسين [C]). ترتبط النوكليوتيدات مع بعضها البعض في سلسلة عبر روابط تساهمية بين سكر أحد النوكليوتيدات وفوسفات النوكليوتيدة التالية مشكلة عمود الدنا الفقري، ترتبط قواعد سلسلتي عديد النوكليوتيد النيتروجينية مع بعضها البعض تبعا لقواعد الترابط الزوجي (A مع T وG مع C) بواسطة روابط هيدروجينية بشكل مكمل لتشكيل جزيء دنا بسلسلتين ضد متوازيتين.
-فضلا عن القواعد الأربعة الأساسية تتواجد في الدنا قواعد غير معيارية مثل اليوراسيل والقاعدة...
-<|endoftext|>
 <|lang_en|> # CRISPR
 CRISPR (; acronym for clustered regularly interspaced short palindromic repeats) is a family of DNA sequences found in the genomes of prokaryotic organisms (bacteria and archaea). Each sequence within an individual prokaryotic CRISPR is derived from a DNA fragment of a bacteriophage that had previously infected the prokaryote or one of its ancestors. These sequences are used to detect and destroy DNA from similar bacteriophages during subsequent infections. Hence these sequences play a key role in the antiviral (i.e. anti-phage) defense system of prokaryotes and provide a form of heritable, acquired immunity. CRISPR is found in approximately 50% of sequenced bacterial genomes and nearly 90% of sequenced archaea.
-Cas9 (or "CRISPR-associated protein 9") is an enzyme that uses CRISPR sequences as a guide to recognize and open up specific strands of DNA that are complementary to the CRISPR sequence. Cas9 enzymes together with CRISPR sequences form the basis of a technology known as CRISPR-Cas9 that can be used to edit genes within living organisms. This editing process has a wide variety of applications including basic biological research, development of biotechnological products, and treatment...
+Cas9 (or CRISPR-associated protein 9) is an enzyme that uses CRISPR sequences as a guide to recognize and open up specific strands of DNA that are complementary to the CRISPR sequence. Cas9 enzymes together with CRISPR sequences form the basis of a technology known as CRISPR-Cas9 that can be used to edit genes within living organisms. This editing process has a wide variety of applications including basic biological research, development of biotechnological products, and treatment...
 <|translate|><|lang_ja|> # CRISPR
 CRISPR（英: clustered regularly interspaced short palindromic repeat; クリスパー）は数十塩基対の短い反復配列を含み、原核生物における一種の獲得免疫系として働く座位である。配列決定された原核生物のうち真正細菌の4割と古細菌の9割に見出されており、プラスミドやファージといった外来の遺伝性因子に対する抵抗性に寄与している。
-
 
 == 歴史 ==
 CRISPRと呼ばれている反復クラスターは、石野良純らによって1987年に大腸菌で初めて記載された。1989年以降、フランシスコ・モヒカの研究により、類似の反復クラスターがその他の真正細菌や古細菌で見つけられ、当初はshort regularly spaced repeats (SRSR)と名付けられたが、2002年にモヒカによってCRISPRと命名された。またCRISPRリピート近傍にはヌクレアーゼやヘリカーゼをコードするCRISPR-associated (cas)遺伝子群が存在することが示された。この段階においてはCRISPRの機能や役割は不明であったが、2005年にモヒカを含む複数の研究グループによって、CRISPRのスペーサー配列がファージに由来するものであることが発見された。最終的にロドルフ・バラングー（Rodolphe Barrangou）らによって、CRISPRの役割として知られるバクテリオファージへの耐性獲得機能が実験的に証明されたのは2007年であった。
 
-
 === Cas9を応用したゲノム編集技術の開発 ===
 一方、CRISPRのDNA切断機構は遺伝子工学的応用にも用いられるようになる。2012年にJinekらがII型CRISPR-Casシステムを構成するCas9がRNA依存性のDNAエンドヌクレアーゼであることを見出し、生化学的にCas9による標的DNAの切断が可能であることを示すと、翌年には同グループを含めた複数のグループが哺乳類細胞のCRISPR-Cas9システムによるゲノム編集に成功する。また、このゲノム編集技術に関する特許申請はその後の係争へ繋がる。今日ではゲノム編集技術の他にも転写制御、イメージング、核酸検出法など、様々な応用法が検討ないし実用されている。
 CRISPR-Cas9システムを発表したエマニュエル・シャルパンティエとジェニファー・ダウドナは従来より精度が高く使いやすいゲノム編集手法の開発を評価され、2020年のノーベル化学賞を受賞した。
-
 
 === Cas12a/Cas13の発見と診断技術・治療技術への応用 ===
 2015年、細菌Francisella novicidaに由来するCpf1系において、ヌクレアーゼCas12a(旧名Cpf1)が発見される。2016年にはRNAを標的とするエンドヌクレアーゼCas13a(旧名C2c2)が発見された…
@@ -1042,7 +984,6 @@ Versi sederhana CRISPR/Cas yang disebut CRISPR/Cas9 telah digunakan untuk memodi
 <|translate|><|lang_ko|> # CRISPR
 크리스퍼(영어: CRISPR, Clustered Regularly Interspaced Short Palindromic Repeats)는 세균과 고균 같은 원핵생물 유기체의 게놈에서 발견되는 DNA 서열이다. 캐스9(Cas9)은 크리스퍼 서열에 상보적인 DNA의 특정 줄기를 인식하고 절단하기 위하여 가이드로서 크리스퍼 서열을 사용하는 효소이다.
 
-
 == 형태와 특징 ==
 크리스퍼 캐스9는 크게 두 가지 요소로 이루어져있다.
 RNA로 만들어진 '가이드 RNA'와 DNA를 절단하는 효소인 '캐스9'이다. (캐스12a 도 존재한다.)
@@ -1052,7 +993,6 @@ RNA로 만들어진 '가이드 RNA'와 DNA를 절단하는 효소인 '캐스9'�
 이때 수정란에 대단히 얇은 관을 찔러 넣어 가이드 RNA와 캐스9를 삽입할 것이다.
 하지만 식물의 경우에는 세포벽이 있기 때문에 세포안으로 캐스9를 삽입하는데 어려움이 있다.
 그래서 식물에는 세균(벡터, 즉 유전자를 전달하는 운반자)을 세포 안으로 집어넣는 방법을 사용한다.
-
 
 == 작동방식 ==
 가이드 RNA는 문자 그대로 DNA 중에 어떤 부분을 절단할 것인지 안내하는 가이드 역할을 한다.
@@ -1072,7 +1012,6 @@ RNA의 염기서열에 자신과 정확하게 결합하는 DNA 서열을 찾아 
 CRISPR（IPA：/ˈkrɪspər/；DJ：/ˈkrispə/；KK：/ˈkrɪspɚ/）是由日本科學家於1987年在大腸桿菌的基因組中發現到特別規律的DNA序列。即某一小段DNA會一直重複，重複片段之間又有相等長的間隔，此序列就是「Clustered Regularly Interspaced Short Palindromic Repeats，簡稱： CRISPR」亦可稱「CRISPR-associated proteins，簡稱： Cap」；中文各別譯為「常間回文重複序列叢集」和「常間回文重複序列叢集關聯蛋白」。
 CRISPR是存在於细菌、古菌中的一種基因，該類基因組中含有曾經攻擊過該細菌的病毒之基因片段。細菌透過這些基因片段來偵測並抵抗相同病毒的攻擊，並摧毁其DNA。這類基因組是細菌免疫系统的關鍵組成部分。透過這些基因组，人類可以準確且有效地編輯生物體内的部分基因，也就是CRISPR/Cas9基因編輯技術。
 
-
 == 機制 ==
 
 CRISPR/Cas系統，為目前發現存在於多數細菌與絕大多數的古菌中的一種後天免疫系統，以消滅外來的质粒或者噬菌體，並在自身基因組中留下外來基因片段作為“記憶”。
@@ -1080,11 +1019,9 @@ CRISPR/Cas系統，為目前發現存在於多數細菌與絕大多數的古菌�
 Cas9是第一個被廣泛應用的CRISPR核酸酶，其次是Cpf1，其在新澤西弗朗西斯菌的CRISPR/Cpf1系统中被發現，而在其它系統中也被認為是存在的。
 由於其對DNA干擾（DNAi）的特性，目前被積極地應用於遺傳工程中，作為基因體剪輯工具，與鋅指核酸酶及類轉錄活化因子核酸酶同樣利用非同源性末端接合的機制，於基因體中產生DNA的双链断裂以利剪輯。第二型 CRISPR/Cas 經由遺傳工程的改造應用於哺乳類細胞及斑馬魚的基因體剪輯。其設計簡單以及操作容易的特性為最大的優點，目前已逐步應用在各種不同的模式生物當中。
 
-
 == 發現歷史 ==
 
 聚簇DNA重複的發現始於世界三個地區的三個獨立地點。現今稱為CRISPR的基因組重複群集，即原核生物擬核DNA鏈中的丛生重复序列，在1987年一篇由大阪大学石野良純教授領銜的大腸桿菌研究报告中被首次描述。2000年，相似的重复序列在其它细菌和古菌中被发现，并被命名为「短间隔重复序列（Short Regularly Spaced Repeats，SRSR）」。2002年SRSR被重命名为『CRISPR』，其中一部分基因编码的蛋白为核酸酶和解旋酶，这些「关联蛋白（associated proteins）」与CRISPR一同组成『CRISPR/Cas系统』。
-
 
 === Cas9 ===
 科学家还研究了来自化脓性链球菌的更简单的CRISPR系统，其依赖于蛋白Cas9…
@@ -1094,69 +1031,14 @@ Cas9是第一個被廣泛應用的CRISPR核酸酶，其次是Cpf1，其在新澤
 وبالتالي تشكل تسلسلات CRISPR مع بروتين cas9 آلية دفاع جزيئية مهمة في بدائيات النوى ضد الفيروسات المهاجمة لها.
 وقد قام الإنسان حديثا بالاستفادة من هذا النظام البكتيري الطبيعي، واستخدامه في التعديل على جينومات الكائنات الحية عن طريق قص أجزاء من حمضها النووي بسهولة، في ما يعرف الآن بتقنية كريسبر-كاس9 التي تستخدم في مجال واسع من التطبيقات كالأبحاث العلمية الحيوية والطبية، وتطوير منتجات التقانة الحيوية وعلاج الأمراض.
 
-
 == تاريخ كريسبر ==
 اكتشفت مناطق كريسبر لأول مرة من قبل علماء يابانيين من جامعة أوساكا عام 1987 حين كانو يدرسون جينات معينة في بكتيريا E. Coli...
-<|endoftext|>
-<|lang_en|> # Quantum mechanics
-Quantum mechanics, also known as quantum physics, is the fundamental physical theory that describes the behavior of matter and of light; the behaviors it models typically occur at and below the scale of atoms, and have often been described as counterintuitive. Its concepts and methods have been applied across many disciplines, including quantum chemistry, quantum biology, quantum field theory, quantum technology, and quantum information science.
-Quantum mechanics can describe many systems that classical physics cannot. Classical physics can describe many aspects of nature at an ordinary (macroscopic and (optical) microscopic) scale; however, it is insufficient for describing them at very small submicroscopic (atomic and subatomic) scales. Classical mechanics can be derived from quantum mechanics as an approximation that is valid at ordinary scales.
-Quantum systems have bound states that are quantized to discrete values of energy, momentum, angular momentum, and other quantities, in contrast to classical systems where these quantities can be measured continuously. Measurements of quantum systems show characteristics of both particles and waves (wave–particle duality), and there are limits...
-<|translate|><|lang_ja|> # 量子力学
-量子力学（りょうしりきがく、（英: quantum mechanics）は、一般相対性理論と共に現代物理学の根幹を成す理論・分野。主として、分子や原子あるいはそれを構成する電子などを対象とし、その微視的な物理現象を記述する力学である。量子力学の提案以降、それ以前に提案されていたニュートン力学や相対論的力学が古典力学として総称されるようになった。
-量子力学自身は前述のミクロな系における力学を記述する理論だが、取り扱う系をミクロな系の無数の集まりとして解析することによって、巨視的な系を扱うこともできる。従来のニュートン力学などの古典論では説明が困難であった巨視的現象について、量子力学は明快な理解を与えるなどの成果を示してきた。例えば、量子統計力学は、そのような応用例の一つである。生物や宇宙のようなあらゆる自然現象も、その記述の対象となり得る。
-代表的な量子力学の理論として、次の二つの形式が挙げられる。ひとつは、エルヴィン・シュレーディンガーによって創始されたシュレーディンガー方程式を基礎に置く波動力学である。もうひとつはヴェルナー・ハイゼンベルク、マックス・ボルン、パスクアル・ヨルダンらによって構成された、ハイゼンベルクの運動方程式を基礎に置く行列力学である。これらの二つの形式は、異なる表式を採用しているが、数学的には等価であり、どちらも自然に対する正しい理解を与える（考察する対象にとって利便なものが適宜使い分けられる）。
-基礎科学において重要であるばかりでなく、現代の様々な応用科学や技術といった発展分野においても必須の分野である。
-たとえば科学分野について、黒体放射（高温物体の電磁波放出・発光）の強度を定量的に説明することに成功した（#歴史）ほか、太陽表面の黒点が磁石になっている現象は、量子力学によって初めて解明された。
-技術分野については、半導体を利用する電子機器の設計など、微細・微小な領域に関するテクノロジーのほとんどは、量子力学をその技術の基盤的理解として成立している。工学上の応用例として、パソコンや携帯電話、レーザーの発振器などは量子力学の応用で開発されている。電子工学も量子力学と不可分であり、特に超伝導は量子力学を基礎としてその現象を理解されている。このように量子力学の適用範囲の広さは、現代生活のあらゆる分野に及ぶほど非常に大きなものとなっている。
-
-
-== 関連する研究領域 ==
-現代的な立場から量子論を俯瞰すると、基本変数として「粒子や剛体の古典力学と同じもの（たとえば位置と運動量）」を選んだ量子論を「量子力学」と呼んでいる。ここでは、スピンなどの古典論では足りないものは適宜新たな変数として補われている。一方、基本変数として「場とその時間微分または共役運動量」を選んだ量子論を場の量子論と呼ぶ。量子力学は、場の量子論を低エネルギー状態に限った時の近似形として得られる…
-<|translate|><|lang_id|> # Mekanika kuantum
-Mekanika kuantum adalah cabang dasar fisika yang digunakan untuk menjelaskan sistem atom dan subatom. Konsep mekanika kuantum digunakan untuk menggantikan mekanika klasik.  Mekanika kuantum berada dalam superposisi kuantum sehingga tidak bersesuaian dengan fisika klasik. Mekanika kuantum digunakan untuk menyusun kerangka acuan matematika untuk fisika atom, fisika molekular, kimia komputasi, kimia kuantum, fisika partikel, dan fisika nuklir. Konsep utama yang dikemukakan dalam mekanika kuantum adalah teori medan kuantum dan fisika kuantum dan relativitas umum. Pernyataan umum dari mekanika kuantum adalah bahwa energi itu tidak berkesinambungan, tetapi tersusun dalam paket atau kuanta yang diskrit.
-Sejarah mekanika kuantum berkembang dari penyelesaian Max Planck tahun 1900 pada masalah radiasi benda-hitam (dilaporkan 1859) dan paper Albert Einstein tahun 1905 yang menawarkan teori berbasis-kuantum untuk menjelaskan efek fotolistrik (dilaporkan 1887). Teori kuantum lama dipahami secara mendalam pada pertengahan 1920-an.
-Teori ini dirumuskan dalam berbagai rumus matematika yang dikembangkan. Salah satunya, sebuah fungsi matematika yaitu fungsi gelombang, memberikan informasi mengenai amplitudo...
-<|translate|><|lang_ko|> # 양자역학
-양자역학(量子力學, 영어: quantum mechanics, quantum physics, quantum theory)은 분자, 원자, 기본 입자(전자, 소립자 원자핵 등) 미시적인 계의 현상을 다루는 즉, 물리계의 아주 작은 입자들을 연구하는 물리학의 분야이다. 또는 아원자 입자 및 입자 집단을 다루는 현대 물리학의 기초 이론이다. '아무리 기이하고 터무니없는 사건이라 해도, 발생 확률이 0이 아닌 이상 반드시 일어난다'(Anything that is possible will happen)는 물리학적 아이디어에 기초한다. 양자역학의 양자 (에너지)는 물리량에 기본 단위가 있으며,  그 기본 단위에 정수배만 존재한다는 뜻을 담고 있다. 현대 물리학의 기초인 양자역학은 컴퓨터의 주요 부품인 반도체의 원리를 설명해 주고, "물질의 운동이 본질적으로 비결정론적인가?" 라는 의문을 제기하며 과학기술, 철학, 문학, 예술 등 다방면에 중요한 영향을 미쳐 20세기 과학사에서 빼놓을 수 없는 중요한 이론으로 평가된다.
-19세기 중반까지의 실험은 뉴턴의 고전역학으로 설명할 수 있었다. 그러나, 19세기 후반부터 20세기 초반까지 이루어진 전자, 양성자, 중성자 등의 아원자 입자와 관련된 실험들의 결과는 고전역학으로 설명을 시도할 경우 모순이 발생하여 이를 해결하기 위한 새로운 역학 체계가 필요하게 되었다. 이 양자역학은 플랑크의 양자 가설을 계기로 하여 슈뢰딩거, 하이젠베르크, 디랙 등에 의해 만들어진 전적으로 20세기에 이루어진 학문이다. 양자역학에서 플랑크 상수를 0으로 극한을 취하면 양자역학이 고전역학으로 수렴하는데, 이를 대응 원리라 한다.
-미시세계를 탐구하는 양자역학에서 물리량은 기본적으로 불연속적이다. 이와는 반대로 거시세계를 탐구하는 고전역학에서 물리량은 연속적이였다.  다루는 이는 관찰 기준의 차이이다. 이해를 돕기 위한 간단한 비유로 우리가 모래사장을 멀리서 바라본다고 하면 이는 우리가 물리현상을 거시세계에서 보는 것이라고 할 수 있다. 이 관찰에서 모래사장의 표면은 연속적으로 보인다. 이는 거시세계에서 우리가 관찰하는 물리현상에서 물리량이 연속적으로 관찰된다는 것에 비유된다. 만약 우리가 점점 모래사장에 가까이 다가가 모래사장을 관찰한다면 이는 거시세계에서 미시세계로 관찰의 단위를 줄인 것이다. 모래사장 가까이서 모래사장을 관찰한다면 모래사장의 표면은 불연속적으로 관찰 될 것이다. 이는 미시세계에서 물리현상에...
-<|translate|>[ZH] # 量子力学
-量子力学（quantum mechanics）是物理學的分支學科。它描述原子尺度及原子尺度以下的自然行為和规律。 它是所有量子物理學的基礎，包括量子化學、量子場論、量子技術和量子信息科学。
-量子力学与相对论一起被认为是现代物理学的两大基本支柱。19世紀末，人們發現舊有的經典理論無法解釋微观系统，於是經由物理學家的努力，在20世紀初創立量子力学，解釋了這些現象。量子力學從根本上改變人類對物質結構及其相互作用的理解。除了透过广义相对论描写的引力外，迄今所有基本相互作用均可以在量子力学的框架内描述（量子场论）。
-量子理论的重要应用包括宇宙學、量子化学、量子光学、量子计算、超导磁体、发光二极管、激光器、晶体管和半导体如微处理器等。
-愛因斯坦可能是在科學文獻中最先給出術語「量子力學」的物理學者。
-量子力學逐漸從理論中興起，用來解釋與經典物理學不相符的觀測結果，例如馬克斯·普朗克在1900年解決黑體輻射問題，以及阿爾伯特·愛因斯坦1905年論文中能量與頻率的對應關係，該論文解釋了光电效应影響。 這些理解微觀現象的早期嘗試，現在被稱為“舊量子論”，導致尼爾斯·玻爾、歐文·薛定諤、維爾納·海森堡、馬克斯·玻恩、保羅·狄拉克等人在1920年代中期全面發展了量子力學。 現代理論是用各種專門發展的數學形式體系來表達的。 其中之一，稱為波函數的數學實體以機率幅的形式提供有關粒子能量、動量和其他物理特性的測量結果的資訊。
-
-
-== 关键现象、歷史背景 ==
-
-
-=== 黑体辐射 ===
-
-理想黑体可以吸收所有照射到它表面的電磁辐射，并将这些辐射转化为热辐射，其光谱特征仅与该黑体的温度有关，與黑體的材質無關。从古典物理学出发推導出的維恩定律在低頻區域與實驗數據不相符，而在高頻區域，从古典物理学的能量均分定理推導出瑞利-金斯定律又與實驗數據不相符，在辐射频率趋向无穷大时，能量也會變得無窮大，這結果被称作“紫外灾变”。然而在那時，普朗克並未注意到紫外灾变的嚴重性。
-1900年12月14日，後來被定為量子力學的誕辰，马克斯·普朗克在柏林科學院發表報告，通過將維恩定律加以改良，又將波茲曼熵公式重新詮釋，他得出了一个与实验数据完全吻合的普朗克公式来描述黑体辐射，但是在诠释这个公式时，他将在物体裡發射與吸收輻射的原子視為微小的量子谐振子，且假设这些量子谐振子的能量不是连续的，是离散的數值，而且單獨量子谐振子吸收和發射的辐射能是量子化的。
-
-
-=== 光电效应 ===
-
-海因里希·赫兹於1887年实验发现，如果照射紫外光於金属表面，則电子會從金属表面被發射出来，他因此發現了光電效應。1905年，阿爾伯特·爱因斯坦提出了光量子的理论来解释这个现象。他認為，光束是由一群離散的光量子所組成，而不是連續性波動。這些光量子現今被稱為光子，其能量E为
-
-E=hν
-这裡，ν 是頻率，h 為普朗克常數。
-爱因斯坦大胆地预言，假若光子的频率高于金属的极限频率…
-<|translate|>[AR] # ميكانيكا الكم
-ميكانيكا الكم أو ميكانيك الكم أو الميكانيك الكمومي هي نظرية رئيسة في الفيزياء توفر وصفًا للخصائص الفيزيائية للطبيعة على مقياس الذرات والجسيمات دون الذرية. وميكانيكا الكم (أو الحركة الكمومية) هي الأساس الذي تقوم عليه فيزياء الكم وكيمياء الكم ونظرية الحقل الكمومي وتقانة الكم وعلوم المعلومات الكمومية.
-تُسمَّى مجموعة النظريات التي كانت موجودةً قبل ظهور ميكانيكا الكم الفيزياء الكلاسيكية، وهي تصف جوانبَ عديدةً من الطبيعة باعتماد مقياس عياني، ولكنها لا تصلح لوصف الظواهر الحاصلة في المقاييس الذرية ودون الذرية. يمكن اشتقاق معظم النظريات في الفيزياء الكلاسيكية من ميكانيكا الكم مثل تقريب صالح على نطاق واسع (عياني).
-تختلف ميكانيكا الكم (أو الحركة الكمومية) عن الفيزياء الكلاسيكية في اقتصار الطاقة والزخم والزخم الزاوي (عزم الدوران) والكميات الأخرى من نظام مقيد على القيم المنفصلة (التكميم)، وللأجسام فيها خصائص الجسيمات والموجات معًا (ازدواجية موجة جسيم)؛ وهناك حدود لمدى دقة التنبؤ بقيمة الكمية المادية قبل قياسها، بالنظر إلى مجموعةٍ كاملةٍ من الشروط الأولية (مبدأ اللايقين).
-طُوِّرت ميكانيكا الكم تدريجيًا انطلاقًا من نظرياتٍ تشرح الملاحظات التي لا يمكن التوفيق بينها وبين الفيزياء الكلاسيكية، مثل حل ماكس بلانك لمشكلة إشعاع الجسم الأسود في عام 1900، والمطابقة بين الطاقة والتردد في ورقة ألبرت أينشتاين...
 <|endoftext|>
 <|lang_en|> # General relativity
 General relativity, also known as the general theory of relativity, and as Einstein's theory of gravity, is the geometric theory of gravitation published by Albert Einstein in May 1916 and is the accepted description of the gravitation of macroscopic objects in modern physics. General relativity generalizes special relativity and refines Isaac Newton's law of universal gravitation, providing a unified description of gravity as a geometric property of space and time, or four-dimensional spacetime. In particular, the curvature of spacetime is directly related to the energy, momentum, and stress of whatever is present, including matter and radiation. The relation is specified by the Einstein field equations, a system of second-order partial differential equations. John Archibald Wheeler summarized it: "Space-time tells matter how to move; matter tells space-time how to curve."
 Newton's law of universal gravitation, which describes gravity in classical mechanics, can be seen as a prediction of general relativity for the almost flat spacetime geometry around stationary mass distributions. Some predictions of general relativity, however, are beyond Newton's law of universal gravitation in...
 <|translate|><|lang_ja|> # 一般相対性理論
 一般相対性理論（いっぱんそうたいせいりろん、独: allgemeine Relativitätstheorie, 英: general theory of relativity）は、アルベルト・アインシュタインが1905年の特殊相対性理論に続いて、それを発展させ1915年から1916年にかけて発表した物理学の理論である。一般相対論（いっぱんそうたいろん、英: general relativity）とも呼ばれる。
-
 
 == 概要 ==
 
@@ -1187,22 +1069,13 @@ Banyak prediksi relativitas umum yang berbeda dengan prediksi fisika klasik, uta
 从广义相对论得到的部分预言和经典物理中的对应预言非常不同，尤其是有关时间流易、空间几何、自由落体的运动以及光的传播等问题，例如引力场内的时间膨胀、光的引力红移和引力时间延迟效应。广义相对论的预言至今为止已经通过了所有观测和实验的验证——广义相对论虽然并非当今描述引力的唯一理论，但却是能够与实验数据相符合的最简洁的理论。不过仍然有一些问题至今未能解决。最为基础的即是广义相对论和量子物理的定律应如何统一以形成完备并且自洽的量子引力理论。
 爱因斯坦的广义相对论理论在天体物理学中有着非常重要的应用。比如它预言了某些大质量恒星终结后，会形成时空极度扭曲以至于所有物质（包括光）都无法逸出的区域，黑洞。有证据表明恒星质量黑洞以及超大质量黑洞是某些天体例如活动星系核和微类星体发射高强度辐射的直接成因。光线在引力场中的偏折会形成引力透镜现象，这使得人们可能观察到处于遥远位置的同一个天体形成的多个像。广义相对论还预言了引力波的存在。引力波已经由激光干涉引力波天文台在2015年9月直接观测到。此外，广义相对论还是现代宇宙学中的膨胀宇宙模型的理论基础。
 
-
 == 历史 ==
-
-1905年爱因斯坦发表狭义相对论后，他开始着眼於如何将引力纳入狭义相对论框架的思考。以一个处在自由落体状态的观察者的理想实验为出发点，他从1907年开始了长达八年的对引力的相对性理论的探索。在历经多次弯路和错误之后，他於1915年11月在普鲁士科学院上作了发言，其内容正是著名的爱因斯坦引力场方程。这个方程描述了处于时空中的物质是如何影响其周围的时空几何，并成为了爱因斯坦的广义相对论的核心。
-爱因斯坦的引力场方程是一个二阶非线性偏微分方程组，在数学上想要求得其方程的解是一件非常困难的事。爱因斯坦运用了很多近似方法，从引力场方程得出了很多最初的预言。不过很快天体物理学家卡尔·史瓦西就在1916年得到了引力场方程的第一个非平庸精确解——史瓦西度规，这个解是研究星体引力坍缩的最终阶段，即黑洞的理论基础。在同一年，将史瓦西几何扩展到带有电荷的质量的研究工作也开始进行，其最终结果就是雷斯勒-诺斯特朗姆度规，其对应的是带电荷的静态黑洞。1917年爱因斯坦将广义相对论理论应用于整个宇宙，开创了相对论宇宙学的研究领域。考虑到同时期的宇宙学研究中静态宇宙的学说仍广獲接受，爱因斯坦在他的引力场方程中添加了一个新的常数，後被人們稱為宇宙常数项，以求得和当时的“观测…
-<|translate|>[AR] # النسبية العامة
-النسبية العامة (تُعرف أيضًا باسم النظرية العامة للنسبية) هي النظرية الهندسية للجاذبية نشرها ألبرت أينشتاين سنة 1915 والوصف الحالي للجاذبية في الفيزياء الحديثة. تعمل النسبية العامة على تعميم النسبية الخاصة وتنقيح قانون الجذب العام لنيوتن، حيث تقدِّم وصفًا موحَّدًا للجاذبية كخاصية هندسية للمكان والزمن، أو الزمكان. وبشكل خاص، يرتبط انحناء الزمكان بشكل مباشر بالطاقة والزخم أيًا كانت المادة والإشعاع الموجودان. يتم تحديد العلاقة بواسطة معادلات حقل أينشتاين، وهو نظام من المعادلة التفاضلية الجزئية.
-تختلف بعض تنبؤات النسبية العامة اختلافًا كبيرًا عن تنبؤات الفيزياء الكلاسيكية، خاصةً فيما يتعلق بمرور الزمن، وهندسة المكان، وحركة الأجسام في السقوط الحُر، وانتشار الضوء. ومن بين الأمثلة على هذه الاختلافات، تمدد الزمن الثقالي، وعدسة الجاذبية، والانزياح الأحمر الجذبوي للضوء، والتأخير الزمني الثقالي. وقد تم تأكيد تنبؤات النسبية العامة فيما يتعلق بالفيزياء الكلاسيكية في كل عمليات الرصد والتجارب حتى الآن. على الرغم من أن النسبية العامة ليست النظرية النسبية الوحيدة للجاذبية، إلا أنها أبسط نظرية متسقة مع البيانات التجريبية. ورغم ذلك، تبقى الأسئلة التي لم تتم الإجابة عليها، والسؤال الأكثر أهمية هو كيف يمكن التوفيق بين النسبية العامة وقوانين فيزياء الكم لإنتاج نظرية كاملة ومتسقة ذاتيًا للجاذبية الكمية.
-نظرية...
 <|endoftext|>
 <|lang_en|> # Thermodynamics
-Thermodynamics is a branch of physics that deals with heat, work, and temperature, and their relation to energy, entropy, and the physical properties of matter and radiation. The behavior of these quantities is governed by the four laws of thermodynamics, which convey a quantitative description using measurable macroscopic physical quantities but may be explained in terms of microscopic constituents by statistical mechanics. Thermodynamics applies to various topics in science and engineering, especially physical chemistry, biochemistry, chemical engineering, and mechanical engineering, as well as other complex fields such as meteorology. 
+Thermodynamics is a branch of physics that deals with heat, work, and temperature, and their relation to energy, entropy, and the physical properties of matter and radiation. The behavior of these quantities is governed by the four laws of thermodynamics, which convey a quantitative description using measurable macroscopic physical quantities but may be explained in terms of microscopic constituents by statistical mechanics. Thermodynamics applies to various topics in science and engineering, especially physical chemistry, biochemistry, chemical engineering, and mechanical engineering, as well as other complex fields such as meteorology.
 Historically, thermodynamics developed out of a desire to increase the efficiency of early steam engines, particularly through the work of French physicist Sadi Carnot (1824). Scots-Irish physicist Lord Kelvin is the first to have formulated a concise definition of thermodynamics in 1854 which states, "Thermo-dynamics is the subject of the relation of heat to forces acting between contiguous parts of bodies, and the relation of heat to electrical agency."  German physicist and mathematician Rudolf Clausius restated Carnot's principle known as the Carnot...
 <|translate|><|lang_ja|> # 熱力学
 熱力学（ねつりきがく、英: thermodynamics）は、物理学の一分野で、熱や物質の輸送現象やそれに伴う力学的な仕事についてを、系の巨視的性質から扱う学問。アボガドロ定数個程度の分子から成る物質の巨視的な性質を巨視的な物理量（エネルギー、温度、エントロピー、圧力、体積、物質量または分子数、化学ポテンシャルなど）を用いて記述する。
-
 
 == 概要 ==
 熱力学には大きく分けて「平衡系の熱力学」と「非平衡系の熱力学」がある。「非平衡系の熱力学」はまだ、限られた状況でしか成り立たないような理論しかできていないので、単に「熱力学」と言えば、普通は「平衡系の熱力学」のことを指す。両者を区別する場合、平衡系の熱力学を平衡熱力学 (equilibrium thermodynamics)、非平衡系の熱力学を非平衡熱力学 (non-equilibrium thermodynamics) と呼ぶ。
@@ -1210,9 +1083,7 @@ Historically, thermodynamics developed out of a desire to increase the efficienc
 平衡熱力学は（すなわち通常の熱力学は）、系の平衡状態とそれぞれの平衡状態を結ぶ過程とによって特徴付けられる。平衡熱力学において扱う過程は、その始状態と終状態が平衡状態であるということを除いて、系の状態に制限を与えない。
 熱力学と関係の深い物理学の分野として統計力学がある。統計力学は熱力学を古典力学や量子力学の立場から説明する試みであり、熱力学と統計力学は体系としては独立している。しかしながら、系の平衡状態を統計力学的に記述し、系の状態の遷移については熱力学によって記述するといったように、一つの現象や定理に対して両者の結果を援用している。
 
-
 == 歴史 ==
-
 
 === 前史 ===
 
@@ -1227,14 +1098,12 @@ Penemuan konsep termodinamika diawal dengan usaha para ilmuwan abad ke-19 Masehi
 물질이나 에너지를 서로 교환하는 여러 물리계 사이의 열역학적 과정을 다룰 때, 고전 열역학은 그 과정이 완료되는 시간이나 그 과정이 얼마나 빨리 일어나는지에 대해서는 관심을 갖지 않는다. "열역학"이라는 용어 대신 평형 열역학이란 용어를 사용하며, 준정적 과정(quasi-static process)이라는 개념이 매우 중요하다. 준정적 과정은 "매우 천천히 변하여" 각 순간마다 "평형상태"로 간주할 수 있는 이상적인 과정을 말한다. 비평형 열역학(non-equilibrium thermodynamics)에서 시간에 따라 변화하는 열역학적 과정을 연구한다.
 열역학 법칙은 매우 일반적인 법칙으로, 관찰하는 대상이나 물질 사이의 상호작용에 상관없이 항상 성립하는 법칙이다. 즉, 관찰하고자 하는 계와 이를 둘러싼 환경 사이에 에너지와 물질 교환이 평형을 이룬다는 사실만 확인되면 항상 적용할 수 있다. 이것에 대한 예로 20세기 초 알베르트 아인슈타인이 예측한 자발 방출(spontaneous emission)과 현재 연구 중인 블랙홀 열역학이 있다.
 
-
 == 열역학의 역사 ==
 열역학의 역사는 열과 에너지에 관한 정의라 해도 무관하다. 1789년, 벤자민 럼포드에 의해 열을 물질의 일종이라 간주했던 열소이론이 깨지면서 열역학의 역사가 시작되었다. 1801년 존 돌턴은 모든 기체는 온도의 증가에 따라 그 부피가 균일하게 증가한다는 사실을 발견했다. 1808년 게이뤼삭은 모든 기체의 부피가 0으로되는 온도를 외삽에 의해 예측할 수 있게 하였고, -273°C를 절대온도 0이라고 하였다. 1824년 니콜라 레오나르 사디 카르노가 카르노 사이클을 만들었고, 1849년 켈빈 경에 의해 타당성이 입증되었다. 1850년 루돌프 클라우지우스는 열역학 제 2법칙을 정의했다. 또한 몇 달 뒤에 열역학 제 1법칙도 정의했다. 1873년 반데르발스가 상태방정식을 고안했다. 1878년 조시아 깁스는 깁스에너지와 상률의 개념을 도입했다. 1886년 라울은 프랑코 라울의 법칙을 발표하였고, 1901년 길버트 루이스는 퓨개시티와 활동도의 개념을 도입했다. 1949년 레들리히와 쾅은 상태방정식을 실제기체에 맞게 수정하였고, 1955년 케네스 피쳐는 비중심 인자의...
 <|translate|>[ZH] # 热力学
 热力学（英語：thermodynamics） 是物理学的一个分支，研究热现象中能量的转换规律，特别是研究热、功和温度，以及它们与能量和熵的关系。热力学应用于许多科学和工程领域，特别是物理化学、生物化学、化学工程和机械工程，以及气象学等领域。
 热力学发端于18世纪对气体和蒸汽机的研究。在19世纪，随着对热机效率和功與热量之間能量轉換的研究。开始建立起热力学定律，标志着热力学理论的成熟。随着研究的深化，热力学研究被拓展到很多方面，比如相變化、化學反應、輸運現象甚至是黑洞。
 热力学的研究对象是由大量微观粒子组成的热力学系统。热力学系统温度、压强和内能等由宏观物理量描述，这些物理量的行为受到四个热力学定律的约束。热力学定律是从实验中总结出来的，但也可以通过统计力学从微观角度来解释。
-
 
 == 热力学史 ==
 
@@ -1249,85 +1118,6 @@ Penemuan konsep termodinamika diawal dengan usaha para ilmuwan abad ke-19 Masehi
 وقد تطورت أساسيات علم الترموديناميكا بدراسة تغيرات الحجم والضغط ودرجة الحرارة في الآلة البخارية. معظم هذه الدراسات تعتمد على فكرة أن أي نظام معزول في أي مكان من الكون يحتوي على كمية فيزيائية قابلة للقياس تسمى الطاقة الداخلية للنظام ويرمز لها بالرمز (U). وتمثل هذه الطاقة الداخلية مجموع الطاقة الكامنة والطاقة الحركية للذرات والجزيئات ضمن النظام، أي جميع الأنماط التي يمكن أن تنتقل مباشرة كالحرارة، كما تنتمي الطاقة الكيميائية (المختزنة في الروابط الكيميائية) والطاقة النووية (الموجودة في نوى الذرات) إلى الطاقة الداخلية لنظام.
 بدأت دراسات الديناميكا الحرارية  مع اختراع الآلة البخارية وترتب عليها قوانين كثيرة تسري أيضا على جميع أنواع الآلات؛ وبصفة خاصة تلك التي تحول الطاقة الحرارية إلى شغل...
 <|endoftext|>
-<|lang_en|> # Electromagnetism
-In physics, electromagnetism is an interaction that occurs between particles with electric charge via electromagnetic fields. The electromagnetic force is one of the four fundamental forces of nature. It is the dominant force in the interactions of atoms and molecules. Electromagnetism describes and relates the three distinct but closely intertwined phenomena of electricity, magnetism, and optics. In the study of electromagnetism these phenomena are described by the  3 sub-disciplines: electrostatics, magnetostatics, and electrodynamics.
-The electromagnetic force is responsible for many chemical and physical phenomena observed in daily life. The electrostatic attraction between atomic nuclei and their electrons holds atoms together. Electric forces also allow different atoms to combine into molecules. Meanwhile, magnetic interactions between the spin and angular momentum magnetic moments of electrons also play a role in chemical reactivity; such relationships are studied in spin chemistry. Electromagnetism also plays several crucial roles in modern technology: electrical energy production, transformation and distribution; light, heat, and sound production and detection; fiber optic...
-<|translate|><|lang_ja|> # 電磁気学
-電磁気学（でんじきがく、（英: electromagnetism）は、物理学の分野の1つであり、基本相互作用のひとつである電磁相互作用に関する現象を扱う学問である。工学分野では、電気磁気学と呼ばれることもある。電磁気学の基礎は、19世紀にスコットランドの科学者ジェームズ・クラーク・マクスウェルが導き出した、マクスウェルの方程式によって定式化された。マクスウェルの方程式は、「物理学における2番目の大きな統一」と呼ばれる。
-本稿では学問としての電磁気学全般について述べるにとどめ、より詳細な理論については古典電磁気学、歴史については電磁気学の年表に譲る。
-
-
-== 電磁気学の概要 ==
-電磁気学は、電磁的現象を考察の対象とする。電磁的現象としては、
-
-磁石が鉄を引き寄せる事
-摩擦した琥珀が軽い物体を引き寄せる事
-雷や稲妻
-などが古来から知られている。現在では身の周りの殆ど全ての現象が電磁的現象として理解できる事が知られている。
-電磁気学は、これらの電磁的現象を電荷と電磁場の相互作用として説明する理論体系である。
-電荷は物質に固有の物理量であり、物質と電磁場との結び付きの強さを表す量である。また、電磁場は時空の各点が持っている物理量であり（電磁エネルギーを携えたベクトルが稠密に分布した実ベクトル場である、と表せる。）、物質間の電気的作用と磁気的作用を媒介する。
-電磁場としては、スカラーポテンシャルとベクトルポテンシャルの組、もしくは電場と磁場の組を考える。特にこれらの組を区別したい場合には前者を電磁ポテンシャル、後者を電磁場と呼ぶことがある。また、電場・磁場は直接的観測が可能であるが電磁ポテンシャルは観測によって一意に定めることができない。しかし、電場・磁場では説明できないが電磁ポテンシャルでは記述できる現象が存在する（アハラノフ＝ボーム効果など）ので、電磁ポテンシャルの方が本質的な物理量であると考えられている。
-電磁場は電荷を帯びた物体に力を及ぼす。この力をローレンツ力という。逆に、荷電粒子の存在は電磁場に影響を与える。電磁場の振る舞い、及び電荷・電流が電磁場に与える影響はマクスウェル方程式で記述される。このローレンツ力とマクスウェル方程式は、電磁気学における最も基礎的な法則である。
-マクスウェル方程式の解の1つとして、電磁場の波である電磁波が得られる。電磁波は、波長や発生機構によって呼び名が変わる。電気通信などに用いられる波長の長い電磁波は電波、それより波長が短くなると光（赤外線、可視光線、紫外線）、更に波長が短い電磁波は、X線、ガンマ線などと呼ばれる。
-
-
-== 歴史 ==
-
-
-== 電磁気学関連のSI単位 ==
-
-
-== 他の分野との関連 ==
-
-
-=== 電気工学 ===
-ローレンツ力が作用する導体中の電子の運動をオームの法則（電流は電場に比例する、という法則）で近似し、電場の時間変化による磁場の生成…
-<|translate|><|lang_id|> # Elektromagnetisme
-Elektromagnetisme (IPA: /ɛlɛktromaknɛtˈɪsmə/, bahasa Belanda: elektromagnetisme) adalah cabang ilmu fisika yang mempelajari hubungan antara medan listrik dan medan magnet di dalam rangkaian listrik yang menghasilkan gaya gerak listrik dan medan elektromagnetik. Konsep utama dalam elektromagnetisme adalah induksi elektromagnetik yang didasari oleh hukum induksi Faraday. Prinsip elektromagnetisme diterapkan pada sistem kerja transformator, induktor, motor listrik, generator listrik dan solenoid.
-
-
-== Perintis ==
-
-
-=== André-Marie Ampère ===
-André-Marie Ampère merupakan seorang fisikawan, matematikawan dan kimiawan berkebangsaan Prancis. Ampère menemukan beberapa kaidah penting tentang listrik dan magnet yang kemudian dijadikan sebagai konsep dasar elektrodinamika dan elektromagnetisme. Ia juga membuat hukum Ampere yang berkaitan dengan prinsip elektromagnet.  Penemuan hukum elektrodinamika merupakan hasil dari tindak lanjut dari Ampère terhadap percobaan pengaliran arus di dekat kompas yang dilakukan oleh Hans Christian Ørsted pada tahun 1820. Ørsted menemukan bahwa jarum kompas bergerak jika berada di dekat kawat yang dialiri oleh arus listrik. Ampère menemukan bahwa kumparan bersifat sebagai...
-<|translate|><|lang_ko|> # 전자기학
-전자기학(電磁氣學, 영어: Electromagnetism)은 전기와 자기 현상을 탐구하는 물리학의 한 학문이다. 전기와 자기는 전자기장을 이루며, 이들 사이에 작용하는 힘인 전자기력은 자연의 네 가지 기본 상호작용 중 하나이다. 전자기력은 원자와 분자의 상호작용에서 가장 큰 역할을 맡는 힘이다. 전자기학은 전기, 자기, 광학이라는 서로 구별되지만 밀접하게 얽힌 세 가지 현상을 설명하고 연결짓는다. 전자기학에서 이러한 현상은 정전기학, 정자기학, 전기역학이라는 3개의 하위 분야로 구분한다.
-전자기력은 일상생활에서 관찰되는 많은 화학적 및 물리적 현상의 근본 원인이다. 원자핵과 전자 사이의 정전기적 인력은 원자를 하나로 묶어준다. 또한 전기력은 서로 다른 원자가 결합하여 분자를 형성하게 만든다. 한편 전자의 스핀과 각운동량 자기 모멘트 사이의 자기적 상호작용도 화학 반응에 역할을 하며 이러한 관계는 스핀 화학에서 연구된다. 전자기학은 현대 기술에서도 여러 중요한 역할을 수행한다. 전기 에너지의 생산, 변환 및 분배, 빛·열·소리의 생성과 감지, 광섬유 및 무선 통신, 센서, 연산, 전기 분해, 전기 도금, 기계적 전동기 및 액추에이터 등이 그 예이다.
-전자기학은 번개와 정전기라는 전기적 현상, 철광석 조각과 나침반 사이의 인력이라는 자기적 현상을 설명하러 시도하면서 고대부터 연구되었다. 18세기와 19세기 과학계는 이러한 전기/자기 현상과 전하, 전류 사이의 수학적 관계를 정립하였다. 또한 전기적 현상과 자기적 현상이 서로 연관되어 있으며 가시광선 및 감마선, X선, 자외선, 가시광선, 적외선, 마이크로파, 전파를 포함한 여러 형태의 전자기파를 형성할 수 있고 이러한 전자기파와 깊은 관련이 있음을 보여주었다.
-현대 과학계는 양자역학과 상대성 이론을 포함한 현대물리학의 효과를 설명하기 위해 전자기학 이론을 계속해서 다듬고 있다. 전자기학의 이론적 함의, 특히 다양한 이동 좌표계에서 관측 결과가 일관되게 유지되어야 한다는 요구(상대론적 전자기학)와 전파 매질의 특성(투자율 및 유전율)에 기반한 빛의 속력 확립은 1905년 아인슈타인의 특수 상대성이론을 탄생시키는 데 영감을 주었다. 양자 전기역학 (QED)은 물질의 양자화된 본성과 일치하도록 맥스웰 방정식을 수정한다. QED에서 전자기장의 변화는 이산적인 들뜸, 즉 빛의 양자인 광자라는 입자로 표현된다.
-수학적으로 전자기학은 전자기장으로 설명된다. 이는 특정 위치와 시간에서...
-<|translate|>[ZH] # 电磁学
-电磁学（英語：electromagnetism）是研究电磁力（電荷粒子之间的一种物理性相互作用） 的物理学的一个分支。电磁力通常表现为电磁场，如電場、磁場和光。电磁力是自然界中四种基本相互作用之一。其它三种基本相互作用是强相互作用、弱相互作用、引力。電學與磁學領域密切相關。電磁學可以廣義地包含電學和磁學，但狹義來說是探討電與磁彼此之間相互關係的一門學科。
-
-英文单词electromagnetism是两个希腊语词汇ἢλεκτρον（ēlektron，“琥珀”）和μαγνήτης（magnetic源自"magnítis líthos"（μαγνήτης λίθος），意思是“镁石”，一种铁矿）的合成词。研究电磁现象的科学是用电磁力定义的，有时称作洛伦兹力，是既含有電也含有磁的现象。
-电磁力在决定日常生活中大多数物体的内部性质中发挥着主要作用。常见物体的电磁力表现在物体中单个分子之间的分子间作用力中。电子被电磁力束缚在原子核周围形成原子，而原子之间则因电磁力形成化学键，进而构成分子。化学反应是由分子之间临近原子的电子之间发生的相互作用而产生，这也可由电磁力来解释。
-电磁场有很多种数学描述。在经典电磁学中，电场用欧姆定律中的電勢与电流描述，磁場与电磁感应和磁化强度相关，而馬克士威方程組描述了由电场和磁场自身以及电荷和电流引起的电场和磁场的产生和交替。
-电磁学理论意义，特别是基于“媒介”中的传播的性质（磁导率和电容率）确立的光速，推动了1905年阿尔伯特·爱因斯坦的狭义相对论的发展。
-虽然电磁力被认为是四大基本作用力之一，在高能量中弱力和电磁力是统一的。在宇宙的历史中的夸克時期，电弱力分割成电磁力和弱力。
-
-
-== 电磁学与相对论 ==
-電磁學的基本方程式為麦克斯韦方程组，此方程組在經典力學的相對運動轉換（伽利略变换）下形式會變，在伽利略變換下，光速在不同慣性座標下會不同。保持麦克斯韦方程组形式不變的變換為洛伦兹变换，在此變換下，不同慣性座標下光速恆定。
-二十世紀初迈克耳孙-莫雷实验支持光速不變，光速不變亦成為愛因斯坦的狹義相對論的基石。取而代之，洛伦兹变换亦成為較伽利略变换更精密的慣性座標轉換方式。
-
-
-== 歷史 ==
-
-
-=== 历史背景 ===
-静电和静磁现象很早就被人类发现，由于摩擦起电现象，英文中“电”的语源来自希臘。
-远在公元前2750年，古埃及人就已经知道发电鱼（electric fish）会发出电击。这些鱼被称为“尼罗河的雷使者”，是所有其它鱼的保护者。大约两千五百年之后，希腊人、罗马人，阿拉伯自然学者和阿拉伯医学者，才又出现关于发电鱼的记载。古代罗马医生Scribonius Largus也在他的大作《Compositiones Medicae》中，建议患有像痛风或头疼一类病痛的病人，去触摸电鳐，也许强力的电击会治愈他们的疾病。阿拉伯人可能是最先了解闪电本质的族群。他们也可能比其它族群都先认出电的其它来源…
-<|translate|>[AR] # كهرطيسية
-الكَهْرَطِيسِيَّة أو الكَهْرُمَغْنِيطِيَّةِ أو الكَهْرَمِغْنَطِيسِيَّة أو الكَهْرُومِغْنَاطِيسِيَّة أو المِغناطِيسِيَّة الكَهْرَبائيَّة هي فِيزِياء المجالِ المِغناطيسيّ (أو الحركة المِغناطيسية الكهربائية) هو فرعٌ من فروع الفِيزِياء يدرس العَلاقة بين الكهرباء والمِغناطيس، حيث يؤثر مجال مِغناطيسي على الشِحنة الكهربائية أو الجسيم المشحون كهربائياً (والمقصود بالجسيم يختلف من آنٍ لآخر، ففي الكَهْرَطِيسِيَّة الكلاسيكية يكون المقصود بالجسيم هو الجُسيم النقطي، أما في الديناميكا الكهربائية الكمومية يكون المقصد هو الجسيم الأولي)، وفي المقابل يتأثر المجال أيضاً بوجود تلك الجسيمات وحركتها في هذا المجال.
-المجال المِغناطيسي المتغير يخلق مجالاً كهربائياً (وهذه الظاهرة تسمى بالحَثّ الكَهْرَطِيسِيّ وهي أساس عمل المولدات الكهربائية والمحركات الكهربائية والمحول الكهربائي)، وبالمثل يخلق المجال الكهربائي المتغير مجالاً مِغناطيسياً؛ وبسبب هذه التبادلية ما بين المجالين الكهربائي والمِغناطيسي يصبح من الطبيعي أن نَعُدَّهم وجهين لعملة واحدة ألا وهي المجال الكَهْرَطِيسِيّ.
-يَنشأُ المجالُ المِغناطيسي نتيجةَ حركةِ الشِحنات الكهربائية (كمثال:التيار الكهربائي)، ويسبب المجال المغناطيسي في وجود تلك القوى المِغناطيسية المصاحبة للمِغناطيس.
-
-
-== تفصيل ==
-
-في الفيزياء، القوة الكهرطيسية أو التأثر الكهرطيسي (الإنجليزية: Electromagnetism...
-<|endoftext|>
 <|lang_en|> # Organic chemistry
 Organic chemistry is a subdiscipline within chemistry involving the scientific study of the structure, properties, and reactions of organic compounds and organic materials (i.e. matter in its various forms that contain carbon atoms). It involves studying the structure of organic material to determine the structural formula, analyzing physical and chemical properties, and evaluating chemical reactivity to understand the behavior of organic compounds. The study of organic reactions includes the chemical synthesis of natural products, drugs, and polymers, and study of individual organic molecules in the laboratory and via theoretical (in silico) study.
 The range of chemicals studied in organic chemistry includes hydrocarbons (compounds containing only carbon and hydrogen) as well as compounds based on carbon, but also containing other elements, especially oxygen, nitrogen, sulfur, phosphorus (included in many biochemicals) and the halogens. Organometallic chemistry is the study of compounds containing carbon–metal bonds.
@@ -1337,10 +1127,8 @@ Organic compounds form the basis of all known life and constitute the majority o
 有機化学で研究される化学物質の範囲には、炭化水素（炭素と水素のみを含む化合物）だけでなく、炭素を基盤に他の元素、特に酸素、窒素、硫黄、リン（多くの生化学物質に含まれる）、ハロゲンを含む化合物も含まれる。有機金属化学は、炭素と金属との結合を含む化合物を研究する分野である。
 有機化合物は、あらゆる地球上の生命の基礎を成し、既知の化学物質の大部分をも占めている。原子価4を有する炭素の結合様式（形式的には単結合、二重結合、三重結合、および非局在化した電子構造）により、有機化合物は構造的に多様で、応用範囲は広大である。有機化合物は、医薬品、石油化学製品、農薬、潤滑剤、溶剤、プラスチック、燃料、爆薬など、多くの商業製品の原料あるいは構成要素となる。有機化学の研究は、有機金属化学や生化学だけでなく、医薬品化学、高分子化学、材料科学とも重なり合っている。
 
-
 == 教育的側面 ==
 有機化学は通常、大学レベルで教えられる。非常に難易度の高い科目と見なされているが、学生に理解しやすいよう工夫されている。
-
 
 == 歴史 ==
 
@@ -1351,19 +1139,15 @@ Definisi asli dari kimia organik ini berasal dari kesalahpahaman bahwa semua sen
 <|translate|><|lang_ko|> # 유기화학
 유기화학(有機化學, 영어: organic chemistry)은 유기 화합물의 구조나 특성, 제법 및 응용 등을 연구하는 화학의 한 분야이다.
 
-
 == 역사 ==
 원래는 생명체에서 발견되는 화학 물질(유기물)을 연구하는 학문으로 정의되었으나, 1828년 프리드리히 뵐러가 무기물인 사이안산 암모늄으로부터 요소를 합성하여 유기 화합물이 생명체에 의해서 뿐만 아니라 실험실에서도 만들어질 수 있음이 알려진 이후로는 탄소를 포함하는 화합물을 연구하는 학문으로 재정의되었다. 다만 유기화학은 단순히 탄소가 들어 있는 모든 물질을 같은 방식으로 다루는 분야가 아니며, 탄소 골격과 작용기의 결합·반응을 중심으로 범위를 정한다.
-
 
 == 구조 분석 및 구조 결정 ==
 주어진 화합물의 구조를 분석하는 것은 유기화학에서 필수적이다. 이를 위해 여러 분석 기법을 사용한다. 기본적으로 핵자기 공명(NMR), 적외선 분광법(IR), 질량 분석법 등의 자료가 필요하며, 고체 화합물은 녹는점도 측정한다. 자외선·가시광선(UV–Vis) 자료로 분자 내 발색단에 관한 정보를 얻을 수 있고, 광학 활성 화합물은 비선광도나 원형 이색성(CD) 스펙트럼을 측정한다. 고체 시료의 추가 구조 분석에는 엑스선 결정학을 이용한다.
 
-
 == 물성 ==
 유기 화합물의 물성은 분자 구조와 작용기의 종류, 분자 사이의 상호작용에 의해 결정된다. 분자량이 커지거나 분자 사이의 수소 결합이 강해지면 끓는점과 녹는점이 높아지는 경향이 있다. 그러나 분자의 대칭성, 입체 구조, 결정 격자에 따라 같은 분자량의 화합물도 서로 다른 녹는점을 가질 수 있다. 극성 작용기가 많은 물질은 물과 같은 극성 용매에 더 잘 녹는 경우가 많지만, 탄화수소 부분이 커지면 용해도가 낮아질 수 있다.
 유기 화합물의 구조는 핵자기 공명(NMR), 적외선 분광법(IR), 자외선-가시광선 분광법, 질량 분석법으로 조사한다. 단결정이 자라면 X선 결정학으로 원자의 공간 배열을 직접 결정할 수 있으며, 반응 과정은 크로마토그래피와 분광법을 조합해 추적한다.
-
 
 == 분류 ==
 유기 화합물은 탄화수소 골격과 작용기에 따라 분류한다. 사슬 모양의 지방족 화합물, 고리 구조를 가진 지환족 화합물, 공액 고리를 갖는 방향족 화합물, 질소·산소·황 등의 원자가 고리에 포함된 헤테로고리 화합물이 주요 범주이다. 알코올·에터·카보닐 화합물·카복실산·아민·아마이드와 같은 작용기는 화합물의 반응성과 명명법을 결정한다.
@@ -1374,10 +1158,8 @@ Definisi asli dari kimia organik ini berasal dari kesalahpahaman bahwa semua sen
 有机化学研究的範圍包括碳氫化合物，也就是只由碳和氫組成的化合物，化合物中也有可能还会参与其他的元素，包括氮、氧和卤素，还有诸如磷、硫等元素（以稀有氣體以外的非金屬元素為主，不包括類金屬元素硼、矽、鍺、砷、銻、碲、釙、砈）。
 有机化学和許多相關領域有重疊，包括药物化学、生物化学、有机金属化学、高分子化学以及材料科学等。有机化合物之所以引起研究者浓厚的兴趣，是因为碳原子可以形成稳定的长碳链或碳环以及许许多多种的官能基，这种性质造就有机化合物的多样性。有機化合物是所有碳基生物的基礎。有機化合物的應用範圍很廣，包括醫學、塑膠、藥物、石化產物、食物、化妆品、护理用品、炸藥及塗料等。
 
-
 == 有機化合物和含碳化合物 ==
 含碳化合物被称为有机化合物是因为以往的化学家们认为含碳物质一定要由生物（有机体）才能制造；然而在1828年的时候，德国化学家弗里德里希·维勒，在实验室中成功合成尿素（一种生物分子），推翻上述的論點，自此以后有机化学便脱离传统所定义的范围，扩大为含碳物质的化学；不过有机化学這個名字卻從此一直沿用，没有人尝试将其改名为“碳化学”或是其它较为贴切的说法。雖然被稱為“碳化学”，仍有少數含碳的化合物因不具有機化合物的特性，不歸類在有機化合物中，如二氧化碳（COA2）、一氧化碳（CO）、二硫化碳（CSA2）、碳酸（HA2COA3）、碳酸鹽（CO3A2−）、碳酸氫鹽（HCO3A−）、硫氰酸盐（HSCN及其鹽類）及氰化物（HCN及其鹽類）等。
-
 
 == 历史 ==
 
@@ -1531,8 +1313,6 @@ Copyright © 2003-2025 The OWASP® Foundation. This document is released under t
 <|translate|>[ZH]
 # 关于 OWASP
 
-The Open Worldwide Application Security Project (OWASP) is an open community dedicated to enabling organizations to develop, purchase, and maintain applications and APIs that can be trusted.
-
 At OWASP, you'll find free and open:
 
 - Application security tools and standards
@@ -1548,14 +1328,6 @@ At OWASP, you'll find free and open:
 Learn more at: [https://owasp.org](https://owasp.org).
 
 All OWASP tools, documents, videos, presentations, and chapters are free and open to anyone interested in improving application security.
-
-We advocate approaching application security as a people, process, and technology problem, because the most effective approaches to application security require improvements in these areas.
-
-OWASP is a new kind of organization. Our freedom from commercial pressures allows us to provide unbiased, practical, and cost-effective information about application security.
-
-OWASP is not affiliated with any technology company, although we support the informed use of commercial security technology. OWASP produces many types of materials in a collaborative, transparent, and open way.
-
-The OWASP Foundation is the non-profit entity that ensures the project's long-term success. Almost everyone associated with OWASP is a volunteer, including the OWASP board, chapter leaders, project leaders, and project members. We support innovative security research with grants and infrastructure.
 
 Come join us!
 
@@ -1651,25 +1423,6 @@ One of the difficulties of using the OWASP Top 10 as a standard is that we docum
 Here are our recommendations for when it is appropriate to use the OWASP
 Top 10:
 
-| Use Case                | OWASP Top 10 2021 | OWASP Application Security Verification Standard |
-|-------------------------|:-------------------:|:--------------------------------------------------:|
-| Awareness               | Yes               |                                                  |
-| Training                | Entry level       | Comprehensive                                    |
-| Design and architecture | Occasionally      | Yes                                              |
-| Coding standard         | Bare minimum      | Yes                                              |
-| Secure Code review      | Bare minimum      | Yes                                              |
-| Peer review checklist   | Bare minimum      | Yes                                              |
-| Unit testing            | Occasionally      | Yes                                              |
-| Integration testing     | Occasionally      | Yes                                              |
-| Penetration testing     | Bare minimum      | Yes                                              |
-| Tool support            | Bare minimum      | Yes                                              |
-| Secure Supply Chain     | Occasionally      | Yes                                              |
-
-We would encourage anyone wanting to adopt an application security
-standard to use the [OWASP Application Security Verification Standard](https://owasp.org/www-project-application-security-verification-standard/)
-(ASVS), as it’s designed to be verifiable and tested, and can be used in
-all parts of a secure development lifecycle.
-
 The ASVS is the only acceptable choice for tool vendors. Tools cannot
 comprehensively detect, test, or protect against the OWASP Top 10 due to
 the nature of several of the OWASP Top 10 risks, with reference to
@@ -1689,20 +1442,6 @@ Salah satu kesulitan dalam menggunakan OWASP Top 10 sebagai sebuah standar adala
 
 Berikut adalah rekomendasi kami mengenai kapan waktu yang tepat untuk
 menggunakan OWASP Top 10:
-
-| Use Case                | OWASP Top 10 2021 | OWASP Application Security Verification Standard |
-|-------------------------|:-------------------:|:--------------------------------------------------:|
-| Awareness               | Yes               |                                                  |
-| Training                | Entry level       | Comprehensive                                    |
-| Design and architecture | Occasionally      | Yes                                              |
-| Coding standard         | Bare minimum      | Yes                                              |
-| Secure Code review      | Bare minimum      | Yes                                              |
-| Peer review checklist   | Bare minimum      | Yes                                              |
-| Unit testing            | Occasionally      | Yes                                              |
-| Integration testing     | Occasionally      | Yes                                              |
-| Penetration testing     | Bare minimum      | Yes                                              |
-| Tool support            | Bare minimum      | Yes                                              |
-| Secure Supply Chain     | Occasionally      | Yes                                              |
 
 Kami akan mendorong siapa pun yang ingin mengadopsi standar keamanan
 aplikasi untuk menggunakan OWASP Application Security Verification
@@ -1845,10 +1584,6 @@ Kontribusi terhadap proyek seperti komentar, koreksi, atau terjemahan harus dila
 <|lang_en|>
 # About OWASP
 
-The Open Worldwide Application Security Project (OWASP) is an open community
-dedicated to enabling organizations to develop, purchase, and maintain
-applications and APIs that can be trusted.
-
 At OWASP, you'll find free and open:
 
 * Application security tools and standards.
@@ -1866,23 +1601,6 @@ Learn more at: [https://www.owasp.org][7].
 
 All OWASP tools, documents, videos, presentations, and chapters are free and
 open to anyone interested in improving application security.
-
-We advocate approaching application security as a people, process, and
-technology problem, because the most effective approaches to application
-security require improvements in these areas.
-
-OWASP is a new kind of organization. Our freedom from commercial pressures
-allows us to provide unbiased, practical, and cost-effective information about
-application security.
-
-OWASP is not affiliated with any technology company, although we support the
-informed use of commercial security technology. OWASP produces many types of
-materials in a collaborative, transparent, and open way.
-
-The OWASP Foundation is the non-profit entity that ensures the project's
-long-term success. Almost everyone associated with OWASP is a volunteer,
-including the OWASP board, chapter leaders, project leaders, and project
-members. We support innovative security research with grants and infrastructure.
 
 Come join us!
 
@@ -2098,18 +1816,6 @@ Project dengan mengunjungi [halaman proyek][1].
 
 Jika anda tidak mengenal seri OWASP top 10, kami merekomendasikan anda untuk memeriksa beberapa proyek top 10 berikut ini:
 
-* [OWASP Cloud-Native Application Security Top 10][2]
-* [OWASP Desktop App Security Top 10][3]
-* [OWASP Docker Top 10][4]
-* [OWASP Low-Code/No-Code Top 10][5]
-* [OWASP Machine Learning Security Top Ten][6]
-* [OWASP Mobile Top 10][7]
-* [OWASP TOP 10][8]
-* [OWASP Top 10 CI/CD Security Risks][9]
-* [OWASP Top 10 Client-Side Security Risks][10]
-* [OWASP Top 10 Privacy Risks][11]
-* [OWASP Serverless Top 10][12]
-
 Tidak ada proyek yang menggantikan satu dengan lainnya: jika anda bekerja dengan aplikasi mobile yang didukung oleh API back-end, anda sebaiknya membaca kedua top 10 yang terkait. Hal yang sama juga berlaku bila anda bekerja dengan aplikasi web atau desktop yang menggunakan API.
 
 Dalam bab [Metodologi dan Data][13], anda dapat membaca lebih lanjut bagaimana edisi ini dibuat. Untuk saat ini, kami menganjurkan setiap orang untuk berkontribusi dengan pertanyaan, komentar, dan ide Anda di repositori proyek GitHub kami [repositori GitHub][14] or
@@ -2271,13 +1977,6 @@ Tabel berikut merangkum istilah yang diasosiasikan dengan nilai risiko.
 
 ### Eksternal
 
-* [ISO 31000: Risk Management Std][3]
-* [ISO 27001: ISMS][4]
-* [NIST Cyber Framework (US)][5]
-* [ASD Strategic Mitigations (AU)][6]
-* [NIST CVSS 3.0][7]
-* [Microsoft Threat Modeling Tool][8]
-
 [1]: https://owasp.org/www-project-risk-assessment-framework/
 [2]: https://owasp.org/www-community/Threat_Modeling
 [3]: https://www.iso.org/iso-31000-risk-management.html
@@ -2401,7 +2100,6 @@ vehicles that don't belong to him.
 An online document storage service allows users to view, edit, store and delete
 their documents. When a user's document is deleted, a GraphQL mutation with the
 document ID is sent to the API.
-
 ```
 POST /graphql
 {
@@ -2482,7 +2180,6 @@ API gagal memvalidasi bahwa VIN mewakili kendaraan yang dimiliki pengguna yang l
 ### Skenario #3
 
 Layanan penyimpanan dokumen online memungkinkan pengguna untuk melihat, mengedit, menyimpan, dan menghapus dokumen mereka. Ketika dokumen pengguna dihapus, sebuah mutasi GraphQL dengan ID dokumen dikirim ke API.
-
 ```
 POST /graphql
 {
@@ -2567,7 +2264,6 @@ On top of that, a microservice is vulnerable if:
 
 In order to perform user authentication the client has to issue an API request
 like the one below with the user credentials:
-
 ```
 POST /graphql
 {
@@ -2586,7 +2282,6 @@ minute.
 
 To brute force log in with a victim's account, bad actors leverage GraphQL
 query batching to bypass the request rate limiting, speeding up the attack:
-
 ```
 POST /graphql
 [
@@ -2602,7 +2297,6 @@ POST /graphql
 
 In order to update the email address associated with a user's account, clients
 should issue an API request like the one below:
-
 ```
 PUT /account
 Authorization: Bearer <token>
@@ -2695,7 +2389,6 @@ Selain itu, mikroservis itu rentan jika:
 ## Skenario #1
 
 Untuk melakukan autentikasi pengguna, klien harus mengirimkan permintaan API seperti di bawah ini dengan kredensial pengguna:
-
 ```
 POST /graphql
 {
@@ -2710,7 +2403,6 @@ POST /graphql
 Jika kredensial valid, lalu token auth akan dikembalikan yang harus diberikan dalam permintaan berikutnya untuk mengidentifikasi pengguna. Upaya login dibatasi dengan pembatasan laju yang ketat: hanya tiga permintaan yang diizinkan per menit.
 
 Untuk melakukan brute force login dengan akun korban, aktor jahat memanfaatkan query batching GraphQL untuk mengatasi pembatasan tingkat permintaan, mempercepat serangan:
-
 ```
 POST /graphql
 [
@@ -2725,7 +2417,6 @@ POST /graphql
 ## Skenario #2
 
 Untuk memperbarui alamat email yang terkait dengan akun pengguna, klien harus mengirimkan permintaan API seperti berikut ini:
-
 ```
 PUT /account
 Authorization: Bearer <token>
@@ -2799,7 +2490,6 @@ sensitive object's property which the user should not be able to access
 A dating app allows a user to report other users for inappropriate behavior.
 As part of this flow, the user clicks on a "report" button, and the following
 API call is triggered:
-
 ```
 POST /graphql
 {
@@ -2834,7 +2524,6 @@ accept a booking made by a guest, before charging the guest for the stay.
 
 As part of this flow, an API call is sent by the host to
 `POST /api/host/approve_booking` with the following legitimate payload:
-
 ```
 {
   "approved": true,
@@ -2844,7 +2533,6 @@ As part of this flow, an API call is sent by the host to
 
 The host replays the legitimate request, and adds the following malicious
 payload:
-
 ```
 {
   "approved": true,
@@ -2862,7 +2550,6 @@ the guest will be charged more than she was supposed to be.
 A social network that is based on short videos, enforces restrictive content
 filtering and censorship. Even if an uploaded video is blocked, the user can
 change the description of the video using the following API request:
-
 ```
 PUT /api/video/update_video
 
@@ -2873,7 +2560,6 @@ PUT /api/video/update_video
 
 A frustrated user can replay the legitimate request, and add the following
 malicious payload:
-
 ```
 {
   "description": "a funny video about cats",
@@ -2943,7 +2629,6 @@ Sebuah endpoint API rentan jika:
 ### Skenario #1
 
 Sebuah aplikasi kencan memungkinkan pengguna melaporkan pengguna lain karena perilaku yang tidak pantas. Sebagai bagian dari alur ini, pengguna mengklik tombol "laporkan", dan memicu panggilan API berikut:
-
 ```
 POST /graphql
 {
@@ -2973,7 +2658,6 @@ Endpoint API rentan karena memungkinkan pengguna terotentikasi memiliki akses ke
 Sebuah platform marketplace online, yang menawarkan satu jenis pengguna ("host") untuk menyewakan apartemen mereka ke jenis pengguna lain ("tamu"), mensyaratkan host untuk menerima pemesanan yang dibuat oleh tamu, sebelum membebankan biaya kepada tamu untuk menginap.
 
 Sebagai bagian alur ini, sebuah panggilan API dikirim oleh host ke `POST /api/host/approve_booking` dengan payload sah berikut ini:
-
 ```
 {
   "approved": true,
@@ -2982,7 +2666,6 @@ Sebagai bagian alur ini, sebuah panggilan API dikirim oleh host ke `POST /api/ho
 ```
 
 Host mengirimkan ulan permintaan yang sah, dan menambahkan payload berbahaya berikut:
-
 ```
 {
   "approved": true,
@@ -2996,7 +2679,6 @@ Endpoint API rentan karena tidak ada validasi bahwa host harus memiliki akses ke
 ### Skenario #3
 
 Sebuah jejaring sosial yang didasarkan pada video pendek, menerapkan filter konten yang membatasi dan sensor yang ketat. Bahkan jika video yang diunggah diblokir, pengguna dapat mengubah deskripsi video menggunakan permintaan API berikut:
-
 ```
 PUT /api/video/update_video
 
@@ -3006,7 +2688,6 @@ PUT /api/video/update_video
 ```
 
 Pengguna yang frustrasi dapat mengirimkan ulang permintaan yang sah, dan menambahkan payload berbahaya berikut:
-
 ```
 {
   "description": "video lucu tentang kucing",
@@ -3086,7 +2767,7 @@ Web Application Security Tools are specialized tools for working with HTTP traff
 <|lang_en|> # Computer security
 Computer security (also cybersecurity, digital security, ethical hacking, or information technology (IT) security) is a subdiscipline within the field of information security. It focuses on protecting computer software, systems, and networks from threats that can lead to unauthorized information disclosure, theft, or damage to hardware, software, or data, as well as to the disruption or misdirection of the services they provide.
 The growing significance of computer security reflects the increasing dependence on computer systems, the Internet, and evolving wireless network standards. This reliance has expanded with the proliferation of smart devices, including smartphones, televisions, and other components of the Internet of things (IoT).
-As digital infrastructure becomes more embedded in everyday life, cybersecurity has emerged as a critical concern. The complexity of modern information systems—and the societal functions they underpin—has introduced new vulnerabilities. Systems that manage essential services, such as power grids, electoral processes, and finance, are particularly sensitive to security breaches. Estimates of global information security spending in 2026 range from US$244 billion to US$308 billion.     
+As digital infrastructure becomes more embedded in everyday life, cybersecurity has emerged as a critical concern. The complexity of modern information systems—and the societal functions they underpin—has introduced new vulnerabilities. Systems that manage essential services, such as power grids, electoral processes, and finance, are particularly sensitive to security breaches. Estimates of global information security spending in 2026 range from US$244 billion to US$308 billion.
 Although many aspects of computer security involve digital security, such as electronic passwords and encryption, physical security measures, such as metal locks, are still used to prevent unauthorized tampering. IT security is not a perfect subset of information security and therefore does not  completely align with the security convergence schema.
 <|translate|><|lang_ja|> # コンピュータセキュリティ
 コンピュータセキュリティ（英語: computer security）は、情報セキュリティの一部で、コンピュータシステムを災害、誤用および不正アクセスなどから守ることである。また、ハードウェア、ソフトウェア、データ、ネットワークのいずれについてもその機密性、完全性、可用性を維持することである。
@@ -3238,48 +2919,11 @@ Symmetric-key algorithms are algorithms for cryptography that use the same crypt
 يتطلب استعمال التعمية بالمفتاح المُشترَك أن يملك الطرفان المفتاح المشترك قبل بدء العملية، ويتضمن هذا أن يحصلا عليه بطريقة آمنة تبقيه سراً. هذا المُتطلَّب هو أحد الجوانب السلبية لاستعمال هذه الخوارزميات هذه العائلة مقارنة مع خوارزميات التعمية بمفتاح عام.
 فيما خلا لوحات المرة الواحدة، فإن المفاتيح المستعملة في هذا النوع من التعمية تكون أصغر حجماً مقارنة بتلك المستعملة في التعمية بمفتاح عام، وهذا يعني أنها تحتاج مساحة أقل للتخزين ويمكن إرسالها بسرعة أكبر. لهذه الأسباب مجتمعة، يستعمل طرفا اتصال خوارزميات تعمية غير متناظرة أولاً لتبادل مفتاح مشترك سيستعمل في التعمية المتناظرة، وهذا يضمن وصول المفتاح المشترك لطرفي الاتصال بطريقة آمنة، ثم يمكن بعدها للطرفين أن يوقفا عمل خوارزميات التعمية غير المتناظرة ويستعملا المفتاح المُشترك في تعمية الرسائل وفك تعميتها.
 <|endoftext|>
-<|lang_en|> # Authenticated encryption
-Authenticated encryption (AE) is any encryption scheme which simultaneously assures the data confidentiality (also known as privacy: the encrypted message is impossible to understand without the knowledge of a secret key) and authenticity (in other words, it is unforgeable: the encrypted message includes an authentication tag that the sender can calculate only while possessing the secret key). Examples of encryption modes that provide AE are Galois/Counter and CCM.
-Many (but not all) AE schemes allow the message to contain "associated data" (AD) which is not made confidential, but is integrity protected (i.e., readable, but tamperevident). A typical example is the header of a network packet that contains its destination address. To properly route the packet, all intermediate nodes in the message path need to know the destination, but for security reasons they cannot possess the secret key. Schemes that allow associated data provide authenticated encryption with associated data, or AEAD.
-<|translate|><|lang_ja|> # 認証付き暗号
-認証付き暗号（AE: Authenticated Encryption あるいは AEAD: Authenticated Encryption with Associated Data) とは、データの秘匿性、完全性、および認証性を同時に提供する暗号利用モードである。利用の容易な API ひとつでこうした特性が提供されるうえ、復号すると同時に完全性も検証される。
-AE の必要性が明らかになったのは、秘匿用モードと認証用モードを安全に合成するのが困難であろうとの報告による。 このことは、実際に運用されているプロトコルやアプリケーションにおいて認証の不適切な実装や実装の欠如によって、実用的な攻撃経路がいくつも入りこんできたことで実証されている (SSL/TLS はその一例である)。
-2000年にCharanjit Jutlaによって発表された IACBC および Integrity Aware Parallelizable Mode によってこの分野の研究が活発となった。6種類の異なるモード (OCB 2.0、Key Wrap、CCM、EAX、Encrypt-then-MAC (EtM) および GCM) が ISO/IEC 19772:2009 によって標準化され、さらにNISTによって開発がすすめられた。Sponge functions can be used in duplex mode to provide authenticated encryption.
-AE モードの典型的な API は次のような関数を提供する:
-
-暗号化
-入力: 平文、鍵、場合によりヘッダ — これは平文で、暗号化はされないが認証保護の対象である;
-出力: 暗号文、認証タグ (MAC)
-復号
-入力: 暗号文、鍵、認証タグ、場合によりヘッダ;
-出力: 平文、あるいは、認証タグが暗号文とヘッダに合致しない場合はエラー
-ヘッダ部はネットワークや記録の目的で使われるメタデータの認証や完全性保護のためにあるので、秘匿する必要はなく、認証する必要がある。
-秘匿性と完全性の保護に加えて、認証付き暗号は平文既知性 (PA: plaintext awareness) を備えており、選択暗号文攻撃に対して安全である。この種の攻撃で敵は、よく考えられた暗号文を "復号オラクル" に渡して復号結果を分析することで、暗号システムの攻略ヒント (たとえば秘密鍵に関する情報など) を得ようとする。認証付き暗号システムは不適切に細工された暗号文を識別して復号を拒否することができる。これはつまり、適切に暗号化アルゴリズムを使って生成しない限り暗号文の復号要求を防ぐということであり、適切に生成したということは平文をすでに知っているということを意味する。適切に実装されていれば、これにより攻撃者がすでに知っている以上の有用な情報を復号オラクルで取り出せないようになる。
-共通鍵ブロック暗号で使うための認証付き暗号専用のモードも数多く開発されているが、一般的に認証付き暗号は、暗号システムとメッセージ認証符号 (MAC) を組み合わせて構成する。その場合、暗号システムは選択平文攻撃のもとで強秘匿性を有し、MAC 関数は選択メッセージ攻撃のもとで偽造不可でなければならない。Bellare and Namprempre (2000) はこうしたプリミティブの組み合わせを三通り考察し、暗号と MAC 双方の関数が必要な性質を満たす場合は、メッセージを暗号化してから暗号文に MAC を計算すること (EtM: Encrypt-then-MAC) で適応的選択暗号文攻撃に対し安全であることを実証した。
-2013年には、認証付き暗号モードの設計を推進するためのコンペが発表された。
-<|translate|><|lang_ko|> # 인증된 암호 방식
-인증된 암호 방식(Authenticated encryption, AE)과 관련 데이터로 인증된 암호 방식(authenticated encryption with associated data, AEAD)은 데이터의 기밀성, 무결성및 가용성을 보장하는 암호화 형식이다. 이러한 속성들은 사용하기 쉬운 단일 프로그래밍 인터페이스로 제공된다.
-AE에 대한 필요성은 별도의 기밀 유지 블록 암호 운용 방식과 인증 블록 암호 운용 방식을 안전하게 결합하는 것이 어렵고 오류가 발생하기 쉽다는 시각으로부터 나타났다. 이는 잘못된 구현 또는 (SSL / TLS를 포함한) 인증 결함을 이용한 많은 제품 프로토콜 공격 및 응용 프로그램 공격으로 확인되었다.
-2000년경, 해당 개념에 대한 많은 발전이 있었다. 2000년에는 Charanjit Jutla의 IACBC와 IAPM 모드들 발표에 의해 큰 관심이 모였다. 여섯가지 다른 인증된 암호 방식들 (OCB 2.0, Key Wrap, CCM, EAX, Encrypt-then-MAC (EtM), and GCM)은 ISO/IEC 19772:2009.에서 표준화되었고 더 많은 것들이 NIST의 요청으로 개발되었다. 스펀지 함수(Sponge function)는 중첩된 모드에서 인증된 암호화를 제공하는데 사용될 수 있다.
-AE 모드 구현을 위한 일반적인 프로그래밍 인터페이스는 다음과 같은 함수를 제공한다.
-
-암호화
-입력: 평문, 암호화 키, 그리고 암호화하진 않지만 인증으로 보호받을 평문의 헤더 (선택적)
-출력: 암호문 과 인증 태그 (메시지 인증 코드)
-복호화
-입력: 암호문, 핵심, 인증 태그, 헤더 (선택적)
-출력: 평문 또는 인증 태그가 제공된 암호문 또는 헤더와 매칭되지 않는 경우 에러
-헤더 부분은 기밀성이 불필요하지만 진정성(authenticity)이 요구되는 네트워킹 또는 저장소 메타 데이터에 대한 진정성 및 무결성(integrity) 보호를 제공하기 위한 것이다.
-<|translate|>[ZH] # 认证加密
-认证加密（英語：Authenticated encryption，AE）和带有关联数据的认证加密（authenticated encryption with associated data，AEAD，AE的变种）是一种能够同时保证数据的保密性、 完整性和真实性的一种加密模式。这些属性都是在一个易于使用的编程接口下提供的。
-人们观察发现安全地将保密模式与认证模式组合可能是容易出错和困难的，于是认证加密应运而生。 这一点已由许多实际攻击证实，这些攻击通过对身份验证（包括SSL与TLS）的不正确实现或缺失，引入到了生产协议和应用程序中。
-在2000年左右，围绕这个概念进行了一些努力。特别是，2000年Charanjit Jutla发表IACBC和IAPM模式，引发了人们对这些模式的强烈兴趣。 ISO/IEC 19772:2009已经对六种不同的认证加密模式（即OCB 2.0，Key Wrap， CCM， EAX，Encrypt-then-MAC（EtM）和GCM）进行了标准化。 在NIST的征集下开发了更多的模式。 海綿函數可以在双工模式下使用，提供经过认证的加密。
-<|endoftext|>
 <|lang_en|> # Cryptographic hash function
 A cryptographic hash function (CHF) is a hash algorithm (a map of an arbitrary binary string to a binary string with a fixed size of n bits) that has special properties desirable for cryptographic applications.
 Hashing is a one-directional mathematical operation which is quick to calculate, yet hard to reverse.
-Common uses include password storage and digital signatures. 
-Even a small change in the input results in a very different hash, meaning that it functions as an efficient and consistent way to  check if two copies of data or software match. 
+Common uses include password storage and digital signatures.
+Even a small change in the input results in a very different hash, meaning that it functions as an efficient and consistent way to  check if two copies of data or software match.
 Typically, the operation works on a block of input data; the hash output is then hashed with the next block, creating a new hash reflecting everything to that point; this action is repeated until the hash reflects everything through the final block.
 More technically:
 
@@ -3319,7 +2963,7 @@ Fungsi hash kriptografis atau dalam Bahasa Inggris Cryptographic Hash Function (
 لدالات التلبيد التعموية تطبيقات عديدة في مجال أمن المعلومات، وخصوصًا في التواقيع الرقمية، رموز استيقان الرسائل MAC, وانواع الاستيقان الأخرى لاكتشاف المعلومات المكررة أو ملفات الكيانات
 <|endoftext|>
 <|lang_en|> # Diffie–Hellman key exchange
-Diffie–Hellman (DH) key exchange is a mathematical method of securely generating a symmetric cryptographic key over a public channel. It is named after Whitfield Diffie and Martin Hellman who published it in 1976. DH is one of the earliest practical examples of key exchange implemented within the field of cryptography. 
+Diffie–Hellman (DH) key exchange is a mathematical method of securely generating a symmetric cryptographic key over a public channel. It is named after Whitfield Diffie and Martin Hellman who published it in 1976. DH is one of the earliest practical examples of key exchange implemented within the field of cryptography.
 Traditionally, secure encrypted communication between two parties required that they first exchange keys by some secure physical means, such as paper key lists transported by a trusted courier. By contrast, the Diffie–Hellman key exchange method allows two parties that have no prior knowledge of each other to jointly establish a shared secret key over an insecure channel. This key can then be used to encrypt subsequent communications using a symmetric-key cipher.
 The scheme was published by Whitfield Diffie and Martin Hellman in 1976 and named as one of Ralph Merkle's original public key protocols in 1978. The method was followed shortly after by the RSA cryptosystem, an implementation of public-key cryptography using asymmetric algorithms. In 1997 it was revealed that James H. Ellis, Clifford Cocks, and Malcolm J. Williamson of GCHQ, the British signals intelligence agency, had previously shown in 1969 how public-key cryptography could be achieved.
 Diffie–Hellman is used to secure a variety of Internet services. However, research published in October 2015 suggests that the parameters in use for many DH Internet applications at that time were not strong enough to prevent compromise by very well-funded attackers, such as the security services of some countries.
@@ -3351,21 +2995,6 @@ U.S. Patent 4.200.770 tahun 1977 (telah kedaluwarsa) menjelaskan algoritma ini y
 虽然迪菲－赫尔曼密钥交换本身是一个匿名（无认证）的密钥交换协议，它却是很多认证协议的基础。
 <|translate|>[AR] # طريقة ديفي وهيلمان لتبادل المفاتيح
 طريقة ديفي وهيلمان لتبادل المفاتيح (الإنجليزية: Diffie-Hellman key exchange وتختصر إلى D-H) هو بروتوكول تعمية يسمح لجماعتين من الأشخاص ليس لديهما معرفة مسبقة ببعضهما بإنشاء مفتاح سري مشترك على قناة محادثات غير مؤمنة. هذا المفتاح يمكن استخدامه فيما بعد لتعمية المحادثات اللاحقة باستخدام تعمية بمفتاح مشترك. هو من أول البروتوكلات التي ظهرت في مجال التعمية بالمفتاح المشترك وقد ظهر لأول مرة عام 1976، وفيه يعرض ديفي وهيلمان وسيلة محددة بعينها للقيام بمهمة تبادل المفاتيح وهذا بواسطة مسألة رياضية تسمى مسألة اللوغاريتم المتقطع.
-<|endoftext|>
-<|lang_en|> # HMAC
-In cryptography, an HMAC (sometimes expanded as hash-based message authentication code or keyed-hash message authentication code) is a specific type of message authentication code (MAC) involving a cryptographic hash function and a secret cryptographic key. As with any MAC, it may be used to simultaneously verify both the data integrity and authenticity of a message. An HMAC is a type of keyed hash function that can also be used in a key derivation scheme or a key stretching scheme.
-HMAC can provide authentication using a shared secret instead of using digital signatures with asymmetric cryptography. It trades off the need for a complex public key infrastructure by delegating the key exchange to the communicating parties, who are responsible for establishing and using a trusted channel to agree on the key prior to communication.
-<|translate|><|lang_ja|> # HMAC
-HMAC (Hash-based Message Authentication Code または keyed-Hash Message Authentication Code) とは、メッセージ認証符号 (MAC; Message Authentication Code) の一つであり、秘密鍵とメッセージ（データ）とハッシュ関数をもとに計算される。
-1997年2月、IBMのKrawczykらにより提唱され、RFC 2104として公開されている。また、FIPS PUB 198にも採用されている。
-<|translate|><|lang_id|> # HMAC
-Dalam ilmu kriptografi, HMAC (memiliki beberapa kepanjangan, yaitu keyed-hash message authentication code (bahasa Indonesia: kode otentikasi pesan kunci hash) atau hash-based message authentication code (bahasa Indonesia: kode otentikasi pesan berbasis hash)) adalah jenis kode otentikasi pesan (message authentication code) tertentu yang melibatkan fungsi hash kriptografis dan kunci kriptografi rahasia. HMAC dapat digunakan untuk secara bersamaan memverifikasi integritas sebuah data dan otentikasi sebuah pesan, seperti halnya dengan MAC yang lain. Sebuah fungsi hash kriptografi, seperti SHA-256 atau SHA-3, dapat digunakan dalam perhitungan HMAC; algoritma MAC yang dihasilkan disebut HMAC-X, yang mana X adalah fungsi hash yang digunakan (mis. HMAC-SHA256 atau HMAC-SHA3). Kekuatan sebuah kriptografi dari HMAC tergantung pada kekuatan kriptografi dari fungsi hash yang mendasarinya, ukuran output hash-nya, serta ukuran dan kualitas kuncinya.
-<|translate|><|lang_ko|> # HMAC
-암호학에서 HMAC(keyed-hash message authentication code, hash-based message authentication code)는 암호화 해시 함수와 기밀 암호화 키를 수반하는 특정한 유형의 메시지 인증 코드(MAC)이다. 여느 MAC처럼 메시지의 데이터 무결성과 진본 확인을 동시에 수행하기 위해 사용할 수 있다.
-<|translate|>[ZH] # HMAC
-HMAC (有时扩展为 英語：keyed-hash message authentication code, 金鑰雜湊訊息鑑別碼, 或 英語：hash-based message authentication code，雜湊訊息鑑別碼），是一種通過特別計算方式之後產生的訊息鑑別碼（MAC），使用密碼雜湊函數，同時結合一個加密金鑰。它可以用來保證資料的完整性，同時可以用來作某個訊息的身份驗證。
-<|translate|>[AR] # رمز مصادقة الرسالة القائم على التلبيد
-في علم التشفير، HMAC (وهي اختصار لـ رمز مصادقة الرسالة استناداً على التجزئة ذات المفتاح أو رمز مصادقة الرسالة استناداً على التجزئة هاش) هي نوع معين من رمز مصادقة الرسائلة (MAC) متضمنةً لدالة التجزئة التشفيرية ولمفتاح تشفيري سري.
 <|endoftext|>
 <|lang_en|> # HTTPS
 Hypertext Transfer Protocol Secure (HTTPS) is an extension of the Hypertext Transfer Protocol (HTTP). It uses encryption for secure communication over a computer network, and is widely used on the Internet. In HTTPS, the communication protocol is encrypted using Transport Layer Security (TLS) or, formerly, Secure Sockets Layer (SSL). The protocol is therefore also referred to as HTTP over TLS, or HTTP over SSL.
@@ -3535,9 +3164,7 @@ The open Web presents incredible opportunities for developers. To take full adva
 <|translate|><|lang_ko|>
 # 개발자를 위한 웹 기술
 
-<section id="Quick_links">
 {{ListSubpages("", 1, 0, 1)}}
-</section>
 
 웹의 개방성은 개발자들에게 많은 기회를 제공합니다. 하지만 웹 기술을 잘 활용하려면 우선 그 사용 방법을 잘 알아야 합니다. 아래의 링크들을 확인하여 다양한 웹 기술을 배워보세요.
 
@@ -4182,8 +3809,6 @@ None (`undefined`).
 
 See the [`AbortSignal` page](/en-US/docs/Web/API/AbortSignal#examples) for usage examples.
 
-You can find a [full working example on GitHub](https://github.com/mdn/dom-examples/tree/main/abort-api); you can also see it [running live](https://mdn.github.io/dom-examples/abort-api/).
-
 ## See also
 
 - [Fetch API](/en-US/docs/Web/API/Fetch_API)
@@ -4271,10 +3896,6 @@ Void.
 
 먼저 `AbortController()` 생성자를 사용해 컨트롤러를 `AbortController.signal` 프로퍼티를 사용해 `AbortSignal` 객체와 관계된 참조를 얻는다.
 
-[Fetch 요청](/ko/docs/Web/API/Window/fetch)을 시작할 때, 요청의 옵션 객체 내부에 `AbortSignal` 옵션을 전달한다(아래의 `{signal}` 참고). 이것은 신호와 컨트롤러를 fetch 요청과 관계짓고, 아래의 두 번째 이벤트 리스너에서 보여주듯이 `AbortController.abort()`를 호출하여 이를 취소할 수 있게한다.```js
-var controller = new AbortController();
-var signal = controller.signal;
-
 var downloadBtn = document.querySelector('.download');
 var abortBtn = document.querySelector('.abort');
 
@@ -4285,20 +3906,8 @@ abortBtn.addEventListener('click', function() {
   console.log('Download aborted');
 });
 
-function fetchVideo() {
-  ...
-  fetch(url, {signal}).then(function(response) {
-    ...
-  }).catch(function(e) {
-    reports.textContent = 'Download error: ' + e.message;
-  })
-}
-```
-
 > [!NOTE]
-> `abort()`가 호출되면, `fetch()` promise는 <code dir="ltr">AbortError</code>과 함께 reject된다.
-
-동작하는 완전한 예제는 GitHub에서 확인 할 수 있다 — [abort-api](https://github.com/mdn/dom-examples/tree/master/abort-api) 참고([라이브 실행도 확인할 수 있다](https://mdn.github.io/dom-examples/abort-api/)).
+> `abort()`가 호출되면, `fetch()` promise는  AbortError 과 함께 reject된다.
 
 ## 함께 보기
 
@@ -4343,17 +3952,6 @@ abortBtn.addEventListener("click", () => {
   console.log("Download aborted");
 });
 
-function fetchVideo() {
-  fetch(url, { signal })
-    .then((response) => {
-      console.log("Download complete", response);
-    })
-    .catch((err) => {
-      console.error(`Download error: ${err.message}`);
-    });
-}
-```
-
 > [!NOTE]
 > 当 `abort()` 被调用时，`fetch()` promise 将会抛出 `DOMException` 类型的 `Error`（名称为 `AbortError`）。
 
@@ -4362,1086 +3960,6 @@ function fetchVideo() {
 ## 参见
 
 - [Fetch API](/zh-CN/docs/Web/API/Fetch_API)
-```
-<|endoftext|>
-<|lang_en|>
-# AbortController: AbortController() constructor
-
-The **`AbortController()`** constructor creates a new `AbortController` object instance.
-
-## Syntax```js-nolint
-new AbortController()
-```
-
-### Parameters
-
-None.
-
-## Examples
-
-See the [`AbortSignal` page](/en-US/docs/Web/API/AbortSignal#examples) for usage examples.
-
-You can find a [full working example on GitHub](https://github.com/mdn/dom-examples/tree/main/abort-api); you can also see it [running live](https://mdn.github.io/dom-examples/abort-api/).
-
-## See also
-
-- [Fetch API](/en-US/docs/Web/API/Fetch_API)
-<|translate|><|lang_ja|>
-# AbortController: AbortController() コンストラクター
-
-**`AbortController()`** は、新しい `AbortController` オブジェクトインスタンスを生成します。
-
-## 構文```js-nolint
-new AbortController()
-```
-
-### 引数
-
-なし。
-
-## 例
-
-次のコードでは、動画のダウンロードを[フェッチ API](/ja/docs/Web/API/Fetch_API) を使用して行おうとします。
-
-最初に `AbortController()` コンストラクターを使用してコントローラーを作成し、関連する `AbortSignal` オブジェクトへの参照を `AbortController.signal` プロパティを使用して取り込みます。
-
-[フェッチリクエスト](/ja/docs/Web/API/Window/fetch)が開始されると、 `AbortSignal` をリクエストのオプションオブジェクト（下記の `{ signal }`）にオプションとして渡します。これにより、シグナルとコントローラーをそのフェッチリクエストと関連付け、 2 つ目のイベントリスナーで下記のように `AbortController.abort()` を呼び出すことでフェッチを中断できるようになります。```js
-const controller = new AbortController();
-const signal = controller.signal;
-
-const url = "video.mp4";
-const downloadBtn = document.querySelector(".download");
-const abortBtn = document.querySelector(".abort");
-
-downloadBtn.addEventListener("click", fetchVideo);
-
-abortBtn.addEventListener("click", () => {
-  controller.abort();
-  console.log("Download aborted");
-});
-
-function fetchVideo() {
-  fetch(url, { signal })
-    .then((response) => {
-      console.log("Download complete", response);
-    })
-    .catch((err) => {
-      console.error(`Download error: ${err.message}`);
-    });
-}
-```
-
-> [!NOTE]
-> `abort()` が呼び出されると、`fetch()` のプロミスは `AbortError` で拒否されます。
-
-[GitHub に完全に動作する例](https://github.com/mdn/dom-examples/tree/main/abort-api)があります。また、[ライブでの実行](https://mdn.github.io/dom-examples/abort-api/)も確認してください。
-
-## 関連情報
-
-- [フェッチ API](/ja/docs/Web/API/Fetch_API)
-<|translate|><|lang_ko|>
-# AbortController.AbortController()
-
-**`AbortController()`** 생성자는 새로운 `AbortController` 객체 인터페이스를 생성한다.
-
-## 구문```js
-var controller = new AbortController();
-```
-
-### 파라미터
-
-없음.
-
-## 예제
-
-다음 스니펫에서는 [Fetch API](/ko/docs/Web/API/Fetch_API)를 사용해 비디오를 다운로드하는 것을 목표로 한다.
-
-먼저 `AbortController()` 생성자를 사용해 컨트롤러를 `AbortController.signal` 프로퍼티를 사용해 `AbortSignal` 객체와 관계된 참조를 얻는다.
-
-[Fetch 요청](/ko/docs/Web/API/Window/fetch)을 시작할 때, 요청의 옵션 객체 내부에 `AbortSignal` 옵션을 전달한다(아래의 `{signal}` 참고). 이것은 신호와 컨트롤러를 fetch 요청과 관계짓고, 아래의 두 번째 이벤트 리스너에서 보여주듯이 `AbortController.abort()`를 호출하여 이를 취소할 수 있게한다.```js
-var controller = new AbortController();
-var signal = controller.signal;
-
-var downloadBtn = document.querySelector('.download');
-var abortBtn = document.querySelector('.abort');
-
-downloadBtn.addEventListener('click', fetchVideo);
-
-abortBtn.addEventListener('click', function() {
-  controller.abort();
-  console.log('Download aborted');
-});
-
-function fetchVideo() {
-  ...
-  fetch(url, {signal}).then(function(response) {
-    ...
-  }).catch(function(e) {
-    reports.textContent = 'Download error: ' + e.message;
-  })
-}
-```
-
-> [!NOTE]
-> `abort()`가 호출되면, `fetch()` promise는 <code dir="ltr">AbortError</code>과 함께 reject된다.
-
-동작하는 완전한 예제는 GitHub에서 확인 할 수 있다 — [abort-api](https://github.com/mdn/dom-examples/tree/master/abort-api) 참고([라이브 실행도 확인할 수 있다](https://mdn.github.io/dom-examples/abort-api/)).
-
-## 함께 보기
-
-- [Fetch API](/ko/docs/Web/API/Fetch_API)
-<|translate|>[ZH]
-# AbortController：AbortController() 构造函数
-
-**`AbortController()`** 构造函数创建了一个新的 `AbortController` 实例。
-
-## 语法```js-nolint
-new AbortController()
-```
-
-### 参数
-
-无。
-
-## 示例
-
-在下面的这段代码中，我们将通过 [Fetch API](/zh-CN/docs/Web/API/Fetch_API) 来下载一段视频。
-
-首先通过 `AbortController()` 构造函数来创建一个 controller 实例，然后通过 `AbortController.signal` 属性获取到它的关联对象 `AbortSignal` 的引用。
-
-当 [fetch 请求](/zh-CN/docs/Web/API/Window/fetch)初始化时，我们将 `AbortSignal` 作为一个选项传递进入请求的选项对象中（下面的 `{signal}`）。这将 signal 和 controller 与 fetch 请求相关联，并且允许我们通过调用 `AbortController.abort()` 去中止它，如下面的第二个事件监听器。```js
-const controller = new AbortController();
-const signal = controller.signal;
-
-const url = "video.mp4";
-const downloadBtn = document.querySelector(".download");
-const abortBtn = document.querySelector(".abort");
-
-downloadBtn.addEventListener("click", fetchVideo);
-
-abortBtn.addEventListener("click", () => {
-  controller.abort();
-  console.log("Download aborted");
-});
-
-function fetchVideo() {
-  fetch(url, { signal })
-    .then((response) => {
-      console.log("Download complete", response);
-    })
-    .catch((err) => {
-      console.error(`Download error: ${err.message}`);
-    });
-}
-```
-
-> [!NOTE]
-> 当 `abort()` 被调用，`fetch()` promise 将会抛出 `AbortError`。
-
-你可以在 GitHub 上找到一个完整的使用示例——参见 [abort-api](https://github.com/mdn/dom-examples/tree/main/abort-api)（[也可以看在线演示](https://mdn.github.io/dom-examples/abort-api/)）。
-
-## 参见
-
-- [Fetch API](/zh-CN/docs/Web/API/Fetch_API)
-```
-<|endoftext|>
-<|lang_en|>
-# AbortController: signal property
-
-The **`signal`** read-only property of the `AbortController` interface returns an `AbortSignal` object instance, which can be used to communicate with/abort an asynchronous operation as desired.
-
-## Value
-
-An `AbortSignal` object instance.
-
-## Examples
-
-See the [`AbortSignal` page](/en-US/docs/Web/API/AbortSignal#examples) for usage examples.
-
-You can find a [full working example on GitHub](https://github.com/mdn/dom-examples/tree/main/abort-api); you can also see it [running live](https://mdn.github.io/dom-examples/abort-api/).
-
-## See also
-
-- [Fetch API](/en-US/docs/Web/API/Fetch_API)
-<|translate|><|lang_ja|>
-# AbortController: signal プロパティ
-
-**`signal`** は `AbortController` インターフェイスの読み取り専用プロパティで、求めに応じて非同期操作とやりとりしたり中止したりするために使用される `AbortSignal` オブジェクトインスタンスを返します。
-
-## 値
-
-`AbortSignal` オブジェクトインスタンスです。
-
-## 例
-
-次のコードでは、動画のダウンロードを[フェッチ API](/ja/docs/Web/API/Fetch_API) を使用して行おうとします。
-
-最初に `AbortController()` コンストラクターを使用してコントローラーを作成し、関連する `AbortSignal` オブジェクトへの参照を `AbortController.signal` プロパティを使用して取り込みます。
-
-[フェッチリクエスト](/ja/docs/Web/API/Window/fetch)が開始されると、 `AbortSignal` をリクエストのオプションオブジェクト（下記の `{signal}`）にオプションとして渡します。これにより、シグナルとコントローラーをそのフェッチリクエストと関連付け、 2 つ目のイベントリスナーで下記のように `AbortController.abort()` を呼び出すことでフェッチを中断できるようになります。```js
-const controller = new AbortController();
-const signal = controller.signal;
-
-const url = "video.mp4";
-const downloadBtn = document.querySelector(".download");
-const abortBtn = document.querySelector(".abort");
-
-downloadBtn.addEventListener("click", fetchVideo);
-
-abortBtn.addEventListener("click", () => {
-  controller.abort();
-  console.log("Download aborted");
-});
-
-function fetchVideo() {
-  fetch(url, { signal })
-    .then((response) => {
-      console.log("Download complete", response);
-    })
-    .catch((err) => {
-      console.error(`Download error: ${err.message}`);
-    });
-}
-```
-
-> [!NOTE]
-> `abort()` が呼び出されると、`fetch()` のプロミスは `AbortError` で拒否されます。
-
-[GitHub に完全に動作する例](https://github.com/mdn/dom-examples/tree/main/abort-api)があります。また、[ライブでの実行](https://mdn.github.io/dom-examples/abort-api/)も確認してください。
-
-## 関連情報
-
-- [フェッチ API](/ja/docs/Web/API/Fetch_API)
-<|translate|><|lang_ko|>
-# AbortController.signal
-
-`AbortController` 인터페이스의 **`signal`** 읽기 전용 프로퍼티는 DOM 요청과 통신하거나 취소하는데 사용하는 `AbortSignal` 객체 인터페이스를 반환한다.
-
-## 구문```js
-var signal = abortController.signal;
-```
-
-### 값
-
-`AbortSignal` 객체 인터페이스.
-
-## 예제
-
-다음 스니펫에서는 [Fetch API](/ko/docs/Web/API/Fetch_API)를 사용해 비디오를 다운로드하는 것을 목표로 한다.
-
-먼저 `AbortController()` 생성자를 사용해 컨트롤러를 `AbortController.signal` 프로퍼티를 사용해 `AbortSignal` 객체와 관계된 참조를 얻는다.
-
-[Fetch 요청](/ko/docs/Web/API/Window/fetch)을 시작할 때, 요청의 옵션 객체 내부에 `AbortSignal` 옵션을 전달한다(아래의 `{signal}` 참고). 이것은 신호와 컨트롤러를 fetch 요청과 관계짓고, 아래의 두 번째 이벤트 리스너에서 보여주듯이 `AbortController.abort()`를 호출하여 이를 취소할 수 있게한다.```js
-var controller = new AbortController();
-var signal = controller.signal;
-
-var downloadBtn = document.querySelector('.download');
-var abortBtn = document.querySelector('.abort');
-
-downloadBtn.addEventListener('click', fetchVideo);
-
-abortBtn.addEventListener('click', function() {
-  controller.abort();
-  console.log('Download aborted');
-});
-
-function fetchVideo() {
-  ...
-  fetch(url, {signal}).then(function(response) {
-    ...
-  }).catch(function(e) {
-    reports.textContent = 'Download error: ' + e.message;
-  })
-}
-```
-
-> [!NOTE]
-> `abort()`가 호출되면, `fetch()` promise는 `AbortError`과 함께 reject된다.
-
-동작하는 완전한 예제는 GitHub에서 확인 할 수 있다 — [abort-api](https://github.com/mdn/dom-examples/tree/master/abort-api) 참고([라이브 실행도 확인할 수 있다](https://mdn.github.io/dom-examples/abort-api/)).
-
-## 함께 보기
-
-- [Fetch API](/ko/docs/Web/API/Fetch_API)
-<|translate|>[ZH]
-# AbortController：signal 属性
-
-`AbortController` 接口的只读属性 **`signal`** 返回一个 `AbortSignal` 实例对象，该对象可以根据需要与异步操作通信或终止异步操作。
-
-## 值
-
-一个 `AbortSignal` 实例对象。
-
-## 示例
-
-在下面的这段代码中，我们将通过 [Fetch API](/zh-CN/docs/Web/API/Fetch_API) 来下载一段视频。
-
-首先通过 `AbortController()` 构造函数来创建一个 controller 实例，然后通过 `AbortController.signal` 属性获取到它的关联对象 `AbortSignal` 的引用。
-
-当 [fetch 请求](/zh-CN/docs/Web/API/Window/fetch)初始化时，我们将 `AbortSignal` 作为一个选项传递进入请求的选项对象中（下面的 `{signal}`）。这将 signal 和 controller 与 fetch 请求相关联，并且允许我们通过调用 `AbortController.abort()` 去中止它，如下面的第二个事件监听器。```js
-const controller = new AbortController();
-const signal = controller.signal;
-
-const url = "video.mp4";
-const downloadBtn = document.querySelector(".download");
-const abortBtn = document.querySelector(".abort");
-
-downloadBtn.addEventListener("click", fetchVideo);
-
-abortBtn.addEventListener("click", () => {
-  controller.abort();
-  console.log("Download aborted");
-});
-
-function fetchVideo() {
-  fetch(url, { signal })
-    .then((response) => {
-      console.log("Download complete", response);
-    })
-    .catch((err) => {
-      console.error(`Download error: ${err.message}`);
-    });
-}
-```
-
-> [!NOTE]
-> 当 `abort()` 被调用，`fetch()` promise 将会抛出一个 `AbortError`.
-
-你可以在 GitHub 上找到[完整的可以运行的示例](https://github.com/mdn/dom-examples/tree/main/abort-api)；你还可以看它的[在线演示](https://mdn.github.io/dom-examples/abort-api/)。
-
-## 参见
-
-- [Fetch API](/zh-CN/docs/Web/API/Fetch_API)
-<|endoftext|>
-<|lang_en|>
-# AbortSignal
-
-The **`AbortSignal`** interface represents a signal object that allows you to communicate with an asynchronous operation (such as a fetch request) and abort it if required via an `AbortController` object.
-
-## Instance properties
-
-_Also inherits properties from its parent interface, `EventTarget`._
-
-- `AbortSignal.aborted`
-- : A Boolean that indicates whether the request(s) the signal is communicating with is/are aborted (`true`) or not (`false`).
-- `AbortSignal.reason`
-- : A JavaScript value providing the abort reason, once the signal has aborted.
-
-## Static methods
-
-_Also inherits methods from its parent interface, `EventTarget`._
-
-- `AbortSignal.abort()`
-- : Returns an `AbortSignal` instance that is already set as aborted.
-- `AbortSignal.any()`
-- : Returns an `AbortSignal` that aborts when any of the given abort signals abort.
-- `AbortSignal.timeout()`
-- : Returns an `AbortSignal` instance that will automatically abort after a specified time.
-
-## Instance methods
-
-_Also inherits methods from its parent interface, `EventTarget`._
-
-- `AbortSignal.throwIfAborted()`
-- : Throws the signal's abort `reason` if the signal has been aborted; otherwise it does nothing.
-
-## Events
-
-_Also inherits events from its parent interface, `EventTarget`._
-
-Listen to this event using `addEventListener()` or by assigning an event listener to the `oneventname` property of this interface.
-
-- `abort`
-- : Invoked when the asynchronous operations the signal is communicating with is/are aborted.
-Also available via the `onabort` property.
-
-## Examples
-
-### Aborting a fetch operation using an explicit signal
-
-The following snippet shows how we might use a signal to abort downloading a video using the [Fetch API](/en-US/docs/Web/API/Fetch_API).
-
-We first define a variable for our `AbortController`.
-
-Before each [fetch request](/en-US/docs/Web/API/Window/fetch) we create a new controller using the `AbortController()` constructor, then grab a reference to its associated `AbortSignal` object using the `AbortController.signal` property.
-
-> [!NOTE]
-> An `AbortSignal` can only be used once. After it is aborted, any fetch call using the same signal will be immediately rejected.
-
-When the [fetch request](/en-US/docs/Web/API/Window/fetch) is initiated, we pass in the `AbortSignal` as an option inside the request's options object (the `{ signal }` below). This associates the signal and controller with the fetch request and allows us to abort it by calling `AbortController.abort()`, as seen below in the second event listener.
-
-When `abort()` is called, the `fetch()` promise rejects with a `DOMException` named `AbortError`.```js
-let controller;
-const url = "video.mp4";
-
-const downloadBtn = document.querySelector(".download");
-const abortBtn = document.querySelector(".abort");
-
-downloadBtn.addEventListener("click", fetchVideo);
-
-abortBtn.addEventListener("click", () => {
-  if (controller) {
-    controller.abort();
-    console.log("Download aborted");
-  }
-});
-
-async function fetchVideo() {
-  controller = new AbortController();
-  const signal = controller.signal;
-
-  try {
-    const response = await fetch(url, { signal });
-    console.log("Download complete", response);
-    // process response further
-  } catch (err) {
-    console.error(`Download error: ${err.message}`);
-  }
-}
-```
-
-If the request is aborted after the `fetch()` call has been fulfilled but before the response body has been read, then attempting to read the response body will reject with an `AbortError` exception.```js
-async function get() {
-  const controller = new AbortController();
-  const request = new Request("https://example.org/get", {
-    signal: controller.signal,
-  });
-
-  const response = await fetch(request);
-  controller.abort();
-  // The next line will throw `AbortError`
-  const text = await response.text();
-  console.log(text);
-}
-```
-
-You can find a [full working example on GitHub](https://github.com/mdn/dom-examples/tree/main/abort-api); you can also see it [running live](https://mdn.github.io/dom-examples/abort-api/).
-
-### Aborting a fetch operation with a timeout
-
-If you need to abort the operation on timeout then you can use the static `AbortSignal.timeout()` method.
-This returns an `AbortSignal` that will automatically timeout after a certain number of milliseconds.
-
-The code snippet below shows how you would either succeed in downloading a file, or handle a timeout error after 5 seconds.
-Note that when there is a timeout the `fetch()` promise rejects with a `TimeoutError` `DOMException`.
-This allows code to differentiate between timeouts (for which user notification is probably required), and user aborts.```js
-const url = "video.mp4";
-
-try {
-  const res = await fetch(url, { signal: AbortSignal.timeout(5000) });
-  const result = await res.blob();
-  // …
-} catch (err) {
-  if (err.name === "TimeoutError") {
-    console.error("Timeout: It took more than 5 seconds to get the result!");
-  } else if (err.name === "AbortError") {
-    console.error(
-      "Fetch aborted by user action (browser stop button, closing tab, etc.)",
-    );
-  } else {
-    // A network error, or some other problem.
-    console.error(`Error: type: ${err.name}, message: ${err.message}`);
-  }
-}
-```
-
-### Aborting a fetch with timeout or explicit abort
-
-If you want to abort from multiple signals, you can use `AbortSignal.any()` to combine them into a single signal. The following example shows this using `fetch`:```js
-try {
-  const controller = new AbortController();
-  const timeoutSignal = AbortSignal.timeout(5000);
-  const res = await fetch(url, {
-    // This will abort the fetch when either signal is aborted
-    signal: AbortSignal.any([controller.signal, timeoutSignal]),
-  });
-  const body = await res.json();
-} catch (e) {
-  if (e.name === "AbortError") {
-    // Notify the user of abort.
-  } else if (e.name === "TimeoutError") {
-    // Notify the user of timeout
-  } else {
-    // A network error, or some other problem.
-    console.log(`Type: ${e.name}, Message: ${e.message}`);
-  }
-}
-```
-
-> [!NOTE]
-> Unlike when using `AbortSignal.timeout()`, there is no way to tell whether the final abort was caused by a timeout.
-
-## Removing the `abort` event listener
-
-Signals created by `AbortController`s are garbage collectible as soon as both the signal and its owning controller become unreachable, even with `abort` event listeners, because it's guaranteed that the event won't fire. However, signals whose abortion is managed by something other than a controller are kept alive by the existence of an `abort` event listener:
-
-- A non-aborted signal returned by `AbortSignal.any()` is kept alive while it still has source signals and either attached `abort` listeners or internal abort steps registered by an API.
-- A signal returned by `AbortSignal.timeout()` is kept alive while its timeout is pending and it has attached `abort` listeners.
-
-The following function combines application-wide cancellation with a signal supplied by the caller for an individual operation. It adds a listener to log cancellation, but relies on `{ once: true }` to remove it:```js example-bad
-const globalController = new AbortController();
-
-async function doOperation(url, localSignal) {
-  const signal = AbortSignal.any([globalController.signal, localSignal]);
-  signal.addEventListener("abort", () => console.log(`Aborted: ${url}`), {
-    once: true,
-  });
-
-  const response = await fetch(url, { signal });
-  return response.text();
-}
-```
-
-`{ once: true }` only removes the listener when the event fires. If neither input signal aborts, the listener remains even after the response body has been read. Repeated calls can therefore retain combined signals and their listeners for as long as the global signal remains reachable and the combined signals remain non-aborted. Discarding the combined signal does not remove the listener, and `fetch()` does not clean up listeners added by your code.
-
-Instead, remove the listener when the operation finishes, whether it succeeds or fails. Use a named listener so you can remove it in a `finally` block:```js
-async function doOperation(url, localSignal) {
-  const signal = AbortSignal.any([globalController.signal, localSignal]);
-  const onAbort = () => console.log(`Aborted: ${url}`);
-  signal.addEventListener("abort", onAbort, { once: true });
-
-  try {
-    const response = await fetch(url, { signal });
-    return await response.text();
-  } finally {
-    signal.removeEventListener("abort", onAbort);
-  }
-}
-```
-
-The `await` on `response.text()` ensures the listener remains registered until the response body has been read. This cleanup is for the listener added by the example, not for `fetch()`'s internal abort handling. If an operation only needs application-wide cancellation, pass `globalController.signal` directly instead of creating a combined signal.
-
-### Implementing an abortable API
-
-An API that needs to support aborting can accept an `AbortSignal` object, and use its state to trigger abort signal handling when needed.
-
-A `Promise`-based API should respond to the abort signal by rejecting any unsettled promise with the `AbortSignal` abort `reason`.
-For example, consider the following `myCoolPromiseAPI`, which takes a signal and returns a promise.
-The promise is rejected immediately if the signal is already aborted, or if the abort event is detected.
-Otherwise it completes normally after a delay and resolves the promise.
-
-Remove the `abort` listener when the operation completes normally, so a long-lived signal does not retain the listener and the values it references. Again, `{ once: true }` only removes the listener if the signal actually aborts.```js
-function myCoolPromiseAPI(/* …, */ { signal }) {
-  return new Promise((resolve, reject) => {
-    // If the signal is already aborted, immediately throw in order to reject the promise.
-    signal.throwIfAborted();
-
-    // Simulate the main operation completing after a delay.
-    const timeoutId = setTimeout(() => {
-      signal.removeEventListener("abort", onAbort);
-      resolve("Operation completed");
-    }, 1000);
-
-    function onAbort() {
-      // Stop the main operation and reject with the abort reason.
-      clearTimeout(timeoutId);
-      reject(signal.reason);
-    }
-
-    signal.addEventListener("abort", onAbort, { once: true });
-  });
-}
-```
-
-The API might then be used as shown.
-Note that `AbortController.abort()` is called to abort the operation.```js
-const controller = new AbortController();
-const signal = controller.signal;
-
-startSpinner();
-
-myCoolPromiseAPI({ /* …, */ signal })
-  .then((result) => {})
-  .catch((err) => {
-    if (err.name === "AbortError") return;
-    showUserErrorMessage();
-  })
-  .then(() => stopSpinner());
-
-controller.abort();
-```
-
-APIs that do not return promises might react in a similar manner.
-In some cases it may make sense to absorb the signal.
-
-## See also
-
-- [Fetch API](/en-US/docs/Web/API/Fetch_API)
-- [Abortable Fetch](https://developer.chrome.com/blog/abortable-fetch/) by Jake Archibald
-<|translate|><|lang_ja|>
-# AbortSignal
-
-**`AbortSignal`** インターフェイスは非同期操作（フェッチリクエストなど）とやりとりし、必要に応じて `AbortController` オブジェクトを介して中止することを可能にするシグナルオブジェクトを表します。
-
-## インスタンスプロパティ
-
-_親インターフェイスである `EventTarget` から継承しているプロパティもあります。_
-
-- `AbortSignal.aborted`
-- : 論理値で、このシグナルが通信しているリクエスト（または複数のリクエスト）が中止されているか (`true`)、中止されていないか (`false`) を表します。
-- `AbortSignal.reason`
-- : シグナルが中止されたとき、中止の理由を提供する JavaScript の値です。
-
-## 静的メソッド
-
-_親インターフェイスである `EventTarget` から継承しているメソッドもあります。_
-
-- `AbortSignal.abort()`
-- : 既に中止と設定された `AbortSignal` を返します。
-- `AbortSignal.any()`
-- : 指定された中止シグナルのいずれかが中止された時中止となる `AbortSignal` を返します。
-- `AbortSignal.timeout()`
-- : 指定された時間の後で自動的に中止となる `AbortSignal` インターフェイスを返します。
-
-## インスタンスメソッド
-
-_親インターフェイスである `EventTarget` から継承しているメソッドもあります。_
-
-- `AbortSignal.throwIfAborted()`
-- : シグナルが中止された場合、シグナルの中止理由 (`reason`) で例外を発生させ、それ以外の場合は何もしません。
-
-## イベント
-
-_親インターフェイスである `EventTarget` から継承しているイベントもあります。_
-
-`addEventListener()` を使うか、このインターフェイスの `onイベント名` プロパティにイベントリスナーを割り当てるかして、このイベントを待ち受けしてください。
-
-- `abort`
-- : このシグナルが通信している DOM リクエストが中断されたとき、呼び出されます。
-`onabort` プロパティを介しても利用可能です。
-
-## 例
-
-### 明示的なシグナルを使用したフェッチ操作の中止
-
-次のコードでは、[フェッチ API](/ja/docs/Web/API/Fetch_API) を使用して動画をダウンロードします。
-
-まず、`AbortController` 用の変数を定義します。
-
-それぞれの[フェッチリクエスト](/ja/docs/Web/API/Window/fetch)の前に、`AbortController()` コンストラクターを使用して新しいコントローラーを生成し、`AbortController.signal` プロパティを使用して、それに関連付けられた `AbortSignal` オブジェクトへの参照を取得します。
-
-> [!NOTE]
-> `AbortSignal` は 1 回しか使用できません。一度中止されると、同じシグナルを使用したフェッチ呼び出しはすべて即座に拒否されます。
-
-[フェッチリクエスト](/ja/docs/Web/API/Window/fetch)が行われると、 `AbortSignal` をリクエストのオプションオブジェクト（下記 `{ signal }` を参照）の内部のオプションとして渡します。これにより、シグナルと読み込みリクエストのコントローラーが関連付けられ、`AbortController.abort()` を呼び出すことで、下記の 2 つ目のイベントリスナーに見られるように中断が許可されます。
-
-`abort()` が呼び出されると、`fetch()` のプロミスは `AbortError` という名前の `DOMException` で拒否されます。```js
-let controller;
-const url = "video.mp4";
-
-const downloadBtn = document.querySelector(".download");
-const abortBtn = document.querySelector(".abort");
-
-downloadBtn.addEventListener("click", fetchVideo);
-
-abortBtn.addEventListener("click", () => {
-  if (controller) {
-    controller.abort();
-    console.log("ダウンロードを中止しました");
-  }
-});
-
-async function fetchVideo() {
-  controller = new AbortController();
-  const signal = controller.signal;
-
-  try {
-    const response = await fetch(url, { signal });
-    console.log("ダウンロードが完了しました", response);
-    // さらにレスポンスを処理
-  } catch (err) {
-    console.error(`ダウンロードエラー: ${err.message}`);
-  }
-}
-```
-
-`fetch()` が履行された後で、レスポンス本体を読み込む前にリクエストが中止された場合、レスポンス本体を読み込もうとすると `AbortError` 例外が発生して拒否されます。```js
-async function get() {
-  const controller = new AbortController();
-  const request = new Request("https://example.org/get", {
-    signal: controller.signal,
-  });
-
-  const response = await fetch(request);
-  controller.abort();
-  // 次の行で `AbortError` が発生する
-  const text = await response.text();
-  console.log(text);
-}
-```
-
-[GitHub に完全に動作する例](https://github.com/mdn/dom-examples/tree/main/abort-api)があります。[実行可能な例](https://mdn.github.io/dom-examples/abort-api/)を見ることもできます。
-
-### タイムアウトによるフェッチ操作の中止
-
-もしタイムアウトで処理を中断する必要がある場合は、静的な `AbortSignal.timeout()` メソッドを使用することができます。
-これは、指定のミリ秒後に自動的にタイムアウトする `AbortSignal` を返すものです。
-
-下記のコードでは、ファイルのダウンロードに成功するか、 5 秒後にタイムアウトエラーが発生した場合にどのように処理するかを示しています。
-タイムアウトが発生した場合、`fetch()` のプロミスは `TimeoutError` `DOMException` で拒否されることに注意してください。
-これにより、タイムアウト(おそらくユーザーへの通知が必要)とユーザーによる中止をコードで区別することができます。```js
-const url = "video.mp4";
-
-try {
-  const res = await fetch(url, { signal: AbortSignal.timeout(5000) });
-  const result = await res.blob();
-  // …
-} catch (err) {
-  if (err.name === "TimeoutError") {
-    console.error("タイムアウト: 結果を取得するまで 5 秒以上かかりました。");
-  } else if (err.name === "AbortError") {
-    console.error(
-      "フェッチはユーザー操作（ブラウザーの停止ボタン、タブを閉じたなど）により中止されました",
-    );
-  } else {
-    // ネットワークエラー、またはその他の問題
-    console.error(`エラー: 型: ${err.name}, メッセージ: ${err.message}`);
-  }
-}
-```
-
-### タイムアウトまたは明示的な中止を伴うフェッチの中止
-
-複数のシグナルから中止したい場合は、`AbortSignal.any()`を使用して単一のシグナルに結合することができます。次の例では、 `fetch` を使用してこの例を示しています。```js
-try {
-  const controller = new AbortController();
-  const timeoutSignal = AbortSignal.timeout(5000);
-  const res = await fetch(url, {
-    // どちらかのシグナルが中止されると、フェッチは中止される
-    signal: AbortSignal.any([controller.signal, timeoutSignal]),
-  });
-  const body = await res.json();
-} catch (e) {
-  if (e.name === "AbortError") {
-    // ユーザーに中止を通知
-  } else if (e.name === "TimeoutError") {
-    // ユーザーにタイムアウトを通知
-  } else {
-    // ネットワークエラー、またはその他の問題
-    console.log(`Type: ${e.name}, Message: ${e.message}`);
-  }
-}
-```
-
-> [!NOTE]
-> `AbortSignal.timeout()` を使用したときとは異なり、最終的な中止がタイムアウトによって発生したのかどうかを判断する方法はありません。
-
-### 中止可能な API の実装
-
-中止対応を必要とする API は `AbortSignal` オブジェクトを受け入れることができ、必要なときに中止シグナル処理を発生させるためにその状態を使用することができます。
-
-`Promise` ベースの API は、`AbortSignal` の中止 `reason` で未確定のプロミスを拒否することで、中止シグナルに応答する必要があります。
-例えば、次の `myCoolPromiseAPI` はシグナルを受け取ってプロミスを返します。
-シグナルが既に中止されている場合、または中止イベントが検出された場合、プロミスは直ちに拒否されます。
-そうでない場合は完全に完了し、プロミスを解決します。```js
-function myCoolPromiseAPI(/* …, */ { signal }) {
-  return new Promise((resolve, reject) => {
-    // シグナルがすでに中止されている場合は、プロミスを拒否するために直ちに例外を発生
-    signal.throwIfAborted();
-
-    // API の主目的を実行
-    // 終了したら resolve(result) を呼び出す。
-
-    // 'abort' シグナルを監視
-    // `once: true` を指定することで、abort が呼び出された後にこの Promise がガベージコレクションの対象となるようにする
-    signal.addEventListener(
-      "abort",
-      () => {
-        // メイン操作を停止
-        // 中止理由を添えてプロミスを拒否
-        reject(signal.reason);
-      },
-      { once: true },
-    );
-  });
-}
-```
-
-この API は、次のように使用します。
-処理を中止するために `AbortController.abort()` が呼び出されていることに注意しましょう。```js
-const controller = new AbortController();
-const signal = controller.signal;
-
-startSpinner();
-
-myCoolPromiseAPI({ /* …, */ signal })
-  .then((result) => {})
-  .catch((err) => {
-    if (err.name === "AbortError") return;
-    showUserErrorMessage();
-  })
-  .then(() => stopSpinner());
-
-controller.abort();
-```
-
-プロミスを返さない API も同じような反応をするかもしれません。
-場合によっては、そのシグナルを吸収する意味があるかもしれません。
-
-## 関連情報
-
-- [フェッチ API](/ja/docs/Web/API/Fetch_API)
-- [Abortable Fetch](https://developer.chrome.com/blog/abortable-fetch/) (Jake Archibald) （英語）
-<|translate|><|lang_ko|>
-# AbortSignal
-
-**`AbortSignal`** 인터페이스는 DOM 요청(Fetch와 같은)과 통신하고 필요한 경우 `AbortController` 객체를 통해 취소할 수 있게 해주는 신호 객체를 나타냅니다.
-
-## 프로퍼티
-
-_AbortSignal 인터페이스는 또한 부모 인터페이스 `EventTarget`으로부터 프로퍼티를 상속받습니다._
-
-- `AbortSignal.aborted`
-- : 신호가 통신하는 요청이 취소되었는지(`true`) 그렇지 않은지(`false`)를 나타내는 `Boolean`입니다.
-
-## 이벤트
-
-[`addEventListener()`](/ko/docs/Web/API/EventTarget/addEventListener)를 사용하거나 이 인터페이스의 `oneventname` 프로퍼티로 이벤트 리스너를 할당하여 이벤트를 리슨합니다.
-
-- [`abort`](/ko/docs/Web/API/AbortSignal/abort_event)
-- : 신호가 통신하는 요청이 취소되었을 때 호출됩니다. [`onabort`](/ko/docs/Web/API/AbortSignal/abort_event) 프로퍼티를 통해서도 사용이 가능합니다.
-
-## 메소드
-
-_AbortSignal 인터페이스는 부모인 `EventTarget`로부터 메소드를 상속받습니다._
-
-## 예제
-
-다음 스니펫에서는 [Fetch API](/ko/docs/Web/API/Fetch_API)를 사용해 비디오를 다운로드하는 것을 목표로 합니다.
-
-먼저 `AbortController()` 생성자를 사용해 컨트롤러를 `AbortController.signal` 프로퍼티를 사용해 `AbortSignal` 객체와 관계된 참조를 얻습니다.
-
-[Fetch 요청](/ko/docs/Web/API/Window/fetch)을 시작할 때, 요청의 옵션 객체 내부에 `AbortSignal` 옵션을 전달합니다(아래의 `{signal}` 참고). 이것은 신호와 컨트롤러를 fetch 요청과 관계짓고, 아래의 두 번째 이벤트 리스너에서 보여주듯이 `AbortController.abort()`를 호출하여 이를 취소할 수 있게 합니다.```js
-var controller = new AbortController();
-var signal = controller.signal;
-
-var downloadBtn = document.querySelector('.download');
-var abortBtn = document.querySelector('.abort');
-
-downloadBtn.addEventListener('click', fetchVideo);
-
-abortBtn.addEventListener('click', function() {
-  controller.abort();
-  console.log('Download aborted');
-});
-
-function fetchVideo() {
-  ...
-  fetch(url, {signal}).then(function(response) {
-    ...
-  }).catch(function(e) {
-    reports.textContent = 'Download error: ' + e.message;
-  })
-}
-```
-
-> [!NOTE]
-> `abort()`가 호출되면, `fetch()` promise는 <code dir="ltr">AbortError</code>과 함께 reject됩니다.
-
-> [!WARNING]
-> 현재 버전의 Firefox는 `DOMException`으로 promise를 reject합니다.
-
-동작하는 완전한 예제는 GitHub에서 확인 할 수 있습니다 — [abort-api](https://github.com/mdn/dom-examples/tree/master/abort-api) 참고([라이브 실행도 확인할 수 있습니다](https://mdn.github.io/dom-examples/abort-api/)).
-
-## 함께 보기
-
-- [Fetch API](/ko/docs/Web/API/Fetch_API)
-- [Abortable Fetch](https://developers.google.com/web/updates/2017/09/abortable-fetch) by Jake Archibald
-<|translate|>[ZH]
-# AbortSignal
-
-**`AbortSignal`** 接口表示一个信号对象，它允许你通过 `AbortController` 对象与异步操作（如 Fetch 请求）进行通信并在需要时将其中止。
-
-## 实例属性
-
-_也继承了其父接口 `EventTarget` 的属性。_
-
-- `AbortSignal.aborted`
-- : 一个 `Boolean`，表示与之通信的请求是否被中止（`true`）或未中止（`false`）。
-- `AbortSignal.reason`
-- : 一旦信号被中止，提供一个使用 JavaScript 值表示的中止原因。
-
-## 静态方法
-
-_也继承其父接口 `EventTarget` 的方法。_
-
-- `AbortSignal.abort()`
-- : 返回一个已经被设置为中止的 `AbortSignal` 实例。
-- `AbortSignal.any()`
-- : 返回一个在任意给定的中止信号时中止时中止的 `AbortSignal` 实例。
-- `AbortSignal.timeout()`
-- : 返回一个在指定时间后自动中止的 `AbortSignal` 实例。
-
-## 实例方法
-
-_也继承其父接口 `EventTarget` 的方法。_
-
-- `AbortSignal.throwIfAborted()`
-- : 如果信号已经被中止，则抛出信号中止的 `reason`；否则什么也不做。
-
-## 事件
-
-_也继承其父接口 `EventTarget` 的事件。_
-
-使用 `addEventListener()` 或将事件监听器分配给该接口的 `oneventname` 属性。
-
-- `abort`
-- : 当与信号通信的异步操作中止时调用。也可以通过 `onabort` 属性调用。
-
-## 示例
-
-### 使用显式的信号中止 fetch 操作
-
-以下片段展示了我们如何使用信号去中止使用 [Fetch API](/zh-CN/docs/Web/API/Fetch_API) 下载视频。
-
-我们首先使用 `AbortController()` 创建一个中止控制器，然后使用 `AbortController.signal` 属性获取与它关联的 `AbortSignal` 对象的引用。
-
-当 [fetch 请求](/zh-CN/docs/Web/API/Window/fetch)开始时，我们将 `AbortSignal` 作为一个选项传递进请求的 option 对象中（见下面的 `{signal}`）。这个将信号和控制器与 fetch 请求相关联，并且允许我们通过调用 `AbortController.abort()` 中止它。你可以看见当中止按钮（`abortBtn`）被点击时，第二个事件监听器触发，使 fetch 操作被中止。
-
-当 `abort()` 被调用时，`fetch()` promise 将以名为 `AbortError` 的 `DOMException` 拒绝。```js
-let controller;
-const url = "video.mp4";
-
-const downloadBtn = document.querySelector(".download");
-const abortBtn = document.querySelector(".abort");
-
-downloadBtn.addEventListener("click", fetchVideo);
-
-abortBtn.addEventListener("click", () => {
-  if (controller) {
-    controller.abort();
-    console.log("下载已中止");
-  }
-});
-
-async function fetchVideo() {
-  controller = new AbortController();
-  const signal = controller.signal;
-
-  try {
-    const response = await fetch(url, { signal });
-    console.log("下载完毕", response);
-    // 进一步处理请求
-  } catch (err) {
-    console.error(`下载出现错误：${err.message}`);
-  }
-}
-```
-
-如果在 `fetch()` 调用兑现后但在读取响应体之前中止了请求，那么尝试读取响应体时将出现 `AbortError` 异常。```js
-async function get() {
-  const controller = new AbortController();
-  const request = new Request("https://example.org/get", {
-    signal: controller.signal,
-  });
-
-  const response = await fetch(request);
-  controller.abort();
-  // 下一行代码将抛出 `AbortError`
-  const text = await response.text();
-  console.log(text);
-}
-```
-
-你可以[在 GitHub 上找到一个完整、可运行的示例](https://github.com/mdn/dom-examples/tree/main/abort-api)；你也可以参见[在线演示](https://mdn.github.io/dom-examples/abort-api/)。
-
-### 中止超时的读取操作
-
-如果你需要中止一个超时的操作，你可以使用 `AbortSignal.timeout()` 静态方法。该方法返回一个在指定的毫秒时间后后自动超时的 `AbortSignal`。
-
-以下代码片段展示了如何成功地下载一个文件或者在五秒钟后处理一个超时的错误。注意，当出现超时时，`fetch()` promise 会以 `TimeoutError` `DOMException` 拒绝。这允许代码区分超时（可能需要通知用户）和用户手动中止操作。```js
-const url = "video.mp4";
-
-try {
-  const res = await fetch(url, { signal: AbortSignal.timeout(5000) });
-  const result = await res.blob();
-  // …
-} catch (err) {
-  if (err.name === "TimeoutError") {
-    console.error("超时：获取结果的事件超过了 5 秒！");
-  } else if (err.name === "AbortError") {
-    console.error("Fetch 操作被用户中止（如浏览器停止按钮、关闭标签等）");
-  } else {
-    // 网络错误，或其他问题
-    console.error(`错误：类型：${err.name}，消息：${err.message}`);
-  }
-}
-```
-
-### 超时或显式中止 fetch
-
-如果要从多个信号中中止，可以使用 `AbortSignal.any()` 将它们合并为一个信号。下面的示例使用 `fetch` 进行了演示：```js
-try {
-  const controller = new AbortController();
-  const timeoutSignal = AbortSignal.timeout(5000);
-  const res = await fetch(url, {
-    // 任意一个信号中止时，整个操作会被中止
-    signal: AbortSignal.any([controller.signal, timeoutSignal]),
-  });
-  const body = await res.json();
-} catch (e) {
-  if (e.name === "AbortError") {
-    // 通知用户操作中止
-  } else if (e.name === "TimeoutError") {
-    // 通知用户超时
-  } else {
-    // 网络错误，或其他问题
-    console.log(`类型：${e.name}，消息：${e.message}`);
-  }
-}
-```
-
-> [!NOTE]
-> 与使用 `AbortSignal.timeout()` 不同，没有方法来判断最终中止是否由超时引起。
-
-### 实现可中止的 API
-
-需要支持中止的 API 可以接受一个 `AbortSignal` 对象，并在需要时使用其状态来触发中止信号处理。
-
-基于 `Promise` 的 API 应对中止信号做出响应，拒绝任何未确定的承诺，并使用 `AbortSignal` 中止 `reason`。例如，请看下面的 `myCoolPromiseAPI`，它接收一个信号并返回一个 promise。如果信号已被中止，或检测到中止事件，则会立即拒绝该 promise。否则，它将正常完成，然后兑现 promise。```js
-function myCoolPromiseAPI(/* …, */ { signal }) {
-  return new Promise((resolve, reject) => {
-    // 如果信号已经被中止，立即抛出错误，以拒绝 promise
-    if (signal.aborted) {
-      reject(signal.reason);
-    }
-
-    // 执行 API 主要的目标
-    // 当完成时调用 resolve(result)
-
-    // 监听 'abort' 信号
-    signal.addEventListener("abort", () => {
-      // 停止主要任务
-      // 以中止理由拒绝 promise
-      reject(signal.reason);
-    });
-  });
-}
-```
-
-API 可能的用法如下。请注意在中止操作时调用了 `AbortController.abort()`。```js
-const controller = new AbortController();
-const signal = controller.signal;
-
-startSpinner();
-
-myCoolPromiseAPI({ /* …, */ signal })
-  .then((result) => {})
-  .catch((err) => {
-    if (err.name === "AbortError") return;
-    showUserErrorMessage();
-  })
-  .then(() => stopSpinner());
-
-controller.abort();
-```
-
-不返回 promise 的 API 接口可能会以类似的方式做出反应。在某些情况下，接收信号可能是有意义的。
-
-## 参见
-
-- [Fetch API](/zh-CN/docs/Web/API/Fetch_API)
-- [可中止的 Fetch](https://developer.chrome.google.cn/blog/abortable-fetch/)，来自 Jake Archibald
 ```
 <|endoftext|>
 <|lang_en|>

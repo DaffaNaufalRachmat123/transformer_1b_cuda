@@ -9,23 +9,25 @@
 #ifdef USE_FP8
 #include <cublasLt.h>
 #endif
-#include <cudnn.h>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
 
 namespace cuda {
 
-struct CudaContext {
-    static constexpr int    kH2DSlots     = 8;
-    static constexpr size_t kH2DSlotBytes = 256 * 1024; // 256 KiB/slot (2 MiB ring)
-    static constexpr int    kGemmBatchSlots = 2048;     // 2048 slots * 16 void* = 256 KiB
-    static constexpr int    kGemmSlotPtrs   = 16;
+// Clears cached cuBLASLt FP8 heuristic entries (defined in cuda_fp8.cu)
+void clear_fp8_algo_cache();
 
-    int            device_id       = 0;
-    cudaStream_t   compute_stream  = nullptr;
-    cudaStream_t   copy_stream     = nullptr;
-    cudaStream_t   loss_stream     = nullptr;
+struct CudaContext {
+    static constexpr int    kH2DSlots       = 8;
+    static constexpr size_t kH2DSlotBytes   = 256 * 1024; // 256 KiB/slot (2 MiB ring)
+    static constexpr int    kGemmBatchSlots = 2048;       // 2048 slots * 16 void* = 256 KiB
+    static constexpr int    kGemmSlotPtrs   = 16;
+    static constexpr int    kGemmRingChunks = 16;         // 16 chunks * 128 slots = 2048
+    static constexpr int    kGemmChunkSlots = kGemmBatchSlots / kGemmRingChunks;
+
+    int              device_id       = 0;
+    cudaStream_t     compute_stream  = nullptr;
     cublasHandle_t   cublas_handle   = nullptr;
 #ifdef USE_FP8
     cublasLtHandle_t cublaslt_handle = nullptr;
@@ -33,7 +35,6 @@ struct CudaContext {
     //   [0]=amax_a_lt, [1]=amax_b_lt, [2]=dequant_scale_a_lt, [3]=dequant_scale_b_lt
     float*           fp8_scratch_dev = nullptr;
 #endif
-    cudnnHandle_t    cudnn_handle    = nullptr;
 
     // Hardware topology & capability flags (populated in init())
     size_t total_memory               = 0;
@@ -64,14 +65,17 @@ struct CudaContext {
     bool        h2d_inflight[kH2DSlots] = {};
     uint64_t    h2d_cursor              = 0;
 
-    // Zero-copy mapped pointer ring for cublasGemmBatchedEx (fused equal-shape projections)
-    void**      pinned_gemm_ptrs_host   = nullptr;
-    void**      pinned_gemm_ptrs_dev    = nullptr;
-    uint64_t    gemm_ptr_cursor         = 0;
+    // Zero-copy mapped pointer ring for cublasGemmBatchedEx with wraparound chunk fences
+    void**      pinned_gemm_ptrs_host             = nullptr;
+    void**      pinned_gemm_ptrs_dev              = nullptr;
+    cudaEvent_t gemm_chunk_events[kGemmRingChunks]   = {};
+    bool        gemm_chunk_inflight[kGemmRingChunks] = {};
+    uint64_t    gemm_ptr_cursor                   = 0;
 
     // Pinned host staging + events for async D2H loss/norm/overflow readback
     float*        pinned_loss_buf     = nullptr;
     size_t        pinned_loss_cap     = 0;
+    bool          loss_inflight       = false;
     float*        pinned_scalars      = nullptr; // [16] floats (e.g. grad norm^2)
     unsigned int* pinned_counters     = nullptr; // [16] uints  (e.g. nan/inf counts)
     cudaEvent_t   loss_ready_event    = nullptr;
@@ -83,7 +87,6 @@ struct CudaContext {
     void   destroy();
     void   sync();
     void   sync_compute();
-    void   sync_copy();
     void   get_memory_info();
     void   free_unused();
 
@@ -93,6 +96,10 @@ struct CudaContext {
 
     // Enqueues a race-free async H2D copy via the 8-slot pinned ring onto compute_stream.
     void   copy_h2d_async(void* dst_dev, const void* src_host, size_t nbytes);
+
+    // Acquires/releases a zero-copy batched GEMM pointer slot with wraparound GPU sync.
+    size_t acquire_gemm_ptr_slot();
+    void   release_gemm_ptr_slot(size_t slot);
 
     // Enqueues async D2H copy of per-token losses onto compute_stream & records loss_ready_event.
     float* stage_loss_d2h_async(const float* d_loss, size_t count);
@@ -104,10 +111,9 @@ struct CudaContext {
 extern CudaContext ctx;
 
 inline void sync()              { ctx.sync(); }
-inline void sync_compute()       { cudaStreamSynchronize(ctx.compute_stream); }
-inline void sync_copy()          { cudaStreamSynchronize(ctx.copy_stream); }
-inline size_t memory_free()      { ctx.get_memory_info(); return ctx.free_memory; }
-inline size_t memory_total()     { return ctx.total_memory; }
-inline size_t memory_used()      { ctx.get_memory_info(); return ctx.total_memory - ctx.free_memory; }
+inline void sync_compute()      { cudaStreamSynchronize(ctx.compute_stream); }
+inline size_t memory_free()     { ctx.get_memory_info(); return ctx.free_memory; }
+inline size_t memory_total()    { return ctx.total_memory; }
+inline size_t memory_used()     { ctx.get_memory_info(); return ctx.total_memory - ctx.free_memory; }
 
 } // namespace cuda

@@ -54,19 +54,17 @@ MAX_WORD_BYTES = 512                       # C++: kMaxWordBytes (chunk size)
 
 
 class BPEReference:
-    def __init__(self, vocab_dir=ROOT / "vocab_9"):
+    def __init__(self, vocab_dir=ROOT / "vocab_10"):
         vocab_dir = Path(vocab_dir)
         raw = (vocab_dir / "vocab.txt").read_text(encoding="utf-8")
-        self.tokens = raw.split("\n")
-        if self.tokens and self.tokens[-1] == "":
-            self.tokens.pop()
+        self.tokens = raw.splitlines()
 
         self.tok2id = {t: i for i, t in enumerate(self.tokens)}
         # byte view: the C++ longest-match indexes std::string by BYTE
         self.bytes2id = {t.encode("utf-8"): i for i, t in enumerate(self.tokens)}
 
         self.merges = {}
-        for line in (vocab_dir / "merges.txt").read_text(encoding="utf-8").split("\n"):
+        for line in (vocab_dir / "merges.txt").read_text(encoding="utf-8").splitlines():
             if not line or line.startswith("#version:"):   # mirrors the C++ loader
                 continue
             sp = line.find(" ")
@@ -245,7 +243,7 @@ class BPEReference:
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--vocab", default=str(ROOT / "vocab_9"))
+    ap.add_argument("--vocab", default=str(ROOT / "vocab_10"))
     ap.add_argument("--text", default="")
     ap.add_argument("--stdin", action="store_true",
                     help="read one text per line, print space-separated ids")
@@ -271,6 +269,12 @@ def main():
             "Hello world",
             "What is the capital of Japan?",
             "日本の首都は東京です。",
+            "Ibu kota Indonesia adalah Jakarta.",
+            "대한민국의 수도는 서울입니다.",
+            "中国的首都是北京。",
+            "عاصمة مصر هي القاهرة.",
+            "#!/usr/bin/env python3\n## Heading\n#### Sub\n$a <| b$ literal",
+            "日本の長い文章テスト：" + "東京と大阪と京都の歴史と文化について詳しく説明します。" * 10,
             "<|system|>You are a helpful, accurate multilingual assistant."
             "<|user|>What is the capital of France?<|assistant|>",
             # Indentation and newlines must survive or generated Python cannot
@@ -291,11 +295,11 @@ def main():
                 print(f"         expect: {c[:70]!r}")
                 print(f"         got   : {back[:70]!r}")
         print("selftest:", "PASS" if ok else "FAIL (see DIFF above)")
-        return
+        sys.exit(0 if ok else 1)
 
     if args.stdin:
         for line in sys.stdin:
-            line = line.rstrip("\n")
+            line = line.rstrip("\r\n")
             if not line:
                 continue
             print(" ".join(str(i) for i in enc.encode(line)))

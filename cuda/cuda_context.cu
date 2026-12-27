@@ -9,14 +9,30 @@ namespace cuda {
 CudaContext ctx;
 CudaArena arena;
 
+#define CTX_CUDA_CHECK(call) do {                                                \
+    cudaError_t _err = (call);                                                   \
+    if (_err != cudaSuccess) {                                                   \
+        fprintf(stderr, "[FATAL] %s failed: %s\n", #call, cudaGetErrorString(_err)); \
+        std::abort();                                                            \
+    }                                                                            \
+} while (0)
+
+#define CTX_CUBLAS_CHECK(call) do {                                              \
+    cublasStatus_t _st = (call);                                                 \
+    if (_st != CUBLAS_STATUS_SUCCESS) {                                          \
+        fprintf(stderr, "[FATAL] %s failed (cublasStatus=%d)\n", #call, (int)_st); \
+        std::abort();                                                            \
+    }                                                                            \
+} while (0)
+
 void CudaContext::init(int device) {
     if (initialized) return;
 
     device_id = device;
-    cudaSetDevice(device_id);
+    CTX_CUDA_CHECK(cudaSetDevice(device_id));
 
     cudaDeviceProp prop{};
-    cudaGetDeviceProperties(&prop, device_id);
+    CTX_CUDA_CHECK(cudaGetDeviceProperties(&prop, device_id));
     total_memory               = prop.totalGlobalMem;
     compute_cap_major          = prop.major;
     compute_cap_minor          = prop.minor;
@@ -37,13 +53,11 @@ void CudaContext::init(int device) {
            supports_fp8 ? "yes" : "no",
            total_memory / (1024.0 * 1024.0 * 1024.0));
 
-    cudaStreamCreate(&compute_stream);
-    cudaStreamCreate(&copy_stream);
-    cudaStreamCreate(&loss_stream);
+    CTX_CUDA_CHECK(cudaStreamCreate(&compute_stream));
 
-    cublasCreate(&cublas_handle);
-    cublasSetStream(cublas_handle, compute_stream);
-    cublasSetMathMode(cublas_handle, CUBLAS_TENSOR_OP_MATH);
+    CTX_CUBLAS_CHECK(cublasCreate(&cublas_handle));
+    CTX_CUBLAS_CHECK(cublasSetStream(cublas_handle, compute_stream));
+    CTX_CUBLAS_CHECK(cublasSetMathMode(cublas_handle, CUBLAS_TENSOR_OP_MATH));
 
     // Persistent cuBLAS workspace (64 MiB on >=20 GiB GPUs, 32 MiB on 16 GiB GPUs)
     // Allocated BEFORE cuda::arena.init_auto() so the arena budget automatically
@@ -83,7 +97,7 @@ void CudaContext::init(int device) {
                 cublaslt_handle = nullptr;
                 printf("[CUDA] WARN: fp8_scratch_dev alloc failed — FP8 GEMMs disabled\n");
             } else {
-                cudaMemset(fp8_scratch_dev, 0, 4 * sizeof(float));
+                CTX_CUDA_CHECK(cudaMemset(fp8_scratch_dev, 0, 4 * sizeof(float)));
                 printf("[CUDA] cuBLASLt FP8 ready (sm_%d%d, shared %.0f MB workspace)\n",
                        compute_cap_major, compute_cap_minor,
                        cublas_workspace_bytes / (1024.0 * 1024.0));
@@ -91,9 +105,6 @@ void CudaContext::init(int device) {
         }
     }
 #endif
-
-    cudnnCreate(&cudnn_handle);
-    cudnnSetStream(cudnn_handle, compute_stream);
 
     // Pre-allocate deterministic RMSNorm backward partial buffer: 256 blocks * 4096 floats (4 MiB)
     (void)get_rmsnorm_bwd_scratch(256ULL * 4096ULL);
@@ -104,7 +115,7 @@ void CudaContext::init(int device) {
         pinned_h2d_ring = nullptr;
     }
     for (int i = 0; i < kH2DSlots; i++) {
-        cudaEventCreateWithFlags(&h2d_events[i], cudaEventDisableTiming);
+        CTX_CUDA_CHECK(cudaEventCreateWithFlags(&h2d_events[i], cudaEventDisableTiming));
         h2d_inflight[i] = false;
     }
     h2d_cursor = 0;
@@ -124,6 +135,10 @@ void CudaContext::init(int device) {
         pinned_gemm_ptrs_host = nullptr;
         pinned_gemm_ptrs_dev  = nullptr;
     }
+    for (int c = 0; c < kGemmRingChunks; c++) {
+        CTX_CUDA_CHECK(cudaEventCreateWithFlags(&gemm_chunk_events[c], cudaEventDisableTiming));
+        gemm_chunk_inflight[c] = false;
+    }
     gemm_ptr_cursor = 0;
 
     // Allocate pinned D2H staging buffers for async per-token loss, grad norm, and NaN/Inf counters
@@ -133,6 +148,7 @@ void CudaContext::init(int device) {
         pinned_loss_buf = nullptr;
         pinned_loss_cap = 0;
     }
+    loss_inflight = false;
     if (cudaHostAlloc((void**)&pinned_scalars, 16 * sizeof(float), cudaHostAllocDefault) != cudaSuccess) {
         cudaGetLastError();
         pinned_scalars = nullptr;
@@ -141,8 +157,8 @@ void CudaContext::init(int device) {
         cudaGetLastError();
         pinned_counters = nullptr;
     }
-    cudaEventCreateWithFlags(&loss_ready_event,   cudaEventDisableTiming);
-    cudaEventCreateWithFlags(&compute_done_event, cudaEventDisableTiming);
+    CTX_CUDA_CHECK(cudaEventCreateWithFlags(&loss_ready_event,   cudaEventDisableTiming));
+    CTX_CUDA_CHECK(cudaEventCreateWithFlags(&compute_done_event, cudaEventDisableTiming));
 
     get_memory_info();
     initialized = true;
@@ -158,9 +174,19 @@ float* CudaContext::get_rmsnorm_bwd_scratch(size_t needed_floats) {
         return rmsnorm_bwd_scratch;
     }
     if (rmsnorm_bwd_scratch) {
-        cudaFree(rmsnorm_bwd_scratch);
+        if (rmsnorm_bwd_scratch_device >= 0 && rmsnorm_bwd_scratch_device != cur_dev) {
+            cudaSetDevice(rmsnorm_bwd_scratch_device);
+            cudaDeviceSynchronize();
+            cudaFree(rmsnorm_bwd_scratch);
+            cudaSetDevice(cur_dev);
+        } else {
+            if (compute_stream) cudaStreamSynchronize(compute_stream);
+            else cudaDeviceSynchronize();
+            cudaFree(rmsnorm_bwd_scratch);
+        }
         rmsnorm_bwd_scratch = nullptr;
         rmsnorm_bwd_scratch_floats = 0;
+        rmsnorm_bwd_scratch_device = -1;
     }
     // Round up to at least 256 * 2048 floats (2 MiB) so repeated calls never reallocate
     size_t alloc_floats = needed_floats < (256ULL * 2048ULL) ? (256ULL * 2048ULL) : needed_floats;
@@ -178,7 +204,12 @@ float* CudaContext::get_rmsnorm_bwd_scratch(size_t needed_floats) {
 void CudaContext::copy_h2d_async(void* dst_dev, const void* src_host, size_t nbytes) {
     if (nbytes == 0) return;
     if (!initialized || !compute_stream || !pinned_h2d_ring || nbytes > kH2DSlotBytes) {
-        cudaMemcpy(dst_dev, src_host, nbytes, cudaMemcpyHostToDevice);
+        if (initialized && compute_stream) {
+            cudaMemcpyAsync(dst_dev, src_host, nbytes, cudaMemcpyHostToDevice, compute_stream);
+            cudaStreamSynchronize(compute_stream);
+        } else {
+            cudaMemcpy(dst_dev, src_host, nbytes, cudaMemcpyHostToDevice);
+        }
         return;
     }
     int slot = (int)(h2d_cursor++ % (uint64_t)kH2DSlots);
@@ -193,9 +224,36 @@ void CudaContext::copy_h2d_async(void* dst_dev, const void* src_host, size_t nby
     h2d_inflight[slot] = true;
 }
 
+size_t CudaContext::acquire_gemm_ptr_slot() {
+    size_t slot  = (size_t)(gemm_ptr_cursor++ % (uint64_t)kGemmBatchSlots);
+    size_t chunk = slot / (size_t)kGemmChunkSlots;
+    size_t pos   = slot % (size_t)kGemmChunkSlots;
+    if (pos == 0 && gemm_chunk_inflight[chunk]) {
+        if (gemm_chunk_events[chunk]) {
+            cudaEventSynchronize(gemm_chunk_events[chunk]);
+        } else if (compute_stream) {
+            cudaStreamSynchronize(compute_stream);
+        }
+        gemm_chunk_inflight[chunk] = false;
+    }
+    return slot;
+}
+
+void CudaContext::release_gemm_ptr_slot(size_t slot) {
+    size_t chunk = slot / (size_t)kGemmChunkSlots;
+    size_t pos   = slot % (size_t)kGemmChunkSlots;
+    if (pos == (size_t)kGemmChunkSlots - 1 && compute_stream && gemm_chunk_events[chunk]) {
+        cudaEventRecord(gemm_chunk_events[chunk], compute_stream);
+        gemm_chunk_inflight[chunk] = true;
+    }
+}
+
 float* CudaContext::stage_loss_d2h_async(const float* d_loss, size_t count) {
     if (count == 0) return pinned_loss_buf;
     if (!initialized || !compute_stream) return nullptr;
+    if (loss_inflight) {
+        wait_loss_ready();
+    }
     if (!pinned_loss_buf || count > pinned_loss_cap) {
         if (pinned_loss_buf) {
             cudaStreamSynchronize(compute_stream);
@@ -214,6 +272,7 @@ float* CudaContext::stage_loss_d2h_async(const float* d_loss, size_t count) {
     cudaMemcpyAsync(pinned_loss_buf, d_loss, count * sizeof(float),
                     cudaMemcpyDeviceToHost, compute_stream);
     cudaEventRecord(loss_ready_event, compute_stream);
+    loss_inflight = true;
     return pinned_loss_buf;
 }
 
@@ -223,6 +282,7 @@ void CudaContext::wait_loss_ready() {
     } else if (compute_stream) {
         cudaStreamSynchronize(compute_stream);
     }
+    loss_inflight = false;
 }
 
 void CudaContext::sync() {
@@ -233,73 +293,112 @@ void CudaContext::sync_compute() {
     cudaStreamSynchronize(compute_stream);
 }
 
-void CudaContext::sync_copy() {
-    cudaStreamSynchronize(copy_stream);
-}
-
 void CudaContext::get_memory_info() {
     size_t free_bytes = 0, total_bytes = 0;
-    cudaMemGetInfo(&free_bytes, &total_bytes);
-    free_memory = free_bytes;
-    total_memory = total_bytes;
+    if (cudaMemGetInfo(&free_bytes, &total_bytes) == cudaSuccess) {
+        free_memory = free_bytes;
+        total_memory = total_bytes;
+    }
 }
 
 void CudaContext::free_unused() {
     cudaDeviceSynchronize();
-    cudaMemPool_t pool;
-    cudaDeviceGetMemPool(&pool, device_id);
-    cudaMemPoolTrimTo(pool, 0);
+    cudaMemPool_t pool = nullptr;
+    if (cudaDeviceGetMemPool(&pool, device_id) == cudaSuccess && pool) {
+        (void)cudaMemPoolTrimTo(pool, 0);
+    }
 }
 
 void CudaContext::destroy() {
+    if (!initialized && !compute_stream && !cublas_handle && !rmsnorm_bwd_scratch &&
+        !pinned_h2d_ring && !pinned_gemm_ptrs_host && !pinned_loss_buf &&
+        !pinned_scalars && !pinned_counters && !cublas_workspace) {
+        return;
+    }
+    clear_fp8_algo_cache();
+
+    const bool driver_ok = (cudaPeekAtLastError() != cudaErrorCudartUnloading);
+
     for (int i = 0; i < kH2DSlots; i++) {
-        if (h2d_events[i]) { cudaEventDestroy(h2d_events[i]); h2d_events[i] = nullptr; }
+        if (h2d_events[i]) {
+            if (driver_ok) cudaEventDestroy(h2d_events[i]);
+            h2d_events[i] = nullptr;
+        }
         h2d_inflight[i] = false;
     }
-    if (loss_ready_event)   { cudaEventDestroy(loss_ready_event);   loss_ready_event = nullptr; }
-    if (compute_done_event) { cudaEventDestroy(compute_done_event); compute_done_event = nullptr; }
+    for (int c = 0; c < kGemmRingChunks; c++) {
+        if (gemm_chunk_events[c]) {
+            if (driver_ok) cudaEventDestroy(gemm_chunk_events[c]);
+            gemm_chunk_events[c] = nullptr;
+        }
+        gemm_chunk_inflight[c] = false;
+    }
+    if (loss_ready_event) {
+        if (driver_ok) cudaEventDestroy(loss_ready_event);
+        loss_ready_event = nullptr;
+    }
+    if (compute_done_event) {
+        if (driver_ok) cudaEventDestroy(compute_done_event);
+        compute_done_event = nullptr;
+    }
+    loss_inflight = false;
 
-    if (pinned_h2d_ring) { cudaFreeHost(pinned_h2d_ring); pinned_h2d_ring = nullptr; }
+    if (pinned_h2d_ring) {
+        if (driver_ok) cudaFreeHost(pinned_h2d_ring);
+        pinned_h2d_ring = nullptr;
+    }
     if (pinned_gemm_ptrs_host) {
-        cudaFreeHost(pinned_gemm_ptrs_host);
+        if (driver_ok) cudaFreeHost(pinned_gemm_ptrs_host);
         pinned_gemm_ptrs_host = nullptr;
         pinned_gemm_ptrs_dev  = nullptr;
     }
-    if (pinned_loss_buf) { cudaFreeHost(pinned_loss_buf); pinned_loss_buf = nullptr; pinned_loss_cap = 0; }
-    if (pinned_scalars)  { cudaFreeHost(pinned_scalars);  pinned_scalars = nullptr; }
-    if (pinned_counters) { cudaFreeHost(pinned_counters); pinned_counters = nullptr; }
+    if (pinned_loss_buf) {
+        if (driver_ok) cudaFreeHost(pinned_loss_buf);
+        pinned_loss_buf = nullptr;
+        pinned_loss_cap = 0;
+    }
+    if (pinned_scalars) {
+        if (driver_ok) cudaFreeHost(pinned_scalars);
+        pinned_scalars = nullptr;
+    }
+    if (pinned_counters) {
+        if (driver_ok) cudaFreeHost(pinned_counters);
+        pinned_counters = nullptr;
+    }
 
     if (rmsnorm_bwd_scratch) {
-        cudaFree(rmsnorm_bwd_scratch);
+        if (driver_ok) cudaFree(rmsnorm_bwd_scratch);
         rmsnorm_bwd_scratch = nullptr;
         rmsnorm_bwd_scratch_floats = 0;
         rmsnorm_bwd_scratch_device = -1;
     }
 
     if (cublas_handle) {
-        if (cublas_workspace) cublasSetWorkspace(cublas_handle, nullptr, 0);
-        cublasDestroy(cublas_handle);
+        if (driver_ok) {
+            if (cublas_workspace) cublasSetWorkspace(cublas_handle, nullptr, 0);
+            cublasDestroy(cublas_handle);
+        }
         cublas_handle = nullptr;
     }
 #ifdef USE_FP8
     if (cublaslt_handle) {
-        cublasLtDestroy(cublaslt_handle);
+        if (driver_ok) cublasLtDestroy(cublaslt_handle);
         cublaslt_handle = nullptr;
     }
     if (fp8_scratch_dev) {
-        cudaFree(fp8_scratch_dev);
+        if (driver_ok) cudaFree(fp8_scratch_dev);
         fp8_scratch_dev = nullptr;
     }
 #endif
     if (cublas_workspace) {
-        cudaFree(cublas_workspace);
+        if (driver_ok) cudaFree(cublas_workspace);
         cublas_workspace = nullptr;
         cublas_workspace_bytes = 0;
     }
-    if (cudnn_handle)   { cudnnDestroy(cudnn_handle);       cudnn_handle = nullptr; }
-    if (compute_stream) { cudaStreamDestroy(compute_stream); compute_stream = nullptr; }
-    if (copy_stream)    { cudaStreamDestroy(copy_stream);    copy_stream = nullptr; }
-    if (loss_stream)    { cudaStreamDestroy(loss_stream);    loss_stream = nullptr; }
+    if (compute_stream) {
+        if (driver_ok) cudaStreamDestroy(compute_stream);
+        compute_stream = nullptr;
+    }
     initialized = false;
 }
 

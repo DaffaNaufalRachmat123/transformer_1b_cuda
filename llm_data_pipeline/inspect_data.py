@@ -37,14 +37,14 @@ from llm_data_pipeline.inspection.report_writer import ReportWriter
 
 def main():
     parser = argparse.ArgumentParser(
-        description="Comprehensive data inspection tool for transformer_490m_mobile",
+        description="Comprehensive data inspection tool for Tier A 1.37B 6-Language LLM",
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog="""
 Examples:
   python llm_data_pipeline/inspect_data.py --mode all
   python llm_data_pipeline/inspect_data.py --mode corpus --sample 5000
   python llm_data_pipeline/inspect_data.py --mode sft --output sft_report.json
-  python llm_data_pipeline/inspect_data.py --mode corpus --corpus-dir data/corpus_smoke
+  python llm_data_pipeline/inspect_data.py --mode corpus --corpus-dir data/corpus_180b_6lang
         """,
     )
 
@@ -57,8 +57,8 @@ Examples:
     parser.add_argument(
         "--corpus-dir", "-c",
         nargs="+",
-        default=["data/corpus_final", "data/corpus_extra"],
-        help="Corpus directories to inspect (default: data/corpus_final data/corpus_extra)",
+        default=["data/corpus_180b_6lang"],
+        help="Corpus directories to inspect (default: data/corpus_180b_6lang)",
     )
     parser.add_argument(
         "--sft-dir", "-s",
@@ -71,6 +71,11 @@ Examples:
         nargs="+",
         default=["sft_data/dpo"],
         help="DPO directories to inspect (default: sft_data/dpo)",
+    )
+    parser.add_argument(
+        "--vocab-dir", "-v",
+        default="vocab_10",
+        help="BPE vocab directory for tokenization stats (default: vocab_10)",
     )
     parser.add_argument(
         "--sample", "-n",
@@ -97,8 +102,8 @@ Examples:
     args = parser.parse_args()
 
     print("\n" + "#" * 70)
-    print(f"# DATA INSPECTOR — transformer_490m_mobile")
-    print(f"# Mode: {args.mode} | Sample: {args.sample}")
+    print("# DATA INSPECTOR — Tier A 1.37B 6-Language LLM")
+    print(f"# Mode: {args.mode} | Sample: {args.sample} | Vocab: {args.vocab_dir}")
     print("#" * 70)
 
     t_start = time.time()
@@ -111,6 +116,7 @@ Examples:
         inspector = CorpusInspector(
             corpus_dirs=args.corpus_dir,
             sample_size=args.sample,
+            vocab_dir=args.vocab_dir,
         )
         if args.no_contamination:
             inspector._check_contamination = lambda: None
@@ -121,6 +127,7 @@ Examples:
         inspector = SFTInspector(
             sft_dirs=args.sft_dir,
             sample_conversations=args.sample,
+            vocab_dir=args.vocab_dir,
         )
         sft_results = inspector.run()
 
@@ -137,26 +144,7 @@ Examples:
     report_path = writer.write(corpus_results, sft_results, dpo_results)
 
     if not args.json_only:
-        report = {
-            "summary": {},
-            "alerts": [],
-            "corpus": corpus_results.get("_totals", {}) if corpus_results else None,
-            "sft": sft_results.get("_totals", {}) if sft_results else None,
-            "dpo": dpo_results.get("_totals", {}) if dpo_results else None,
-        }
-        all_alerts = []
-        if corpus_results:
-            all_alerts.extend(corpus_results.get("alerts", []))
-            report["summary"]["corpus"] = corpus_results.get("_totals", {})
-        if sft_results:
-            all_alerts.extend(sft_results.get("alerts", []))
-            report["summary"]["sft"] = sft_results.get("_totals", {})
-        if dpo_results:
-            all_alerts.extend(dpo_results.get("alerts", []))
-            report["summary"]["dpo"] = dpo_results.get("_totals", {})
-        report["alerts"] = all_alerts
-
-        writer.print_terminal_report(report)
+        writer.print_terminal_report(writer.last_report)
 
     elapsed = time.time() - t_start
     print(f"\n[inspect] Total time: {elapsed:.1f}s")

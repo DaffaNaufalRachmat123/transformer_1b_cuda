@@ -63,15 +63,11 @@ void rms_norm_backward_add(const CudaTensor& dy, const CudaTensor& gamma,
 
 void rope_inplace(CudaTensor& x, int num_heads, int d_head, int offset,
                   const float* cos_table, const float* sin_table,
-                  const int* pos_ids = nullptr);
+                  const int* pos_ids = nullptr, int max_pos = 0);
 
 void rope_backward_inplace(CudaTensor& dx, int num_heads, int d_head, int offset,
                            const float* cos_table, const float* sin_table,
-                           const int* pos_ids = nullptr);
-
-// ─── Flash attention (via cuDNN) ───────────────────────────────────────────
-CudaTensor flash_attention(const CudaTensor& Q, const CudaTensor& K, const CudaTensor& V,
-                           float scale, bool causal);
+                           const int* pos_ids = nullptr, int max_pos = 0);
 
 // ─── SwiGLU ────────────────────────────────────────────────────────────────
 CudaTensor swiglu(const CudaTensor& gate, const CudaTensor& up,
@@ -100,20 +96,15 @@ void masked_log_probs_batch_into(const CudaTensor& logits, const CudaTensor& tar
 CudaTensor masked_log_probs_batch(const CudaTensor& logits, const CudaTensor& targets,
                                   const CudaTensor& mask, int B, int S);
 
-// Scale all FP16 elements in-place by a scalar
+// Scale active-precision (BF16/FP16) or F32 elements in-place by a scalar
 void scale_fp16(CudaTensor& t, float scale);
+void scale_f32(CudaTensor& t, float scale);
 
 // ─── Embedding ─────────────────────────────────────────────────────────────
 CudaTensor embedding_forward(const CudaTensor& embed, const CudaTensor& token_ids);
 
-// ─── Shape ops (zero-copy) ─────────────────────────────────────────────────
-// reshape() is defined inline in cuda_tensor.h
-CudaTensor transpose(CudaTensor& src, const std::vector<int>& axes);
-CudaTensor slice(CudaTensor& src, int64_t start, int64_t end, int axis = 0);
-
 // ─── Reduction ─────────────────────────────────────────────────────────────
 CudaTensor sum_all(const CudaTensor& t);
-CudaTensor sum_axis(const CudaTensor& t, int axis);
 
 // ─── AdamW ─────────────────────────────────────────────────────────────────
 void adamw_step(CudaTensor& param, CudaTensor& master_param,

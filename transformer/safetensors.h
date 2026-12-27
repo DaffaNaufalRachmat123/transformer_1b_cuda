@@ -74,15 +74,16 @@ inline std::string dtype_str(STDtype d) {
 }
 
 inline STDtype dtype_from_str(const std::string& s) {
+    if (s == "F32")  return STDtype::F32;
     if (s == "BF16") return STDtype::BF16;
     if (s == "F16")  return STDtype::F16;
     if (s == "I32")  return STDtype::I32;
     if (s == "I8")   return STDtype::I8;
-    return STDtype::F32;
+    throw std::runtime_error("Unsupported safetensors dtype: " + s);
 }
 
 // ---------------------------------------------------------------------------
-// BF16 ↔ F32 conversion utilities
+// BF16 ↔ F32 conversion utilities (IEEE-754 RNE + quiet-NaN preservation)
 // ---------------------------------------------------------------------------
 inline float bf16_to_f32(uint16_t v) {
     uint32_t u = (uint32_t)v << 16;
@@ -94,8 +95,12 @@ inline float bf16_to_f32(uint16_t v) {
 inline uint16_t f32_to_bf16(float f) {
     uint32_t u;
     memcpy(&u, &f, 4);
+    if ((u & 0x7fffffffu) > 0x7f800000u) {
+        // Preserve quiet NaN (prevents 0x7fffffff + 0x8000 wraparound to -Inf)
+        return (uint16_t)((u >> 16) | 0x0040u);
+    }
     // Round to nearest even
-    uint32_t rounding_bias = 0x7fff + ((u >> 16) & 1);
+    uint32_t rounding_bias = 0x7fffu + ((u >> 16) & 1u);
     u += rounding_bias;
     return (uint16_t)(u >> 16);
 }
@@ -106,16 +111,43 @@ inline void bf16_to_f32_array(const uint16_t* src, float* dst, size_t numel) {
         dst[i] = bf16_to_f32(src[i]);
 }
 
-// F32 → FP16 conversion (IEEE 754 half-precision)
+// F32 → FP16 conversion (IEEE-754 half-precision RNE + subnormals + quiet-NaN)
 inline uint16_t f32_to_f16(float f) {
     uint32_t u;
     memcpy(&u, &f, 4);
-    uint32_t sign = (u >> 16) & 0x8000;
-    int32_t exp = ((u >> 23) & 0xFF) - 127 + 15;
-    uint32_t mant = (u >> 13) & 0x3FF;
-    if (exp <= 0) return (uint16_t)sign;           // underflow → 0
-    if (exp >= 31) return (uint16_t)(sign | 0x7C00); // overflow → inf
-    return (uint16_t)(sign | (exp << 10) | mant);
+    uint32_t sign  = (u >> 16) & 0x8000u;
+    uint32_t abs_u = u & 0x7fffffffu;
+    if (abs_u > 0x7f800000u) {
+        uint32_t payload = (u >> 13) & 0x03ffu;
+        return (uint16_t)(sign | 0x7e00u | (payload ? payload : 1u));
+    }
+    if (abs_u >= 0x47800000u) {
+        return (uint16_t)(sign | 0x7c00u);
+    }
+    if (abs_u < 0x38800000u) {
+        if (abs_u < 0x33000000u) return (uint16_t)sign;
+        uint32_t exp_f    = (abs_u >> 23) & 0xffu;
+        uint32_t shift    = 126u - exp_f; // [14..24]
+        uint32_t sig      = (abs_u & 0x007fffffu) | 0x00800000u;
+        uint32_t mant     = sig >> shift;
+        uint32_t rem      = sig & ((1u << shift) - 1u);
+        uint32_t half_bit = 1u << (shift - 1u);
+        if (rem > half_bit || (rem == half_bit && (mant & 1u))) mant++;
+        return (uint16_t)(sign | mant);
+    }
+    uint32_t exp_h  = (abs_u >> 23) - 127u + 15u;
+    uint32_t mant_f = abs_u & 0x007fffffu;
+    uint32_t mant   = mant_f >> 13;
+    uint32_t rem    = mant_f & 0x1fffu;
+    if (rem > 0x1000u || (rem == 0x1000u && (mant & 1u))) {
+        mant++;
+        if (mant == 0x0400u) {
+            mant = 0;
+            exp_h++;
+            if (exp_h >= 31u) return (uint16_t)(sign | 0x7c00u);
+        }
+    }
+    return (uint16_t)(sign | (exp_h << 10) | mant);
 }
 
 // FP16 → F32 conversion (IEEE 754 half-precision)
@@ -160,13 +192,24 @@ struct TensorDesc {
     uint64_t    data_offset_end   = 0;
 
     size_t numel() const {
-        if (shape.empty()) return 0;
+        // Per SafeTensors spec, 0-D scalar shape={} has 1 element.
         size_t n = 1;
-        for (auto d : shape) n *= d;
+        for (auto d : shape) {
+            if (d == 0) return 0;
+            if (n > (static_cast<size_t>(-1) / static_cast<size_t>(d)))
+                throw std::runtime_error("TensorDesc::numel overflow for " + name);
+            n *= d;
+        }
         return n;
     }
 
-    size_t byte_size() const { return numel() * dtype_bytes(dtype); }
+    size_t byte_size() const {
+        size_t n = numel();
+        size_t b = dtype_bytes(dtype);
+        if (b > 0 && n > (static_cast<size_t>(-1) / b))
+            throw std::runtime_error("TensorDesc::byte_size overflow for " + name);
+        return n * b;
+    }
 };
 
 // ---------------------------------------------------------------------------
@@ -218,89 +261,152 @@ struct MiniParser {
         expect('"');
         std::string out;
         while (p < end && *p != '"') {
-            if (*p == '\\') { ++p; out += *p; }
-            else out += *p;
+            if (*p == '\\') {
+                ++p;
+                if (p >= end) throw std::runtime_error("JSON parse: unterminated escape in string");
+                switch (*p) {
+                    case '"':  out += '"';  break;
+                    case '\\': out += '\\'; break;
+                    case '/':  out += '/';  break;
+                    case 'b':  out += '\b'; break;
+                    case 'f':  out += '\f'; break;
+                    case 'n':  out += '\n'; break;
+                    case 'r':  out += '\r'; break;
+                    case 't':  out += '\t'; break;
+                    default:   out += *p;   break;
+                }
+            } else {
+                out += *p;
+            }
             ++p;
         }
         expect('"');
         return out;
     }
 
-    int64_t parse_int() {
+    uint64_t parse_u64() {
         skip_ws();
-        int64_t v = 0;
-        bool neg = false;
-        if (*p == '-') { neg = true; ++p; }
-        while (p < end && *p >= '0' && *p <= '9') { v = v*10 + (*p-'0'); ++p; }
-        return neg ? -v : v;
+        if (p >= end) throw std::runtime_error("JSON parse: unexpected EOF expecting integer");
+        if (*p == '-') throw std::runtime_error("JSON parse: negative value not allowed in shape/offsets");
+        if (*p < '0' || *p > '9')
+            throw std::runtime_error(std::string("JSON parse: expected digit, got '") + *p + "'");
+        uint64_t v = 0;
+        while (p < end && *p >= '0' && *p <= '9') {
+            uint64_t d = (uint64_t)(*p - '0');
+            if (v > (UINT64_MAX - d) / 10ULL)
+                throw std::runtime_error("JSON parse: uint64 overflow");
+            v = v * 10ULL + d;
+            ++p;
+        }
+        return v;
     }
 
     std::vector<uint32_t> parse_array_int() {
         expect('[');
         std::vector<uint32_t> arr;
         if (peek() == ']') { ++p; return arr; }
-        do {
-            skip_ws();
-            if (*p == ',') ++p;
-            skip_ws();
-            arr.push_back((uint32_t)parse_int());
-        } while (peek() == ',');
+        while (true) {
+            uint64_t v = parse_u64();
+            if (v > UINT32_MAX) throw std::runtime_error("JSON parse: shape dim exceeds uint32");
+            arr.push_back((uint32_t)v);
+            char c = peek();
+            if (c == ',') { ++p; continue; }
+            break;
+        }
         expect(']');
         return arr;
+    }
+
+    // Properly skips any JSON value (strings with escaped quotes/braces, nested
+    // objects/arrays, literals true/false/null, and numbers) with full bounds checking.
+    void skip_json_value(int depth = 0) {
+        if (depth > 64) throw std::runtime_error("JSON parse: nesting too deep");
+        char c = peek();
+        if (c == 0) throw std::runtime_error("JSON parse: unexpected EOF in value");
+        if (c == '"') {
+            (void)parse_string();
+        } else if (c == '{') {
+            ++p;
+            if (peek() == '}') { ++p; return; }
+            while (true) {
+                (void)parse_string();
+                expect(':');
+                skip_json_value(depth + 1);
+                if (peek() == ',') { ++p; continue; }
+                break;
+            }
+            expect('}');
+        } else if (c == '[') {
+            ++p;
+            if (peek() == ']') { ++p; return; }
+            while (true) {
+                skip_json_value(depth + 1);
+                if (peek() == ',') { ++p; continue; }
+                break;
+            }
+            expect(']');
+        } else if (c == 't') {
+            if ((size_t)(end - p) < 4 || std::memcmp(p, "true", 4) != 0)
+                throw std::runtime_error("JSON parse: invalid token (expected true)");
+            p += 4;
+        } else if (c == 'f') {
+            if ((size_t)(end - p) < 5 || std::memcmp(p, "false", 5) != 0)
+                throw std::runtime_error("JSON parse: invalid token (expected false)");
+            p += 5;
+        } else if (c == 'n') {
+            if ((size_t)(end - p) < 4 || std::memcmp(p, "null", 4) != 0)
+                throw std::runtime_error("JSON parse: invalid token (expected null)");
+            p += 4;
+        } else {
+            // Number token
+            while (p < end && *p != ',' && *p != '}' && *p != ']' &&
+                   *p != ' ' && *p != '\t' && *p != '\n' && *p != '\r') {
+                ++p;
+            }
+        }
     }
 
     std::map<std::string, TensorDesc> parse_header() {
         std::map<std::string, TensorDesc> result;
         expect('{');
         while (peek() != '}') {
+            if (p >= end) throw std::runtime_error("JSON parse: unterminated header object");
             std::string key = parse_string();
             expect(':');
             if (key == "__metadata__") {
-                // skip metadata — may be null (MLX) or {} (HF)
-                char c = peek();
-                if (c == 'n') {
-                    // null — consume 4 chars
-                    p += 4;
-                } else {
-                    expect('{');
-                    int depth = 1;
-                    while (p < end && depth > 0) {
-                        if (*p == '{') ++depth;
-                        else if (*p == '}') --depth;
-                        ++p;
-                    }
-                }
+                skip_json_value();
             } else {
                 TensorDesc td;
                 td.name = key;
+                bool has_dtype = false, has_shape = false, has_offsets = false;
                 expect('{');
                 while (peek() != '}') {
+                    if (p >= end) throw std::runtime_error("JSON parse: unterminated tensor object");
                     std::string field = parse_string();
                     expect(':');
                     if (field == "dtype") {
                         td.dtype = dtype_from_str(parse_string());
+                        has_dtype = true;
                     } else if (field == "shape") {
                         td.shape = parse_array_int();
+                        has_shape = true;
                     } else if (field == "data_offsets") {
                         expect('[');
-                        td.data_offset_start = (uint64_t)parse_int();
-                        skip_ws(); if (peek()==',') ++p;
-                        td.data_offset_end   = (uint64_t)parse_int();
+                        td.data_offset_start = parse_u64();
+                        expect(',');
+                        td.data_offset_end   = parse_u64();
                         expect(']');
+                        has_offsets = true;
                     } else {
-                        // skip unknown value
-                        char c = peek();
-                        if (c == '"') parse_string();
-                        else if (c == '[') { parse_array_int(); }
-                        else { while(p<end && *p!=',' && *p!='}') ++p; }
+                        skip_json_value();
                     }
-                    skip_ws();
                     if (peek() == ',') { ++p; }
                 }
                 expect('}');
+                if (!has_dtype || !has_shape || !has_offsets)
+                    throw std::runtime_error("SafeTensors: incomplete descriptor for tensor " + key);
                 result[key] = td;
             }
-            skip_ws();
             if (peek() == ',') ++p;
         }
         expect('}');
@@ -411,19 +517,45 @@ public:
         f_.open(path, std::ios::binary);
         if (!f_) throw std::runtime_error("Cannot open: " + path);
 
+        f_.seekg(0, std::ios::end);
+        std::streamoff fsz = f_.tellg();
+        if (fsz < 8) throw std::runtime_error("File too small for safetensors: " + path);
+        file_size_ = static_cast<uint64_t>(fsz);
+        f_.seekg(0, std::ios::beg);
+
         uint64_t hlen = 0;
         f_.read(reinterpret_cast<char*>(&hlen), 8);
-        if (!f_ || hlen == 0 || hlen > 100 * 1024 * 1024)
-            throw std::runtime_error("Invalid safetensors header length");
+        if (!f_ || hlen == 0 || hlen > 100ULL * 1024 * 1024 || hlen > file_size_ - 8ULL)
+            throw std::runtime_error("Invalid safetensors header length in " + path);
 
         std::string header_json(hlen, '\0');
-        f_.read(header_json.data(), hlen);
-        if (!f_) throw std::runtime_error("Truncated header");
+        f_.read(header_json.data(), static_cast<std::streamsize>(hlen));
+        if (!f_) throw std::runtime_error("Truncated header in " + path);
 
-        data_base_offset_ = 8 + hlen;
+        data_base_offset_ = 8ULL + hlen;
 
         detail::MiniParser parser(header_json.data(), hlen);
         tensors_ = parser.parse_header();
+
+        // Validate every tensor's byte span against its declared shape/dtype and actual file size
+        const uint64_t payload_bytes = file_size_ - data_base_offset_;
+        for (const auto& kv : tensors_) {
+            const TensorDesc& td = kv.second;
+            if (td.data_offset_end < td.data_offset_start) {
+                throw std::runtime_error("SafeTensors: reversed data_offsets for " + td.name);
+            }
+            const uint64_t span = td.data_offset_end - td.data_offset_start;
+            if (span != static_cast<uint64_t>(td.byte_size())) {
+                throw std::runtime_error("SafeTensors: byte_size mismatch for " + td.name +
+                                         " (offsets span " + std::to_string(span) +
+                                         ", expected " + std::to_string(td.byte_size()) + ")");
+            }
+            if (td.data_offset_end > payload_bytes) {
+                throw std::runtime_error("SafeTensors: truncated data for " + td.name +
+                                         " (offset_end " + std::to_string(td.data_offset_end) +
+                                         " > payload " + std::to_string(payload_bytes) + ")");
+            }
+        }
     }
 
     bool has_tensor(const std::string& name) const {
@@ -438,24 +570,29 @@ public:
     }
 
     // Read tensor data into pre-allocated buffer.
-    // If tensor dtype == BF16 and dst_dtype == F32, auto-converts.
-    // If tensor dtype == F32 and dst_dtype == BF16, auto-converts.
-    // Otherwise copies raw bytes.
-    void read_into_f32(const std::string& name, float* dst) {
+    // Pass `expected_numel > 0` to enforce exact element-count validation before writing `dst`.
+    void read_into_f32(const std::string& name, float* dst, size_t expected_numel = 0) {
         const TensorDesc& td = tensor(name);
+        if (expected_numel > 0 && td.numel() != expected_numel) {
+            throw std::runtime_error("read_into_f32: numel mismatch for " + name +
+                                     " (file=" + std::to_string(td.numel()) +
+                                     ", expected=" + std::to_string(expected_numel) + ")");
+        }
+        if (td.byte_size() == 0) return;
         uint64_t file_offset = data_base_offset_ + td.data_offset_start;
-        f_.seekg(file_offset);
+        f_.clear();
+        f_.seekg(static_cast<std::streamoff>(file_offset), std::ios::beg);
 
         if (td.dtype == STDtype::F32) {
-            f_.read(reinterpret_cast<char*>(dst), td.byte_size());
+            f_.read(reinterpret_cast<char*>(dst), static_cast<std::streamsize>(td.byte_size()));
         } else if (td.dtype == STDtype::BF16) {
             std::vector<uint16_t> tmp(td.numel());
-            f_.read(reinterpret_cast<char*>(tmp.data()), td.byte_size());
-            bf16_to_f32_array(tmp.data(), dst, td.numel());
+            f_.read(reinterpret_cast<char*>(tmp.data()), static_cast<std::streamsize>(td.byte_size()));
+            if (f_) bf16_to_f32_array(tmp.data(), dst, td.numel());
         } else if (td.dtype == STDtype::F16) {
             std::vector<uint16_t> tmp(td.numel());
-            f_.read(reinterpret_cast<char*>(tmp.data()), td.byte_size());
-            f16_to_f32_array(tmp.data(), dst, td.numel());
+            f_.read(reinterpret_cast<char*>(tmp.data()), static_cast<std::streamsize>(td.byte_size()));
+            if (f_) f16_to_f32_array(tmp.data(), dst, td.numel());
         } else {
             throw std::runtime_error("read_into_f32: unsupported dtype for " + name);
         }
@@ -463,28 +600,38 @@ public:
     }
 
     // Read tensor into FP16 (__half) buffer. Converts from BF16/F32 if needed.
-    void read_into_fp16(const std::string& name, void* dst) {
+    void read_into_fp16(const std::string& name, void* dst, size_t expected_numel = 0) {
         const TensorDesc& td = tensor(name);
+        if (expected_numel > 0 && td.numel() != expected_numel) {
+            throw std::runtime_error("read_into_fp16: numel mismatch for " + name +
+                                     " (file=" + std::to_string(td.numel()) +
+                                     ", expected=" + std::to_string(expected_numel) + ")");
+        }
+        if (td.byte_size() == 0) return;
         uint64_t file_offset = data_base_offset_ + td.data_offset_start;
-        f_.seekg(file_offset);
+        f_.clear();
+        f_.seekg(static_cast<std::streamoff>(file_offset), std::ios::beg);
 
         if (td.dtype == STDtype::F16) {
-            f_.read(reinterpret_cast<char*>(dst), td.byte_size());
+            f_.read(reinterpret_cast<char*>(dst), static_cast<std::streamsize>(td.byte_size()));
         } else if (td.dtype == STDtype::BF16) {
             std::vector<uint16_t> tmp(td.numel());
-            f_.read(reinterpret_cast<char*>(tmp.data()), td.byte_size());
-            // BF16 → F32 → F16
-            uint16_t* out = reinterpret_cast<uint16_t*>(dst);
-            for (size_t i = 0; i < td.numel(); i++) {
-                float v = bf16_to_f32(tmp[i]);
-                out[i] = f32_to_f16(v);
+            f_.read(reinterpret_cast<char*>(tmp.data()), static_cast<std::streamsize>(td.byte_size()));
+            if (f_) {
+                uint16_t* out = reinterpret_cast<uint16_t*>(dst);
+                for (size_t i = 0; i < td.numel(); i++) {
+                    float v = bf16_to_f32(tmp[i]);
+                    out[i] = f32_to_f16(v);
+                }
             }
         } else if (td.dtype == STDtype::F32) {
             std::vector<float> tmp(td.numel());
-            f_.read(reinterpret_cast<char*>(tmp.data()), td.byte_size());
-            uint16_t* out = reinterpret_cast<uint16_t*>(dst);
-            for (size_t i = 0; i < td.numel(); i++) {
-                out[i] = f32_to_f16(tmp[i]);
+            f_.read(reinterpret_cast<char*>(tmp.data()), static_cast<std::streamsize>(td.byte_size()));
+            if (f_) {
+                uint16_t* out = reinterpret_cast<uint16_t*>(dst);
+                for (size_t i = 0; i < td.numel(); i++) {
+                    out[i] = f32_to_f16(tmp[i]);
+                }
             }
         } else {
             throw std::runtime_error("read_into_fp16: unsupported dtype for " + name);
@@ -493,24 +640,35 @@ public:
     }
 
     // Read tensor into BF16 (__nv_bfloat16) buffer. Converts from F16/F32 if needed.
-    void read_into_bf16(const std::string& name, void* dst) {
+    void read_into_bf16(const std::string& name, void* dst, size_t expected_numel = 0) {
         const TensorDesc& td = tensor(name);
+        if (expected_numel > 0 && td.numel() != expected_numel) {
+            throw std::runtime_error("read_into_bf16: numel mismatch for " + name +
+                                     " (file=" + std::to_string(td.numel()) +
+                                     ", expected=" + std::to_string(expected_numel) + ")");
+        }
+        if (td.byte_size() == 0) return;
         uint64_t file_offset = data_base_offset_ + td.data_offset_start;
-        f_.seekg(file_offset);
+        f_.clear();
+        f_.seekg(static_cast<std::streamoff>(file_offset), std::ios::beg);
 
         if (td.dtype == STDtype::BF16) {
-            f_.read(reinterpret_cast<char*>(dst), td.byte_size());
+            f_.read(reinterpret_cast<char*>(dst), static_cast<std::streamsize>(td.byte_size()));
         } else if (td.dtype == STDtype::F16) {
             std::vector<uint16_t> tmp(td.numel());
-            f_.read(reinterpret_cast<char*>(tmp.data()), td.byte_size());
-            uint16_t* out = reinterpret_cast<uint16_t*>(dst);
-            for (size_t i = 0; i < td.numel(); i++) {
-                out[i] = f32_to_bf16(f16_to_f32(tmp[i]));
+            f_.read(reinterpret_cast<char*>(tmp.data()), static_cast<std::streamsize>(td.byte_size()));
+            if (f_) {
+                uint16_t* out = reinterpret_cast<uint16_t*>(dst);
+                for (size_t i = 0; i < td.numel(); i++) {
+                    out[i] = f32_to_bf16(f16_to_f32(tmp[i]));
+                }
             }
         } else if (td.dtype == STDtype::F32) {
             std::vector<float> tmp(td.numel());
-            f_.read(reinterpret_cast<char*>(tmp.data()), td.byte_size());
-            f32_to_bf16_array(tmp.data(), reinterpret_cast<uint16_t*>(dst), td.numel());
+            f_.read(reinterpret_cast<char*>(tmp.data()), static_cast<std::streamsize>(td.byte_size()));
+            if (f_) {
+                f32_to_bf16_array(tmp.data(), reinterpret_cast<uint16_t*>(dst), td.numel());
+            }
         } else {
             throw std::runtime_error("read_into_bf16: unsupported dtype for " + name);
         }
@@ -518,11 +676,11 @@ public:
     }
 
     // Read tensor into active build precision (BF16 when USE_BF16, else FP16)
-    void read_into_act(const std::string& name, void* dst) {
+    void read_into_act(const std::string& name, void* dst, size_t expected_numel = 0) {
 #ifdef USE_BF16
-        read_into_bf16(name, dst);
+        read_into_bf16(name, dst, expected_numel);
 #else
-        read_into_fp16(name, dst);
+        read_into_fp16(name, dst, expected_numel);
 #endif
     }
 
@@ -568,6 +726,7 @@ public:
 
 private:
     std::ifstream f_;
+    uint64_t      file_size_        = 0;
     uint64_t      data_base_offset_ = 0;
     std::map<std::string, TensorDesc> tensors_;
 };

@@ -67,8 +67,13 @@ inline Language lang_from_dirname(const std::string& name) {
 //     EN 0.35 / JA 0.25 / ID 0.20 / Code 0.09 / Math 0.03 / Mixed 0.08.
 //   - Seven-bucket quadrilingual 1B build (code/ + math/ + indonesian/ + korean/):
 //     EN 0.24 / JA 0.18 / ID 0.16 / KO 0.16 / Code 0.10 / Math 0.08 / Mixed 0.08.
-//   - Nine-bucket 6-language Tier A 1.37B build (EN/JA/ID/KO/ZH/AR + Code/Math/Mixed):
-//     EN 0.19 / JA 0.14 / ID 0.13 / KO 0.13 / ZH 0.11 / AR 0.10 / Code 0.08 / Math 0.06 / Mixed 0.06.
+//   - Nine-bucket 6-language Tier A 1.37B build (EN/JA/ID/KO/ZH/AR + Code/Math/Mixed)
+//     with vocab_10 (V=98,304) fertility-adjusted language balance:
+//     Empirical 1-to-1 semantic token expansion vs EN=1.000x:
+//       ID=1.015x, ZH=1.176x, JA=1.267x, KO=1.327x, AR=1.737x.
+//     Token shares (AR > KO > JA > ZH > ID > EN) so all 6 languages receive
+//     equal semantic capacity (~10.5 semantic units each + EN share in Code/Math/Mixed):
+//     EN 0.095 / ID 0.105 / ZH 0.125 / JA 0.135 / KO 0.140 / AR 0.180 / Code 0.090 / Math 0.070 / Mixed 0.060.
 // Weights are overridable via environment variables:
 //   TW_W_EN, TW_W_JA, TW_W_ID, TW_W_KO, TW_W_ZH, TW_W_AR, TW_W_CODE, TW_W_MATH, TW_W_MIXED
 inline float lang_sample_weight(Language l, int phase = 0,
@@ -78,25 +83,33 @@ inline float lang_sample_weight(Language l, int phase = 0,
                                 bool has_chinese = false,
                                 bool has_arabic = false) {
     (void)phase;  // single-phase, no curriculum
+    // Allow explicit per-language code overrides regardless of whether code/+math/ are populated
+    auto env_or = [](const char* key, float def) -> float {
+        const char* v = std::getenv(key);
+        return (v && *v) ? (float)std::atof(v) : def;
+    };
+    if (l == Language::CodeTS) return env_or("TW_W_TS", 0.0f);
+    if (l == Language::CodeGo) return env_or("TW_W_GO", 0.0f);
+    if (l == Language::CodePy) return env_or("TW_W_PY", 0.0f);
     if (has_code_math) {
         struct BucketWeights {
             float en, ja, id, ko, zh, ar, code, math, mixed;
             static float env_or(const char* key, float def) {
                 const char* v = std::getenv(key);
-                return v ? (float)std::atof(v) : def;
+                return (v && *v) ? (float)std::atof(v) : def;
             }
             BucketWeights(bool with_id, bool with_ko, bool with_zh, bool with_ar) {
                 if (with_id && with_ko && with_zh && with_ar) {
-                    // 9-bucket 6-language Tier A (1.37B, V=98304)
-                    en    = env_or("TW_W_EN",    0.19f);
-                    ja    = env_or("TW_W_JA",    0.14f);
-                    id    = env_or("TW_W_ID",    0.13f);
-                    ko    = env_or("TW_W_KO",    0.13f);
-                    zh    = env_or("TW_W_ZH",    0.11f);
-                    ar    = env_or("TW_W_AR",    0.10f);
-                    code  = env_or("TW_W_CODE",  0.08f);
-                    math  = env_or("TW_W_MATH",  0.06f);
-                    mixed = env_or("TW_W_MIXED", 0.06f);
+                    // 9-bucket 6-language Tier A (1.37B, V=98304) — vocab_10 fertility-adjusted
+                    en    = env_or("TW_W_EN",    0.095f);
+                    id    = env_or("TW_W_ID",    0.105f);
+                    zh    = env_or("TW_W_ZH",    0.125f);
+                    ja    = env_or("TW_W_JA",    0.135f);
+                    ko    = env_or("TW_W_KO",    0.140f);
+                    ar    = env_or("TW_W_AR",    0.180f);
+                    code  = env_or("TW_W_CODE",  0.090f);
+                    math  = env_or("TW_W_MATH",  0.070f);
+                    mixed = env_or("TW_W_MIXED", 0.060f);
                 } else {
                     en    = env_or("TW_W_EN",    (with_id && with_ko) ? 0.24f : (with_id ? 0.35f : (with_ko ? 0.25f : 0.27f)));
                     ja    = env_or("TW_W_JA",    (with_id && with_ko) ? 0.18f : (with_id ? 0.25f : (with_ko ? 0.23f : 0.30f)));
@@ -121,21 +134,19 @@ inline float lang_sample_weight(Language l, int phase = 0,
             case Language::Code:       return W.code;
             case Language::Math:       return W.math;
             case Language::Mixed:      return W.mixed;
-            case Language::CodeTS:     return BucketWeights::env_or("TW_W_TS", 0);
-            case Language::CodeGo:     return BucketWeights::env_or("TW_W_GO", 0);
-            case Language::CodePy:     return BucketWeights::env_or("TW_W_PY", 0);
             default:                   return 0.00f;
         }
     }
     if (has_indonesian && has_korean && has_chinese && has_arabic) {
+        // Equal-semantic-capacity 6-language prose weights (proportional to vocab_10 fertility)
         switch (l) {
-            case Language::English:    return 0.20f;
-            case Language::Japanese:   return 0.16f;
-            case Language::Indonesian: return 0.16f;
-            case Language::Korean:     return 0.16f;
-            case Language::Chinese:    return 0.16f;
-            case Language::Arabic:     return 0.16f;
-            default:                   return 0.00f;
+            case Language::English:    return 0.133f;
+            case Language::Indonesian: return 0.135f;
+            case Language::Chinese:    return 0.156f;
+            case Language::Japanese:   return 0.168f;
+            case Language::Korean:     return 0.176f;
+            case Language::Arabic:     return 0.232f;
+            default:                   return 0.000f;
         }
     }
     if (has_indonesian && has_korean) {
@@ -171,6 +182,21 @@ inline float lang_sample_weight(Language l, int phase = 0,
 }
 
 // ---------------------------------------------------------------------------
+// Context-Size Curriculum Tier (4K -> 8K -> 16K -> 32K -> 64K -> 128K+)
+// Matches each file's document length to the progressive pretraining phases
+// with industry-scale anti-forgetting replay across all 6 tiers.
+// ---------------------------------------------------------------------------
+enum class CtxTier : uint8_t {
+    T4K   = 0,  // <= 4,096 vocab_10 tokens
+    T8K   = 1,  // 4,097 .. 8,192 tokens
+    T16K  = 2,  // 8,193 .. 16,384 tokens
+    T32K  = 3,  // 16,385 .. 32,768 tokens
+    T64K  = 4,  // 32,769 .. 65,536 tokens
+    T128K = 5,  // > 65,536 tokens (64K-128K+ uncut)
+    Count = 6
+};
+
+// ---------------------------------------------------------------------------
 // CorpusFile descriptor
 // ---------------------------------------------------------------------------
 struct CorpusFile {
@@ -181,7 +207,12 @@ struct CorpusFile {
     // True when the file uses a document-separator line (see
     // PretrainDatasetConfig::doc_separator). Detected once in discover_files().
     // False means "one document per line" (legacy corpora).
-    bool        doc_mode = false;
+    bool        doc_mode    = false;
+    // True when the file is in tier T16K..T128K (convenience flag).
+    bool        is_longctx  = false;
+    // Exact context-size tier detected from filename tag (_ctx4k.._ctx128k)
+    // or probed average document token length on vocab_10.
+    CtxTier     ctx_tier    = CtxTier::T4K;
 };
 
 // ---------------------------------------------------------------------------
@@ -210,6 +241,11 @@ struct PretrainDatasetConfig {
     uint32_t    shard_tokens    = 1 << 20;    // 1M tokens per shard
     uint64_t    seed            = 42;
     bool        weighted_sampling = true;     // follow lang proportions
+
+    // Special token IDs emitted by tokenize_fn_ at document boundaries
+    // (stripped between continuation chunks of long 64K-128K documents).
+    uint32_t    bos_id          = 0;          // <|endoftext|>
+    uint32_t    eos_id          = 4;          // <|end|>
 
     // A line equal to this marks the end of a document. Corpora written by
     // scripts/build_pretrain_corpus.py use it so that multi-line documents
@@ -262,7 +298,7 @@ public:
 
     // Get current curriculum stage
     const CurriculumStage& current_stage() const { return cfg_.curriculum[stage_idx_]; }
-    uint32_t current_seq_len() const { return cfg_.seq_len; }
+    uint32_t current_seq_len() const { return seq_len_atomic_.load(std::memory_order_acquire); }
 
     // Statistics
     uint64_t tokens_consumed() const { return tokens_consumed_.load(); }
@@ -286,17 +322,23 @@ public:
 
     // Set stage index directly (for resume from checkpoint)
     void set_stage_idx(uint32_t stage) {
+        if (stage >= cfg_.curriculum.size()) return;
         stage_idx_ = stage;
-        cfg_.seq_len = cfg_.curriculum[stage].seq_len;
+        uint32_t new_seq = cfg_.curriculum[stage].seq_len;
+        cfg_.seq_len = new_seq;
+        seq_len_atomic_.store(new_seq, std::memory_order_release);
+        flush_ready_shards();
         update_lang_weights();
         rebuild_distribution();
     }
 
     // Set seq_len directly (for phase transitions driven by training loop).
-    // Clears stale shards that were packed with the old seq_len.
+    // Atomically updates seq_len, flushes stale shards from ready_shards_, and
+    // wakes the prefetch thread immediately to refill at the new length.
     void set_seq_len(uint32_t new_seq) {
-        if (new_seq == cfg_.seq_len) return;
+        if (new_seq == 0 || new_seq == seq_len_atomic_.load(std::memory_order_acquire)) return;
         cfg_.seq_len = new_seq;
+        seq_len_atomic_.store(new_seq, std::memory_order_release);
         active_shards_.clear();
         // Restart the staggered-admission fan-out (see next_batch()).
         initial_fill_done_ = false;
@@ -309,6 +351,7 @@ public:
         }
         update_lang_weights();
         rebuild_distribution();
+        flush_ready_shards();
         printf("[Dataset] seq_len updated to %u (stage %u)\n", new_seq, stage_idx_);
     }
 
@@ -321,7 +364,16 @@ public:
     void set_tokenize_fn(TokenizeFn fn) { tokenize_fn_ = std::move(fn); }
 
 private:
+    void flush_ready_shards() {
+        {
+            std::lock_guard<std::mutex> lock(ring_mtx_);
+            ready_shards_.clear();
+        }
+        ring_cv_not_full_.notify_all();
+    }
+
     PretrainDatasetConfig cfg_;
+    std::atomic<uint32_t> seq_len_atomic_{256};
     std::vector<CorpusFile> files_;
     uint32_t stage_idx_ = 0;
 

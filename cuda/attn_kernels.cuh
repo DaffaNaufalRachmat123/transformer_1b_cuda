@@ -3,18 +3,18 @@
 // attn_kernels.cuh — Tiled Tensor-Core FlashAttention-2 GQA (Forward + Backward)
 //
 // Layout (contiguous):
-//   Q, O, dO, dQ : [B, S, HQ,  DH]  (FP16)
-//   K, V, dK, dV : [B, S, HKV, DH]  (FP16)
+//   Q, O, dO, dQ : [B, S, HQ,  DH]  (act_t: BF16 on sm_80+, FP16 on sm_75)
+//   K, V, dK, dV : [B, S, HKV, DH]  (act_t: BF16 on sm_80+, FP16 on sm_75)
 //   LSE          : [B, HQ, S]       (FP32, natural log: m + log(sum_exp))
 //   GQA mapping  : hkv = hq / (HQ / HKV)
 //
 // Fast path (DH == 64, HQ % HKV == 0):
-//   - Uses portable nvcuda::wmma m16n16k16 (FP16 inputs, FP32 accumulate),
+//   - Uses portable nvcuda::wmma m16n16k16 (act_t inputs, FP32 accumulate),
 //     supported identically across Volta (sm_70), Turing (sm_75), Ampere
 //     (sm_80/86), Ada (sm_89), Hopper (sm_90), and Blackwell (sm_120).
 //   - Never indexes internal wmma::fragment::x[] lanes by matrix row (which
 //     differs between sm_70 and sm_80+); all row-wise rescaling goes through
-//     conflict-padded shared memory (< 42 KiB static shared memory per CTA).
+//     conflict-padded shared memory (~43.4 KiB static shared memory per CTA).
 //   - Forward: Br=64, Bc=32, 4 warps (128 threads), causal tile pruning.
 //   - Backward:
 //       1) O(N) preprocess: D_i = dot(dO_i, O_i)
@@ -34,6 +34,8 @@
 #include "cuda_dtype.h"
 #include <mma.h>
 #include <cmath>
+#include <cstdio>
+#include <cstdlib>
 #include "cuda_allocator.h"
 
 #ifndef WARP_FULL_MASK
@@ -115,6 +117,8 @@ __global__ void gqa_attn_fwd_ref_kernel(
         if (lane < DH)           o_ptr[lane]           = float2act(a0 * inv_l);
         if (lane + half_dh < DH) o_ptr[lane + half_dh] = float2act(a1 * inv_l);
     } else {
+        // Arbitrary DH > 64: O(S * DH) 2-pass online softmax + chunked FP32 accumulation
+        bool any_nan = false;
         for (int j = j_start; j <= i; j++) {
             if (doc_b && doc_b[j] != doc_i) continue;
             const act_t* k_ptr = K + (((size_t)b * S + j) * HKV + hkv) * DH;
@@ -122,23 +126,39 @@ __global__ void gqa_attn_fwd_ref_kernel(
             for (int d = lane; d < DH; d += 32)
                 dot += act2float(q_ptr[d]) * act2float(k_ptr[d]);
             float score = attn_warp_sum(dot) * scale;
+            if (isnan(score)) { any_nan = true; break; }
             float m_new = fmaxf(m, score);
             l = l * __expf(m - m_new) + __expf(score - m_new);
             m = m_new;
         }
-        float lse_val = m + __logf(l > 0.0f ? l : 1.0f);
-        for (int d = lane; d < DH; d += 32) {
-            float acc = 0.0f;
+        float lse_val = any_nan ? NAN : (m + __logf(l > 0.0f ? l : 1.0f));
+        if (any_nan) {
+            for (int d = lane; d < DH; d += 32) o_ptr[d] = float2act(NAN);
+            if (lane == 0) LSE[((size_t)b * HQ + hq) * S + i] = NAN;
+            return;
+        }
+        // Process up to 256 dims per pass (8 regs/lane) -> O(S * DH) work!
+        for (int d_base = 0; d_base < DH; d_base += 256) {
+            float acc[8] = {0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f};
             for (int j = j_start; j <= i; j++) {
                 if (doc_b && doc_b[j] != doc_i) continue;
                 const act_t* k_ptr = K + (((size_t)b * S + j) * HKV + hkv) * DH;
                 const act_t* v_ptr = V + (((size_t)b * S + j) * HKV + hkv) * DH;
                 float dot = 0.0f;
-                for (int e = 0; e < DH; e++)
-                    dot += act2float(q_ptr[e]) * act2float(k_ptr[e]);
-                acc += __expf(dot * scale - lse_val) * act2float(v_ptr[d]);
+                for (int d = lane; d < DH; d += 32)
+                    dot += act2float(q_ptr[d]) * act2float(k_ptr[d]);
+                float p = __expf(attn_warp_sum(dot) * scale - lse_val);
+                #pragma unroll
+                for (int c = 0; c < 8; c++) {
+                    int d = d_base + c * 32 + lane;
+                    if (d < DH) acc[c] += p * act2float(v_ptr[d]);
+                }
             }
-            o_ptr[d] = float2act(acc);
+            #pragma unroll
+            for (int c = 0; c < 8; c++) {
+                int d = d_base + c * 32 + lane;
+                if (d < DH) o_ptr[d] = float2act(acc[c]);
+            }
         }
     }
 
@@ -167,7 +187,6 @@ __global__ void gqa_attn_bwd_ref_kernel(
 
     int hkv     = hq / (HQ / HKV);
     int lane    = threadIdx.x;
-    int half_dh = 32;
     const int* doc_b = doc_ids ? (doc_ids + (size_t)b * S) : nullptr;
     const int  doc_i = doc_b ? doc_b[i] : 0;
     const int  j_start = (window_size > 0 && i >= window_size) ? (i - window_size + 1) : 0;
@@ -175,52 +194,99 @@ __global__ void gqa_attn_bwd_ref_kernel(
     const act_t* q_ptr  = Q  + (((size_t)b * S + i) * HQ + hq) * DH;
     const act_t* dO_ptr = dO + (((size_t)b * S + i) * HQ + hq) * DH;
     float lse = LSE[((size_t)b * HQ + hq) * S + i];
-
-    float q0 = (lane < DH) ? act2float(q_ptr[lane]) : 0.0f;
-    float q1 = (lane + half_dh < DH) ? act2float(q_ptr[lane + half_dh]) : 0.0f;
-    float d0 = (lane < DH) ? act2float(dO_ptr[lane]) : 0.0f;
-    float d1 = (lane + half_dh < DH) ? act2float(dO_ptr[lane + half_dh]) : 0.0f;
-
-    float Dacc = 0.0f;
-    for (int j = j_start; j <= i; j++) {
-        if (doc_b && doc_b[j] != doc_i) continue;
-        const act_t* k_ptr = K + (((size_t)b * S + j) * HKV + hkv) * DH;
-        const act_t* v_ptr = V + (((size_t)b * S + j) * HKV + hkv) * DH;
-        float k0 = (lane < DH) ? act2float(k_ptr[lane]) : 0.0f;
-        float k1 = (lane + half_dh < DH) ? act2float(k_ptr[lane + half_dh]) : 0.0f;
-        float p  = __expf(attn_warp_sum(q0 * k0 + q1 * k1) * scale - lse);
-        float v0 = (lane < DH) ? act2float(v_ptr[lane]) : 0.0f;
-        float v1 = (lane + half_dh < DH) ? act2float(v_ptr[lane + half_dh]) : 0.0f;
-        float dp = attn_warp_sum(d0 * v0 + d1 * v1);
-        Dacc += p * dp;
-    }
-
-    float dq0 = 0.0f, dq1 = 0.0f;
-    for (int j = j_start; j <= i; j++) {
-        if (doc_b && doc_b[j] != doc_i) continue;
-        const act_t* k_ptr = K + (((size_t)b * S + j) * HKV + hkv) * DH;
-        const act_t* v_ptr = V + (((size_t)b * S + j) * HKV + hkv) * DH;
-        float k0 = (lane < DH) ? act2float(k_ptr[lane]) : 0.0f;
-        float k1 = (lane + half_dh < DH) ? act2float(k_ptr[lane + half_dh]) : 0.0f;
-        float p  = __expf(attn_warp_sum(q0 * k0 + q1 * k1) * scale - lse);
-        float v0 = (lane < DH) ? act2float(v_ptr[lane]) : 0.0f;
-        float v1 = (lane + half_dh < DH) ? act2float(v_ptr[lane + half_dh]) : 0.0f;
-        float dp = attn_warp_sum(d0 * v0 + d1 * v1);
-        float dscore = p * (dp - Dacc) * scale;
-
-        size_t kv_base = (((size_t)b * S + j) * HKV + hkv) * DH;
-        if (lane < DH)           atomicAdd(&dV[kv_base + lane],           p * d0);
-        if (lane + half_dh < DH) atomicAdd(&dV[kv_base + lane + half_dh], p * d1);
-        if (lane < DH)           atomicAdd(&dK[kv_base + lane],           dscore * q0);
-        if (lane + half_dh < DH) atomicAdd(&dK[kv_base + lane + half_dh], dscore * q1);
-
-        dq0 += dscore * k0;
-        dq1 += dscore * k1;
-    }
-
     size_t q_base = (((size_t)b * S + i) * HQ + hq) * DH;
-    if (lane < DH)           dQ[q_base + lane]           = dq0;
-    if (lane + half_dh < DH) dQ[q_base + lane + half_dh] = dq1;
+
+    if (DH <= 64) {
+        int half_dh = 32;
+        float q0 = (lane < DH) ? act2float(q_ptr[lane]) : 0.0f;
+        float q1 = (lane + half_dh < DH) ? act2float(q_ptr[lane + half_dh]) : 0.0f;
+        float d0 = (lane < DH) ? act2float(dO_ptr[lane]) : 0.0f;
+        float d1 = (lane + half_dh < DH) ? act2float(dO_ptr[lane + half_dh]) : 0.0f;
+
+        float Dacc = 0.0f;
+        for (int j = j_start; j <= i; j++) {
+            if (doc_b && doc_b[j] != doc_i) continue;
+            const act_t* k_ptr = K + (((size_t)b * S + j) * HKV + hkv) * DH;
+            const act_t* v_ptr = V + (((size_t)b * S + j) * HKV + hkv) * DH;
+            float k0 = (lane < DH) ? act2float(k_ptr[lane]) : 0.0f;
+            float k1 = (lane + half_dh < DH) ? act2float(k_ptr[lane + half_dh]) : 0.0f;
+            float p  = __expf(attn_warp_sum(q0 * k0 + q1 * k1) * scale - lse);
+            float v0 = (lane < DH) ? act2float(v_ptr[lane]) : 0.0f;
+            float v1 = (lane + half_dh < DH) ? act2float(v_ptr[lane + half_dh]) : 0.0f;
+            float dp = attn_warp_sum(d0 * v0 + d1 * v1);
+            Dacc += p * dp;
+        }
+
+        float dq0 = 0.0f, dq1 = 0.0f;
+        for (int j = j_start; j <= i; j++) {
+            if (doc_b && doc_b[j] != doc_i) continue;
+            const act_t* k_ptr = K + (((size_t)b * S + j) * HKV + hkv) * DH;
+            const act_t* v_ptr = V + (((size_t)b * S + j) * HKV + hkv) * DH;
+            float k0 = (lane < DH) ? act2float(k_ptr[lane]) : 0.0f;
+            float k1 = (lane + half_dh < DH) ? act2float(k_ptr[lane + half_dh]) : 0.0f;
+            float p  = __expf(attn_warp_sum(q0 * k0 + q1 * k1) * scale - lse);
+            float v0 = (lane < DH) ? act2float(v_ptr[lane]) : 0.0f;
+            float v1 = (lane + half_dh < DH) ? act2float(v_ptr[lane + half_dh]) : 0.0f;
+            float dp = attn_warp_sum(d0 * v0 + d1 * v1);
+            float dscore = p * (dp - Dacc) * scale;
+
+            size_t kv_base = (((size_t)b * S + j) * HKV + hkv) * DH;
+            if (lane < DH)           atomicAdd(&dV[kv_base + lane],           p * d0);
+            if (lane + half_dh < DH) atomicAdd(&dV[kv_base + lane + half_dh], p * d1);
+            if (lane < DH)           atomicAdd(&dK[kv_base + lane],           dscore * q0);
+            if (lane + half_dh < DH) atomicAdd(&dK[kv_base + lane + half_dh], dscore * q1);
+
+            dq0 += dscore * k0;
+            dq1 += dscore * k1;
+        }
+
+        if (lane < DH)           dQ[q_base + lane]           = dq0;
+        if (lane + half_dh < DH) dQ[q_base + lane + half_dh] = dq1;
+    } else {
+        // General arbitrary-DH > 64 backward path (covers DH=128, 256, etc.)
+        float Dacc = 0.0f;
+        for (int j = j_start; j <= i; j++) {
+            if (doc_b && doc_b[j] != doc_i) continue;
+            const act_t* k_ptr = K + (((size_t)b * S + j) * HKV + hkv) * DH;
+            const act_t* v_ptr = V + (((size_t)b * S + j) * HKV + hkv) * DH;
+            float dot_qk = 0.0f, dot_dov = 0.0f;
+            for (int d = lane; d < DH; d += 32) {
+                dot_qk  += act2float(q_ptr[d])  * act2float(k_ptr[d]);
+                dot_dov += act2float(dO_ptr[d]) * act2float(v_ptr[d]);
+            }
+            float p  = __expf(attn_warp_sum(dot_qk) * scale - lse);
+            float dp = attn_warp_sum(dot_dov);
+            Dacc += p * dp;
+        }
+
+        for (int d = lane; d < DH; d += 32) {
+            dQ[q_base + d] = 0.0f;
+        }
+
+        for (int j = j_start; j <= i; j++) {
+            if (doc_b && doc_b[j] != doc_i) continue;
+            const act_t* k_ptr = K + (((size_t)b * S + j) * HKV + hkv) * DH;
+            const act_t* v_ptr = V + (((size_t)b * S + j) * HKV + hkv) * DH;
+            float dot_qk = 0.0f, dot_dov = 0.0f;
+            for (int d = lane; d < DH; d += 32) {
+                dot_qk  += act2float(q_ptr[d])  * act2float(k_ptr[d]);
+                dot_dov += act2float(dO_ptr[d]) * act2float(v_ptr[d]);
+            }
+            float p      = __expf(attn_warp_sum(dot_qk) * scale - lse);
+            float dp     = attn_warp_sum(dot_dov);
+            float dscore = p * (dp - Dacc) * scale;
+
+            size_t kv_base = (((size_t)b * S + j) * HKV + hkv) * DH;
+            for (int d = lane; d < DH; d += 32) {
+                float qv  = act2float(q_ptr[d]);
+                float kv  = act2float(k_ptr[d]);
+                float dov = act2float(dO_ptr[d]);
+                atomicAdd(&dV[kv_base + d], p * dov);
+                atomicAdd(&dK[kv_base + d], dscore * qv);
+                dQ[q_base + d] += dscore * kv;
+            }
+        }
+    }
 }
 
 static inline void launch_gqa_attn_fwd_ref(
@@ -247,7 +313,7 @@ static inline void launch_gqa_attn_bwd_ref(
 
 // =============================================================================
 // Tiled Tensor-Core FlashAttention-2 Forward (DH == 64, Br = 64, Bc = 32)
-// Static shared memory: 42,752 bytes (~41.75 KiB, fits default 48 KiB everywhere)
+// Static shared memory: ~43.4 KiB (fits default 48 KiB everywhere)
 // =============================================================================
 namespace attn_tc {
 
@@ -317,6 +383,7 @@ void gqa_wmma_fwd_dh64_kernel(
     alignas(16) __shared__ float  sRowL[kFwdBr];            //    256 B
     alignas(16) __shared__ int    sQDoc[kFwdBr];            //    256 B
     alignas(16) __shared__ int    sKVDoc[kFwdBc];           //    128 B
+    __shared__ int sDocRange[4]; // [0]=q_min, [1]=q_max, [2]=kv_min, [3]=kv_max
 
     const act_t* Q_bh  = Q + ((size_t)b * S * HQ  + hq)  * kDH;
     const act_t* K_bh  = K + ((size_t)b * S * HKV + hkv) * kDH;
@@ -335,10 +402,21 @@ void gqa_wmma_fwd_dh64_kernel(
     }
     __syncthreads();
 
-    // Monotonic doc_ids range for tile-level skip
-    const int q_end_clamped = min(S - 1, q_start + kFwdBr - 1);
-    const int q_doc_min = doc_b ? __ldg(&doc_b[q_start]) : 0;
-    const int q_doc_max = doc_b ? __ldg(&doc_b[q_end_clamped]) : 0;
+    // True tile min/max over sQDoc (safe even for non-monotonic doc_ids or -1 padding)
+    const int q_cnt = min(kFwdBr, S - q_start);
+    if (doc_b && tid == 0) {
+        int mn = sQDoc[0], mx = sQDoc[0];
+        for (int i = 1; i < q_cnt; i++) {
+            int d = sQDoc[i];
+            if (d < mn) mn = d;
+            if (d > mx) mx = d;
+        }
+        sDocRange[0] = mn;
+        sDocRange[1] = mx;
+    }
+    if (doc_b) __syncthreads();
+    const int q_doc_min = doc_b ? sDocRange[0] : 0;
+    const int q_doc_max = doc_b ? sDocRange[1] : 0;
 
     // Preload this warp's 16x64 Q slice into registers (4 k-chunks of 16x16)
     const int w_row = warp * 16;
@@ -354,15 +432,24 @@ void gqa_wmma_fwd_dh64_kernel(
     const int max_kv = min(S, q_start + kFwdBr);
     for (int kv_start = min_kv; kv_start < max_kv; kv_start += kFwdBc) {
         if (doc_b) {
-            const int kv_end_clamped = min(S - 1, kv_start + kFwdBc - 1);
-            const int kv_doc_min = __ldg(&doc_b[kv_start]);
-            const int kv_doc_max = __ldg(&doc_b[kv_end_clamped]);
-            if (kv_doc_max < q_doc_min) continue;
-            if (kv_doc_min > q_doc_max) break;
             if (tid < kFwdBc) {
                 int kp = kv_start + tid;
                 sKVDoc[tid] = (kp < S) ? __ldg(&doc_b[kp]) : -1;
             }
+            __syncthreads();
+            const int kv_cnt = min(kFwdBc, S - kv_start);
+            if (tid == 0) {
+                int mn = sKVDoc[0], mx = sKVDoc[0];
+                for (int i = 1; i < kv_cnt; i++) {
+                    int d = sKVDoc[i];
+                    if (d < mn) mn = d;
+                    if (d > mx) mx = d;
+                }
+                sDocRange[2] = mn;
+                sDocRange[3] = mx;
+            }
+            __syncthreads();
+            if (sDocRange[3] < q_doc_min || sDocRange[2] > q_doc_max) continue;
         }
         // 1. Load K tile [32, 64]
         load_tile_dh64_vec8<kFwdBc>(sKV, K_bh, kv_start, S, HKV, tid);
@@ -385,36 +472,47 @@ void gqa_wmma_fwd_dh64_kernel(
 
         // 3. Online softmax + causal + SWA + intra-doc mask + rescale sO
         //    Each warp processes its 16 rows; 32 lanes cover all 32 KV columns in lockstep.
-        //    Uses explicit boolean mask + finite sentinel (-1e30f) for -use_fast_math safety.
+        //    Propagates NaN explicitly via __any_sync so divergences are never zeroed out.
         for (int r = 0; r < 16; r++) {
             int row   = w_row + r;
             int q_pos = q_start + row;
             int k_pos = kv_start + lane;
 
-            bool  valid  = (q_pos < S && k_pos < S && k_pos <= q_pos)
-                        && (window_size <= 0 || (q_pos - k_pos) < window_size)
-                        && (!doc_b || sQDoc[row] == sKVDoc[lane]);
-            float score  = valid ? (sS[row][lane] * scale) : -1e30f;
-            float tile_m = attn_warp_max(score);
+            bool  valid   = (q_pos < S && k_pos < S && k_pos <= q_pos)
+                         && (window_size <= 0 || (q_pos - k_pos) < window_size)
+                         && (!doc_b || sQDoc[row] == sKVDoc[lane]);
+            float score   = valid ? (sS[row][lane] * scale) : -1e30f;
+            bool  any_nan = __any_sync(WARP_FULL_MASK, valid && isnan(score));
+            float m_old   = sRowM[row];
 
-            if (tile_m > -1e29f) {
-                float m_old = sRowM[row];
-                float m_new = fmaxf(m_old, tile_m);
-                float corr  = (m_old > -1e29f) ? __expf(m_old - m_new) : 0.0f;
-                float p     = valid ? __expf(score - m_new) : 0.0f;
-                float p_sum = attn_warp_sum(p);
-
-                // Rescale existing 64 output columns in sO[row] (2 cols per lane)
-                sO[row][lane]      *= corr;
-                sO[row][lane + 32] *= corr;
-                sP[row][lane]       = float2act(p);
-
+            if (any_nan || isnan(m_old)) {
+                sO[row][lane]      = NAN;
+                sO[row][lane + 32] = NAN;
+                sP[row][lane]      = float2act(0.0f);
                 if (lane == 0) {
-                    sRowM[row] = m_new;
-                    sRowL[row] = sRowL[row] * corr + p_sum;
+                    sRowM[row] = NAN;
+                    sRowL[row] = NAN;
                 }
             } else {
-                sP[row][lane] = float2act(0.0f);
+                float tile_m = attn_warp_max(score);
+                if (tile_m > -1e29f) {
+                    float m_new = fmaxf(m_old, tile_m);
+                    float corr  = (m_old > -1e29f) ? __expf(m_old - m_new) : 0.0f;
+                    float p     = valid ? __expf(score - m_new) : 0.0f;
+                    float p_sum = attn_warp_sum(p);
+
+                    // Rescale existing 64 output columns in sO[row] (2 cols per lane)
+                    sO[row][lane]      *= corr;
+                    sO[row][lane + 32] *= corr;
+                    sP[row][lane]       = float2act(p);
+
+                    if (lane == 0) {
+                        sRowM[row] = m_new;
+                        sRowL[row] = sRowL[row] * corr + p_sum;
+                    }
+                } else {
+                    sP[row][lane] = float2act(0.0f);
+                }
             }
         }
         __syncthreads();
@@ -450,14 +548,14 @@ void gqa_wmma_fwd_dh64_kernel(
         if (q_pos >= S) continue;
 
         float l     = sRowL[row];
-        float inv_l = (l > 0.0f) ? (1.0f / l) : 0.0f;
+        float inv_l = isnan(l) ? NAN : ((l > 0.0f) ? (1.0f / l) : 0.0f);
         act_t* o_row = O_bh + ((size_t)q_pos * HQ) * kDH;
         o_row[lane]      = float2act(sO[row][lane]      * inv_l);
         o_row[lane + 32] = float2act(sO[row][lane + 32] * inv_l);
 
         if (lane == 0) {
             LSE[((size_t)b * HQ + hq) * S + q_pos] =
-                sRowM[row] + __logf(l > 0.0f ? l : 1.0f);
+                isnan(l) ? NAN : (sRowM[row] + __logf(l > 0.0f ? l : 1.0f));
         }
     }
 }
@@ -542,8 +640,10 @@ void gqa_wmma_bwd_dkv_dh64_kernel(
     alignas(16) __shared__ float  sdK[kBwdTile][kDH];                // 8,192 B (FP32 dK accumulator)
     alignas(16) __shared__ float  sTmp[kBwdTile][kDH];               // 8,192 B (WMMA staging)
     alignas(16) __shared__ float  sMaxWarp[4];                       //    16 B
+    alignas(16) __shared__ int    sNanWarp[4];                       //    16 B
     alignas(16) __shared__ int    sKVDoc[kBwdTile];                  //   128 B
     alignas(16) __shared__ int    sQDoc[kBwdTile];                   //   128 B
+    __shared__ int sDocRange[4]; // [0]=kv_min, [1]=kv_max, [2]=q_min, [3]=q_max
 
     const act_t* K_bh = K + ((size_t)b * S * HKV + hkv) * kDH;
     const act_t* V_bh = V + ((size_t)b * S * HKV + hkv) * kDH;
@@ -564,9 +664,20 @@ void gqa_wmma_bwd_dkv_dh64_kernel(
     wmma::fill_fragment(acc_dv[1], 0.0f);
     __syncthreads();
 
-    const int kv_end_clamped = min(S - 1, kv_start + kBwdTile - 1);
-    const int kv_doc_min = doc_b ? __ldg(&doc_b[kv_start]) : 0;
-    const int kv_doc_max = doc_b ? __ldg(&doc_b[kv_end_clamped]) : 0;
+    const int kv_cnt = min(kBwdTile, S - kv_start);
+    if (doc_b && tid == 0) {
+        int mn = sKVDoc[0], mx = sKVDoc[0];
+        for (int i = 1; i < kv_cnt; i++) {
+            int d = sKVDoc[i];
+            if (d < mn) mn = d;
+            if (d > mx) mx = d;
+        }
+        sDocRange[0] = mn;
+        sDocRange[1] = mx;
+    }
+    if (doc_b) __syncthreads();
+    const int kv_doc_min = doc_b ? sDocRange[0] : 0;
+    const int kv_doc_max = doc_b ? sDocRange[1] : 0;
     const int max_q = (window_size > 0) ? min(S, kv_start + kBwdTile + window_size - 1) : S;
 
     for (int g = 0; g < group; g++) {
@@ -578,15 +689,24 @@ void gqa_wmma_bwd_dkv_dh64_kernel(
 
         for (int q_start = kv_start; q_start < max_q; q_start += kBwdTile) {
             if (doc_b) {
-                const int q_end_clamped = min(S - 1, q_start + kBwdTile - 1);
-                const int q_doc_min = __ldg(&doc_b[q_start]);
-                const int q_doc_max = __ldg(&doc_b[q_end_clamped]);
-                if (q_doc_min > kv_doc_max) break;
-                if (q_doc_max < kv_doc_min) continue;
                 if (tid < kBwdTile) {
                     int qp = q_start + tid;
                     sQDoc[tid] = (qp < S) ? __ldg(&doc_b[qp]) : -1;
                 }
+                __syncthreads();
+                const int q_cnt = min(kBwdTile, S - q_start);
+                if (tid == 0) {
+                    int mn = sQDoc[0], mx = sQDoc[0];
+                    for (int i = 1; i < q_cnt; i++) {
+                        int d = sQDoc[i];
+                        if (d < mn) mn = d;
+                        if (d > mx) mx = d;
+                    }
+                    sDocRange[2] = mn;
+                    sDocRange[3] = mx;
+                }
+                __syncthreads();
+                if (sDocRange[2] > kv_doc_max || sDocRange[3] < kv_doc_min) continue;
             }
             // 1. Load Q [32, 64] -> compute S = Q @ K^T [32, 32] (warp handles 16x16 quadrant [wm, wn])
             load_tile_dh64_vec8<kBwdTile>(sQdO, Q_bh, q_start, S, HQ, tid);
@@ -626,8 +746,9 @@ void gqa_wmma_bwd_dkv_dh64_kernel(
             }
             __syncthreads();
 
-            // 3. Elementwise P and dS on [32, 32] + find tile max(|dS|) for safe FP16 normalization
+            // 3. Elementwise P and dS on [32, 32] + find tile max(|dS|) with explicit NaN/Inf propagation
             float local_max = 0.0f;
+            bool  local_bad = false;
             #pragma unroll
             for (int idx = tid; idx < kBwdTile * kBwdTile; idx += 128) {
                 int r     = idx >> 5;
@@ -642,18 +763,24 @@ void gqa_wmma_bwd_dkv_dh64_kernel(
                 if (valid) {
                     p  = __expf(sS[r][c] * scale - lse_h[q_pos]);
                     ds = p * (sdP[r][c] - d_h[q_pos]) * scale;
+                    if (!isfinite(ds) || !isfinite(p)) local_bad = true;
                 }
                 sPt[c][r] = float2act(p);
                 sS[r][c]  = ds; // stash exact FP32 dS in sS
                 local_max = fmaxf(local_max, fabsf(ds));
             }
             float wmax = attn_warp_max(local_max);
-            if (lane == 0) sMaxWarp[warp] = wmax;
+            int   wbad = __any_sync(WARP_FULL_MASK, local_bad) ? 1 : 0;
+            if (lane == 0) {
+                sMaxWarp[warp] = wmax;
+                sNanWarp[warp] = wbad;
+            }
             __syncthreads();
 
+            const bool tile_bad = ((sNanWarp[0] | sNanWarp[1] | sNanWarp[2] | sNanWarp[3]) != 0);
             float ds_max = fmaxf(fmaxf(sMaxWarp[0], sMaxWarp[1]),
                                  fmaxf(sMaxWarp[2], sMaxWarp[3]));
-            float inv_ds = (ds_max > 0.0f) ? (1.0f / ds_max) : 0.0f;
+            float inv_ds = (!tile_bad && ds_max > 0.0f) ? (1.0f / ds_max) : 0.0f;
 
             #pragma unroll
             for (int idx = tid; idx < kBwdTile * kBwdTile; idx += 128) {
@@ -682,7 +809,11 @@ void gqa_wmma_bwd_dkv_dh64_kernel(
             __syncthreads();
 
             // 5. Reload Q [32, 64] and accumulate dK += ds_max * (dS_norm^T [32, 32] @ Q [32, 64])
-            if (ds_max > 0.0f) {
+            if (tile_bad) {
+                for (int idx = tid; idx < kBwdTile * kDH; idx += 128)
+                    (&sdK[0][0])[idx] = NAN;
+                __syncthreads();
+            } else if (ds_max > 0.0f) {
                 load_tile_dh64_vec8<kBwdTile>(sQdO, Q_bh, q_start, S, HQ, tid);
                 __syncthreads();
 
@@ -773,8 +904,10 @@ void gqa_wmma_bwd_dq_dh64_kernel(
     alignas(16) __shared__ float  sLSE[kBwdTile];             //   128 B
     alignas(16) __shared__ float  sDi[kBwdTile];              //   128 B
     alignas(16) __shared__ float  sMaxWarp[4];                //    16 B
+    alignas(16) __shared__ int    sNanWarp[4];                //    16 B
     alignas(16) __shared__ int    sQDoc[kBwdTile];            //   128 B
     alignas(16) __shared__ int    sKVDoc[kBwdTile];           //   128 B
+    __shared__ int sDocRange[4]; // [0]=q_min, [1]=q_max, [2]=kv_min, [3]=kv_max
 
     const act_t* Q_bh  = Q  + ((size_t)b * S * HQ  + hq)  * kDH;
     const act_t* dO_bh = dO + ((size_t)b * S * HQ  + hq)  * kDH;
@@ -795,9 +928,20 @@ void gqa_wmma_bwd_dq_dh64_kernel(
     }
     __syncthreads();
 
-    const int q_end_clamped = min(S - 1, q_start + kBwdTile - 1);
-    const int q_doc_min = doc_b ? __ldg(&doc_b[q_start]) : 0;
-    const int q_doc_max = doc_b ? __ldg(&doc_b[q_end_clamped]) : 0;
+    const int q_cnt = min(kBwdTile, S - q_start);
+    if (doc_b && tid == 0) {
+        int mn = sQDoc[0], mx = sQDoc[0];
+        for (int i = 1; i < q_cnt; i++) {
+            int d = sQDoc[i];
+            if (d < mn) mn = d;
+            if (d > mx) mx = d;
+        }
+        sDocRange[0] = mn;
+        sDocRange[1] = mx;
+    }
+    if (doc_b) __syncthreads();
+    const int q_doc_min = doc_b ? sDocRange[0] : 0;
+    const int q_doc_max = doc_b ? sDocRange[1] : 0;
 
     wmma::fragment<wmma::matrix_a, 16, 16, 16, act_t, wmma::row_major> q_frag[4];
     wmma::fragment<wmma::matrix_a, 16, 16, 16, act_t, wmma::row_major> do_frag[4];
@@ -813,15 +957,24 @@ void gqa_wmma_bwd_dq_dh64_kernel(
     const int max_kv = min(S, q_start + kBwdTile);
     for (int kv_start = min_kv; kv_start < max_kv; kv_start += kBwdTile) {
         if (doc_b) {
-            const int kv_end_clamped = min(S - 1, kv_start + kBwdTile - 1);
-            const int kv_doc_min = __ldg(&doc_b[kv_start]);
-            const int kv_doc_max = __ldg(&doc_b[kv_end_clamped]);
-            if (kv_doc_max < q_doc_min) continue;
-            if (kv_doc_min > q_doc_max) break;
             if (tid < kBwdTile) {
                 int kp = kv_start + tid;
                 sKVDoc[tid] = (kp < S) ? __ldg(&doc_b[kp]) : -1;
             }
+            __syncthreads();
+            const int kv_cnt = min(kBwdTile, S - kv_start);
+            if (tid == 0) {
+                int mn = sKVDoc[0], mx = sKVDoc[0];
+                for (int i = 1; i < kv_cnt; i++) {
+                    int d = sKVDoc[i];
+                    if (d < mn) mn = d;
+                    if (d > mx) mx = d;
+                }
+                sDocRange[2] = mn;
+                sDocRange[3] = mx;
+            }
+            __syncthreads();
+            if (sDocRange[3] < q_doc_min || sDocRange[2] > q_doc_max) continue;
         }
         // 1. Load V [32, 64] -> dP = dO @ V^T [32, 32]
         load_tile_dh64_vec8<kBwdTile>(sKV, V_bh, kv_start, S, HKV, tid);
@@ -857,8 +1010,9 @@ void gqa_wmma_bwd_dq_dh64_kernel(
         }
         __syncthreads();
 
-        // 3. Compute dS + safe per-tile max(|dS|) normalization
+        // 3. Compute dS + safe per-tile max(|dS|) normalization with explicit NaN/Inf propagation
         float local_max = 0.0f;
+        bool  local_bad = false;
         #pragma unroll
         for (int idx = tid; idx < kBwdTile * kBwdTile; idx += 128) {
             int r     = idx >> 5;
@@ -872,17 +1026,27 @@ void gqa_wmma_bwd_dq_dh64_kernel(
             if (valid) {
                 float p = __expf(sS[r][c] * scale - sLSE[r]);
                 ds = p * (sdP[r][c] - sDi[r]) * scale;
+                if (!isfinite(ds) || !isfinite(p)) local_bad = true;
             }
             sS[r][c]  = ds;
             local_max = fmaxf(local_max, fabsf(ds));
         }
         float wmax = attn_warp_max(local_max);
-        if (lane == 0) sMaxWarp[warp] = wmax;
+        int   wbad = __any_sync(WARP_FULL_MASK, local_bad) ? 1 : 0;
+        if (lane == 0) {
+            sMaxWarp[warp] = wmax;
+            sNanWarp[warp] = wbad;
+        }
         __syncthreads();
 
+        const bool tile_bad = ((sNanWarp[0] | sNanWarp[1] | sNanWarp[2] | sNanWarp[3]) != 0);
         float ds_max = fmaxf(fmaxf(sMaxWarp[0], sMaxWarp[1]),
                              fmaxf(sMaxWarp[2], sMaxWarp[3]));
-        if (ds_max > 0.0f) {
+        if (tile_bad) {
+            for (int idx = tid; idx < kBwdTile * kDH; idx += 128)
+                (&sdQ[0][0])[idx] = NAN;
+            __syncthreads();
+        } else if (ds_max > 0.0f) {
             float inv_ds = 1.0f / ds_max;
             #pragma unroll
             for (int idx = tid; idx < kBwdTile * kBwdTile; idx += 128) {
@@ -971,7 +1135,14 @@ static inline void launch_gqa_attn_bwd_fp16(
         cuda::ArenaScope d_scope;
         float* d_D = (float*)cuda::arena.alloc(n_rows * sizeof(float));
         bool from_arena = (d_D != nullptr);
-        if (!d_D) cudaMallocAsync(&d_D, n_rows * sizeof(float), stream);
+        if (!d_D) {
+            cudaError_t err = cudaMallocAsync(&d_D, n_rows * sizeof(float), stream);
+            if (err != cudaSuccess || !d_D) {
+                fprintf(stderr, "[FATAL] launch_gqa_attn_bwd_fp16 cudaMallocAsync(d_D, %zu B) failed: %s\n",
+                        n_rows * sizeof(float), cudaGetErrorString(err));
+                std::abort();
+            }
+        }
 
         int pre_blocks = (int)((n_rows + 255) / 256);
         gqa_bwd_preprocess_dh64_kernel<<<pre_blocks, 256, 0, stream>>>(dO, O, d_D, B, S, HQ);
@@ -994,9 +1165,14 @@ static inline void launch_gqa_attn_bwd_fp16(
         bool from_arena = (dQf && dKf && dVf);
         if (!from_arena) {
             dQf = nullptr; dKf = nullptr; dVf = nullptr;
-            cudaMallocAsync(&dQf, n_q  * sizeof(float), stream);
-            cudaMallocAsync(&dKf, n_kv * sizeof(float), stream);
-            cudaMallocAsync(&dVf, n_kv * sizeof(float), stream);
+            cudaError_t e1 = cudaMallocAsync(&dQf, n_q  * sizeof(float), stream);
+            cudaError_t e2 = cudaMallocAsync(&dKf, n_kv * sizeof(float), stream);
+            cudaError_t e3 = cudaMallocAsync(&dVf, n_kv * sizeof(float), stream);
+            if (e1 != cudaSuccess || e2 != cudaSuccess || e3 != cudaSuccess || !dQf || !dKf || !dVf) {
+                fprintf(stderr, "[FATAL] launch_gqa_attn_bwd_fp16 fallback cudaMallocAsync failed: %s / %s / %s\n",
+                        cudaGetErrorString(e1), cudaGetErrorString(e2), cudaGetErrorString(e3));
+                std::abort();
+            }
         }
         cudaMemsetAsync(dQf, 0, n_q  * sizeof(float), stream);
         cudaMemsetAsync(dKf, 0, n_kv * sizeof(float), stream);

@@ -16,14 +16,16 @@ public:
         uint32_t eos_id         = 4;
     };
 
-    explicit Transformer(const ModelConfig& cfg);
+    explicit Transformer(const ModelConfig& cfg, uint32_t max_ctx_override = 0);
 
     void load_safetensors(const std::string& path);
     void forward_one_token(std::vector<float>& logits, int token_id, int pos);
     void reset_kv_cache();
+    uint32_t max_ctx() const { return max_ctx_; }
 
 private:
     ModelConfig cfg_;
+    uint32_t    max_ctx_ = 0;
 
     // ── Weights (host F32, auto-converted from F16/BF16 at load time) ──
 
@@ -73,12 +75,7 @@ private:
                        float* out, int N);
 
     // ── Temporary scratch buffers (allocated once, reused per call) ──
-
-    // per-layer:  x[576], n1[576], q[576], k[192], v[192],
-    //              attn[576], o[576], x_mid[576], n2[576],
-    //              gate[2304], up[2304], ff[2304], down[576]
-    // plus global: x_final[576]
-    // biggest single: gate/up/ff @ 2304 floats each → ~9 KB per layer
+    // Tier A 1.37B: D=2048, KVD=512, FFN=5632, scores[max_ctx_]
     struct Scratch {
         std::vector<float> x;       // [D]
         std::vector<float> n1;      // [D]

@@ -8,6 +8,7 @@
 #include <cuda_runtime.h>
 #include <cmath>
 #include <cstdint>
+#include <cstdio>
 
 // ─── Kernel utilities ──────────────────────────────────────────────────────
 __device__ inline float warp_reduce_sum(float val) {
@@ -51,14 +52,69 @@ __device__ inline unsigned int block_reduce_sum_u32(unsigned int val, unsigned i
 }
 
 // =============================================================================
-// RMSNorm Fused — Forward (Vectorized uint4 register-cached + scalar fallback)
+// RMSNorm Fused — Forward (Warp-packed D=64 QK-Norm + Vectorized uint4 + scalar)
 // =============================================================================
+// Fast path for QK-Norm (D == 64): 8 threads/row = 4 rows/warp = 32 rows/block.
+// 100% warp occupancy, zero __syncthreads(), zero dynamic shared memory.
+__global__ void rms_norm_forward_d64_kernel(
+    const act_t* __restrict__ x,
+    const act_t* __restrict__ gamma,
+    act_t* __restrict__ y,
+    float* __restrict__ saved_rsqrt,
+    act_t* __restrict__ saved_normed,
+    int N_rows, float eps)
+{
+    const int tid   = threadIdx.x;
+    const int lane8 = tid & 7;
+    const int row   = blockIdx.x * 32 + (tid >> 3);
+
+    float x_reg[8];
+    float sum_sq = 0.0f;
+    if (row < N_rows) {
+        const uint4* x_row_v8 = reinterpret_cast<const uint4*>(x + (size_t)row * 64);
+        uint4 pack = __ldg(&x_row_v8[lane8]);
+        const act_t* h = reinterpret_cast<const act_t*>(&pack);
+        #pragma unroll
+        for (int k = 0; k < 8; k++) {
+            float v = act2float(h[k]);
+            x_reg[k] = v;
+            sum_sq += v * v;
+        }
+    }
+
+    // All 32 lanes participate; XOR with 4, 2, 1 stays strictly inside each 8-lane sub-warp.
+    sum_sq += __shfl_xor_sync(0xffffffffu, sum_sq, 4);
+    sum_sq += __shfl_xor_sync(0xffffffffu, sum_sq, 2);
+    sum_sq += __shfl_xor_sync(0xffffffffu, sum_sq, 1);
+
+    if (row >= N_rows) return;
+
+    float rsqrt = rsqrtf(sum_sq * (1.0f / 64.0f) + eps);
+    if (lane8 == 0) saved_rsqrt[row] = rsqrt;
+
+    const uint4* g_v8 = reinterpret_cast<const uint4*>(gamma);
+    uint4 g_pack = __ldg(&g_v8[lane8]);
+    const act_t* gh = reinterpret_cast<const act_t*>(&g_pack);
+
+    uint4 y_pack, n_pack;
+    act_t* yh = reinterpret_cast<act_t*>(&y_pack);
+    act_t* nh = reinterpret_cast<act_t*>(&n_pack);
+    #pragma unroll
+    for (int k = 0; k < 8; k++) {
+        float normed = x_reg[k] * rsqrt;
+        yh[k] = float2act(normed * act2float(gh[k]));
+        nh[k] = float2act(normed);
+    }
+    reinterpret_cast<uint4*>(y + (size_t)row * 64)[lane8]            = y_pack;
+    reinterpret_cast<uint4*>(saved_normed + (size_t)row * 64)[lane8] = n_pack;
+}
+
 template<int MAX_VEC>
 __global__ void rms_norm_forward_vec8_kernel(
     const act_t* __restrict__ x,
     const act_t* __restrict__ gamma,
     act_t* __restrict__ y,
-    act_t* __restrict__ saved_rsqrt,
+    float* __restrict__ saved_rsqrt,
     act_t* __restrict__ saved_normed,
     int N_rows, int D, float eps)
 {
@@ -94,7 +150,7 @@ __global__ void rms_norm_forward_vec8_kernel(
 
     float total_sq = block_reduce_sum(sum_sq, smean, tid);
     float rsqrt    = rsqrtf(total_sq / (float)D + eps);
-    if (tid == 0) saved_rsqrt[row] = float2act(rsqrt);
+    if (tid == 0) saved_rsqrt[row] = rsqrt;
 
     #pragma unroll
     for (int m = 0; m < MAX_VEC; m++) {
@@ -121,7 +177,7 @@ __global__ void rms_norm_forward_kernel(
     const act_t* __restrict__ x,
     const act_t* __restrict__ gamma,
     act_t* __restrict__ y,
-    act_t* __restrict__ saved_rsqrt,
+    float* __restrict__ saved_rsqrt,
     act_t* __restrict__ saved_normed,
     int B, int S, int D, float eps)
 {
@@ -144,7 +200,7 @@ __global__ void rms_norm_forward_kernel(
     float total_sq = block_reduce_sum(sum_sq, smean, tid);
     float rsqrt = rsqrtf(total_sq / (float)D + eps);
 
-    if (tid == 0) saved_rsqrt[row] = float2act(rsqrt);
+    if (tid == 0) saved_rsqrt[row] = rsqrt;
 
     for (int i = tid; i < D; i += blockDim.x) {
         float v = act2float(x_row[i]);
@@ -157,7 +213,7 @@ __global__ void rms_norm_forward_kernel(
 
 void rms_norm_fused_kernel_forward(
     const act_t* x, const act_t* gamma,
-    act_t* y, act_t* saved_rsqrt, act_t* saved_normed,
+    act_t* y, float* saved_rsqrt, act_t* saved_normed,
     int B, int S, int D, float eps,
     cudaStream_t stream)
 {
@@ -167,7 +223,11 @@ void rms_norm_fused_kernel_forward(
     const bool aligned16 = ((D % 8) == 0) &&
         ((((uintptr_t)x | (uintptr_t)gamma | (uintptr_t)y | (uintptr_t)saved_normed) & 15) == 0);
 
-    if (aligned16 && D <= 2048) {
+    if (aligned16 && D == 64) {
+        const int grid = (N_rows + 31) / 32;
+        rms_norm_forward_d64_kernel<<<grid, 256, 0, stream>>>(
+            x, gamma, y, saved_rsqrt, saved_normed, N_rows, eps);
+    } else if (aligned16 && D <= 2048) {
         rms_norm_forward_vec8_kernel<1><<<N_rows, 256, shared_bytes, stream>>>(
             x, gamma, y, saved_rsqrt, saved_normed, N_rows, D, eps);
     } else if (aligned16 && D <= 4096) {
@@ -181,7 +241,7 @@ void rms_norm_fused_kernel_forward(
 
 // =============================================================================
 // Fused Residual Add + RMSNorm — Forward
-//   x_inout[i] = __hadd(x_inout[i], residual_add[i])
+//   x_inout[i] = act_add(x_inout[i], residual_add[i])
 //   y[i]       = rms_norm(x_inout)[i] * gamma[col]
 // Bit-identical to elementwise_add_fp16 + rms_norm_fused_kernel_forward, while
 // saving 1 kernel launch and 2 full HBM passes over [B*S, D] per sublayer!
@@ -192,7 +252,7 @@ __global__ void fused_add_rms_norm_forward_vec8_kernel(
     const act_t* __restrict__ residual_add,
     const act_t* __restrict__ gamma,
     act_t* __restrict__ y,
-    act_t* __restrict__ saved_rsqrt,
+    float* __restrict__ saved_rsqrt,
     act_t* __restrict__ saved_normed,
     int N_rows, int D, float eps)
 {
@@ -234,7 +294,7 @@ __global__ void fused_add_rms_norm_forward_vec8_kernel(
 
     float total_sq = block_reduce_sum(sum_sq, smean, tid);
     float rsqrt    = rsqrtf(total_sq / (float)D + eps);
-    if (tid == 0) saved_rsqrt[row] = float2act(rsqrt);
+    if (tid == 0) saved_rsqrt[row] = rsqrt;
 
     #pragma unroll
     for (int m = 0; m < MAX_VEC; m++) {
@@ -262,7 +322,7 @@ __global__ void fused_add_rms_norm_forward_scalar_kernel(
     const act_t* __restrict__ residual_add,
     const act_t* __restrict__ gamma,
     act_t* __restrict__ y,
-    act_t* __restrict__ saved_rsqrt,
+    float* __restrict__ saved_rsqrt,
     act_t* __restrict__ saved_normed,
     int N_rows, int D, float eps)
 {
@@ -287,7 +347,7 @@ __global__ void fused_add_rms_norm_forward_scalar_kernel(
     float total_sq = block_reduce_sum(sum_sq, smean, tid);
     float rsqrt    = rsqrtf(total_sq / (float)D + eps);
 
-    if (tid == 0) saved_rsqrt[row] = float2act(rsqrt);
+    if (tid == 0) saved_rsqrt[row] = rsqrt;
 
     for (int i = tid; i < D; i += blockDim.x) {
         float v = act2float(x_row[i]);
@@ -300,7 +360,7 @@ __global__ void fused_add_rms_norm_forward_scalar_kernel(
 
 void fused_add_rms_norm_kernel_forward(
     act_t* x_inout, const act_t* residual_add, const act_t* gamma,
-    act_t* y, act_t* saved_rsqrt, act_t* saved_normed,
+    act_t* y, float* saved_rsqrt, act_t* saved_normed,
     int B, int S, int D, float eps,
     cudaStream_t stream)
 {
@@ -325,13 +385,13 @@ void fused_add_rms_norm_kernel_forward(
 
 // =============================================================================
 // RMSNorm Fused — Backward (Zero-Allocation Deterministic 2-Stage Reduction,
-//                           with optional Fused Residual Gradient Add)
+//                           with Warp-Packed D=64 Fast Path & Fused Residual Add)
 // =============================================================================
 template<bool ADD_RESIDUAL, bool ACCUM_DGAMMA>
 __global__ void rms_norm_backward_single_row_kernel(
     const act_t* __restrict__ dy,
     const act_t* __restrict__ gamma,
-    const act_t* __restrict__ saved_rsqrt,
+    const float* __restrict__ saved_rsqrt,
     const act_t* __restrict__ saved_normed,
     act_t* __restrict__ dx,
     act_t* __restrict__ dgamma,
@@ -346,7 +406,7 @@ __global__ void rms_norm_backward_single_row_kernel(
                  * act2float(saved_normed[i]);
     }
     float mean_dyn = block_reduce_sum(sum_dyn, shared, tid) / (float)D;
-    float rsqrt    = act2float(saved_rsqrt[0]);
+    float rsqrt    = saved_rsqrt[0];
 
     for (int i = tid; i < D; i += blockDim.x) {
         float dy_v = act2float(dy[i]);
@@ -360,12 +420,103 @@ __global__ void rms_norm_backward_single_row_kernel(
     }
 }
 
-// Vectorized 128-bit uint4 Stage 1 for D <= 2048 & D % 8 == 0 (covers D=1280 with 1 uint4/thread!)
+// Warp-packed 128-bit uint4 Stage 1 for QK-Norm (D == 64): 8 threads/row = 32 rows/block.
+// Zero __syncthreads() in row loop; 1 deterministic shared-memory fold for partial_dgamma.
+template<bool ADD_RESIDUAL>
+__global__ void rms_norm_backward_stage1_d64_kernel(
+    const act_t* __restrict__ dy,
+    const act_t* __restrict__ gamma,
+    const float* __restrict__ saved_rsqrt,
+    const act_t* __restrict__ saved_normed,
+    act_t* __restrict__ dx,
+    float* __restrict__ partial_dgamma,
+    int N_rows)
+{
+    const int tid   = threadIdx.x;
+    const int bid   = blockIdx.x;
+    const int lane8 = tid & 7;
+    const int grp   = tid >> 3; // 0..31 row-groups per 256-thread block
+
+    float g_reg[8];
+    float dg_acc[8];
+    {
+        uint4 gp = __ldg(&reinterpret_cast<const uint4*>(gamma)[lane8]);
+        const act_t* gh = reinterpret_cast<const act_t*>(&gp);
+        #pragma unroll
+        for (int k = 0; k < 8; k++) {
+            g_reg[k]  = act2float(gh[k]);
+            dg_acc[k] = 0.0f;
+        }
+    }
+
+    const int stride = gridDim.x * 32;
+    for (int base_row = bid * 32; base_row < N_rows; base_row += stride) {
+        const int row = base_row + grp;
+        float dy_reg[8];
+        float n_reg[8];
+        float sum_dyn = 0.0f;
+
+        if (row < N_rows) {
+            const uint4* dy_v8 = reinterpret_cast<const uint4*>(dy + (size_t)row * 64);
+            const uint4* n_v8  = reinterpret_cast<const uint4*>(saved_normed + (size_t)row * 64);
+            uint4 dyp = __ldg(&dy_v8[lane8]);
+            uint4 np  = __ldg(&n_v8[lane8]);
+            const act_t* dyh = reinterpret_cast<const act_t*>(&dyp);
+            const act_t* nh  = reinterpret_cast<const act_t*>(&np);
+            #pragma unroll
+            for (int k = 0; k < 8; k++) {
+                float dy_v = act2float(dyh[k]);
+                float n_v  = act2float(nh[k]);
+                dy_reg[k]  = dy_v;
+                n_reg[k]   = n_v;
+                sum_dyn   += dy_v * g_reg[k] * n_v;
+                dg_acc[k] += dy_v * n_v;
+            }
+        }
+
+        // All 32 lanes in each warp participate unconditionally
+        sum_dyn += __shfl_xor_sync(0xffffffffu, sum_dyn, 4);
+        sum_dyn += __shfl_xor_sync(0xffffffffu, sum_dyn, 2);
+        sum_dyn += __shfl_xor_sync(0xffffffffu, sum_dyn, 1);
+
+        if (row < N_rows) {
+            float mean_dyn = sum_dyn * (1.0f / 64.0f);
+            float rsqrt    = saved_rsqrt[row];
+            uint4* dx_v8   = reinterpret_cast<uint4*>(dx + (size_t)row * 64);
+            uint4 out_p;
+            if (ADD_RESIDUAL) out_p = dx_v8[lane8];
+            act_t* out_h = reinterpret_cast<act_t*>(&out_p);
+            #pragma unroll
+            for (int k = 0; k < 8; k++) {
+                act_t dxh = float2act((dy_reg[k] * g_reg[k] - n_reg[k] * mean_dyn) * rsqrt);
+                out_h[k] = ADD_RESIDUAL ? act_add(out_h[k], dxh) : dxh;
+            }
+            dx_v8[lane8] = out_p;
+        }
+    }
+
+    // Deterministic fold of 32 row-groups' dg_acc into partial_dgamma[bid, 0..63]
+    __shared__ float sm_dg[32][65];
+    #pragma unroll
+    for (int k = 0; k < 8; k++) {
+        sm_dg[grp][(lane8 << 3) + k] = dg_acc[k];
+    }
+    __syncthreads();
+
+    if (tid < 64) {
+        float acc = 0.0f;
+        #pragma unroll
+        for (int r = 0; r < 32; r++) acc += sm_dg[r][tid];
+        partial_dgamma[(size_t)bid * 64 + tid] = acc;
+    }
+}
+
+// Vectorized 128-bit uint4 Stage 1 for D <= 2048 & D % 8 == 0 (covers D=2048 with 1 uint4/thread!)
 template<bool ADD_RESIDUAL>
 __global__ void rms_norm_backward_stage1_vec8_kernel(
     const act_t* __restrict__ dy,
     const act_t* __restrict__ gamma,
-    const act_t* __restrict__ saved_rsqrt,
+    const float* __restrict__ saved_rsqrt,
     const act_t* __restrict__ saved_normed,
     act_t* __restrict__ dx,
     float* __restrict__ partial_dgamma,
@@ -414,7 +565,7 @@ __global__ void rms_norm_backward_stage1_vec8_kernel(
         }
 
         float mean_dyn = block_reduce_sum(sum_dyn, shared, tid) / (float)D;
-        float rsqrt    = act2float(saved_rsqrt[row]);
+        float rsqrt    = saved_rsqrt[row];
 
         if (tid < vec_D) {
             uint4 out_p;
@@ -440,7 +591,7 @@ template<int MAX_COLS, bool ADD_RESIDUAL>
 __global__ void rms_norm_backward_stage1_reg_kernel(
     const act_t* __restrict__ dy,
     const act_t* __restrict__ gamma,
-    const act_t* __restrict__ saved_rsqrt,
+    const float* __restrict__ saved_rsqrt,
     const act_t* __restrict__ saved_normed,
     act_t* __restrict__ dx,
     float* __restrict__ partial_dgamma,
@@ -482,7 +633,7 @@ __global__ void rms_norm_backward_stage1_reg_kernel(
         }
 
         float mean_dyn = block_reduce_sum(sum_dyn, shared, tid) / (float)D;
-        float rsqrt    = act2float(saved_rsqrt[row]);
+        float rsqrt    = saved_rsqrt[row];
 
         #pragma unroll
         for (int k = 0; k < MAX_COLS; k++) {
@@ -508,7 +659,7 @@ template<bool ADD_RESIDUAL>
 __global__ void rms_norm_backward_stage1_large_kernel(
     const act_t* __restrict__ dy,
     const act_t* __restrict__ gamma,
-    const act_t* __restrict__ saved_rsqrt,
+    const float* __restrict__ saved_rsqrt,
     const act_t* __restrict__ saved_normed,
     act_t* __restrict__ dx,
     float* __restrict__ partial_dgamma,
@@ -537,7 +688,7 @@ __global__ void rms_norm_backward_stage1_large_kernel(
             out_row[col] += dy_v * n_v;
         }
         float mean_dyn = block_reduce_sum(sum_dyn, shared, tid) / (float)D;
-        float rsqrt    = act2float(saved_rsqrt[row]);
+        float rsqrt    = saved_rsqrt[row];
 
         for (int col = tid; col < D; col += blockDim.x) {
             float dyg  = act2float(dy_row[col]) * act2float(gamma[col]);
@@ -578,7 +729,7 @@ __global__ void rms_norm_backward_stage2_kernel(
 template<bool ADD_RESIDUAL>
 static inline void launch_rms_norm_backward_impl(
     const act_t* dy, const act_t* gamma,
-    const act_t* saved_rsqrt, const act_t* saved_normed,
+    const float* saved_rsqrt, const act_t* saved_normed,
     act_t* dx, act_t* dgamma,
     int B, int S, int D, float eps,
     cudaStream_t stream,
@@ -605,17 +756,39 @@ static inline void launch_rms_norm_backward_impl(
         return;
     }
 
+    const bool aligned16 = ((D % 8) == 0) &&
+        ((((uintptr_t)dy | (uintptr_t)gamma | (uintptr_t)saved_normed | (uintptr_t)dx) & 15) == 0);
+
     int sm = cuda::ctx.sm_count > 0 ? cuda::ctx.sm_count : 80;
     int target_blocks = sm * 2;
     if (target_blocks < 32)  target_blocks = 32;
     if (target_blocks > 256) target_blocks = 256;
-    const int num_row_blocks = (N_rows < target_blocks) ? N_rows : target_blocks;
 
+    int num_row_blocks = 0;
+    if (aligned16 && D == 64) {
+        const int max_d64_blocks = (N_rows + 31) / 32;
+        num_row_blocks = (max_d64_blocks < target_blocks) ? max_d64_blocks : target_blocks;
+        if (num_row_blocks < 1) num_row_blocks = 1;
+        float* partial_dgamma = cuda::ctx.get_rmsnorm_bwd_scratch(
+            (size_t)num_row_blocks * (size_t)D);
+        rms_norm_backward_stage1_d64_kernel<ADD_RESIDUAL><<<num_row_blocks, 256, 0, stream>>>(
+            dy, gamma, saved_rsqrt, saved_normed, dx, partial_dgamma, N_rows);
+
+        const int reduce_grid = (D + 31) / 32;
+        const dim3 reduce_block(32, 8);
+        if (accum_dgamma) {
+            rms_norm_backward_stage2_kernel<true><<<reduce_grid, reduce_block, 0, stream>>>(
+                partial_dgamma, dgamma, num_row_blocks, D);
+        } else {
+            rms_norm_backward_stage2_kernel<false><<<reduce_grid, reduce_block, 0, stream>>>(
+                partial_dgamma, dgamma, num_row_blocks, D);
+        }
+        return;
+    }
+
+    num_row_blocks = (N_rows < target_blocks) ? N_rows : target_blocks;
     float* partial_dgamma = cuda::ctx.get_rmsnorm_bwd_scratch(
         (size_t)num_row_blocks * (size_t)D);
-
-    const bool aligned16 = ((D % 8) == 0) &&
-        ((((uintptr_t)dy | (uintptr_t)gamma | (uintptr_t)saved_normed | (uintptr_t)dx) & 15) == 0);
 
     if (aligned16 && D <= 2048) {
         rms_norm_backward_stage1_vec8_kernel<ADD_RESIDUAL><<<num_row_blocks, 256, shared_bytes, stream>>>(
@@ -644,7 +817,7 @@ static inline void launch_rms_norm_backward_impl(
 
 void rms_norm_fused_kernel_backward(
     const act_t* dy, const act_t* gamma,
-    const act_t* saved_rsqrt, const act_t* saved_normed,
+    const float* saved_rsqrt, const act_t* saved_normed,
     act_t* dx, act_t* dgamma,
     int B, int S, int D, float eps,
     cudaStream_t stream,
@@ -656,7 +829,7 @@ void rms_norm_fused_kernel_backward(
 
 void rms_norm_fused_kernel_backward_add(
     const act_t* dy, const act_t* gamma,
-    const act_t* saved_rsqrt, const act_t* saved_normed,
+    const float* saved_rsqrt, const act_t* saved_normed,
     act_t* dx_inout, act_t* dgamma,
     int B, int S, int D, float eps,
     cudaStream_t stream,
@@ -668,6 +841,8 @@ void rms_norm_fused_kernel_backward_add(
 
 // =============================================================================
 // RoPE Fused — Forward & Backward (in-place, vectorized uint4 + float4 __ldg)
+// 64-bit indexing prevents int32 overflow at 128K context; pos is clamped to
+// [0, max_pos - 1] when max_pos > 0 (and always >= 0) to avoid OOB table reads.
 // =============================================================================
 template<bool BACKWARD>
 __global__ void rope_vec8_kernel(
@@ -675,20 +850,22 @@ __global__ void rope_vec8_kernel(
     const float* __restrict__ cos_table,
     const float* __restrict__ sin_table,
     const int*   __restrict__ pos_ids,
-    int total_vec8, int S, int num_heads, int vec8_per_head, int half_dim, int offset)
+    size_t total_vec8, int S, int num_heads, int vec8_per_head,
+    int half_dim, int offset, int max_pos)
 {
-    int vid = blockIdx.x * blockDim.x + threadIdx.x;
+    size_t vid = (size_t)blockIdx.x * blockDim.x + threadIdx.x;
     if (vid >= total_vec8) return;
 
-    // vid indexes 8-half (4-pair) chunks across [B, S, num_heads, vec8_per_head]
-    int pair4 = vid % vec8_per_head;
-    int tmp   = vid / vec8_per_head;
-    // head index = tmp % num_heads (not needed separately for cos/sin table!)
-    int bs    = tmp / num_heads;
-    int s     = bs % S;
-    int pos   = pos_ids ? __ldg(&pos_ids[bs]) : (s + offset);
+    // vid indexes 8-act (4-pair) chunks across [B, S, num_heads, vec8_per_head]
+    int    pair4 = (int)(vid % (size_t)vec8_per_head);
+    size_t tmp   = vid / (size_t)vec8_per_head;
+    size_t bs    = tmp / (size_t)num_heads;
+    int    s     = (int)(bs % (size_t)S);
+    int    pos   = pos_ids ? __ldg(&pos_ids[bs]) : (s + offset);
+    if (pos < 0) pos = 0;
+    if (max_pos > 0 && pos >= max_pos) pos = max_pos - 1;
 
-    const int table_idx4 = (pos * half_dim >> 2) + pair4;
+    const size_t table_idx4 = (((size_t)pos * (size_t)half_dim) >> 2) + (size_t)pair4;
     float4 c4 = __ldg(&reinterpret_cast<const float4*>(cos_table)[table_idx4]);
     float4 s4 = __ldg(&reinterpret_cast<const float4*>(sin_table)[table_idx4]);
     if (BACKWARD) {
@@ -716,54 +893,58 @@ __global__ void rope_scalar_kernel(
     const float* __restrict__ cos_table,
     const float* __restrict__ sin_table,
     const int*   __restrict__ pos_ids,
-    int B, int S, int num_heads, int d_head, int offset)
+    size_t total, int S, int num_heads, int d_head, int offset, int max_pos)
 {
-    int idx = blockIdx.x * blockDim.x + threadIdx.x;
-    int half_dim = d_head / 2;
-    int total = B * S * num_heads * half_dim;
+    size_t idx = (size_t)blockIdx.x * blockDim.x + threadIdx.x;
     if (idx >= total) return;
 
-    int j   = idx % half_dim;
-    int tmp = idx / half_dim;
-    int h   = tmp % num_heads;
-    int bs  = tmp / num_heads;
-    int s   = bs % S;
-    int b   = bs / S;
+    int    half_dim = d_head / 2;
+    int    j        = (int)(idx % (size_t)half_dim);
+    size_t tmp      = idx / (size_t)half_dim;
+    int    h        = (int)(tmp % (size_t)num_heads);
+    size_t bs       = tmp / (size_t)num_heads;
+    int    s        = (int)(bs % (size_t)S);
 
     int pos = pos_ids ? __ldg(&pos_ids[bs]) : (s + offset);
-    float cos_val = __ldg(&cos_table[pos * half_dim + j]);
-    float sin_val = __ldg(&sin_table[pos * half_dim + j]);
+    if (pos < 0) pos = 0;
+    if (max_pos > 0 && pos >= max_pos) pos = max_pos - 1;
+
+    const size_t table_idx = (size_t)pos * (size_t)half_dim + (size_t)j;
+    float cos_val = __ldg(&cos_table[table_idx]);
+    float sin_val = __ldg(&sin_table[table_idx]);
     if (BACKWARD) sin_val = -sin_val;
 
-    size_t base = ((size_t)b * S * num_heads + (size_t)s * num_heads + h) * d_head;
-    float x0 = act2float(x[base + j * 2]);
-    float x1 = act2float(x[base + j * 2 + 1]);
+    size_t base = (bs * (size_t)num_heads + (size_t)h) * (size_t)d_head;
+    float x0 = act2float(x[base + (size_t)j * 2]);
+    float x1 = act2float(x[base + (size_t)j * 2 + 1]);
 
-    x[base + j * 2]     = float2act(x0 * cos_val - x1 * sin_val);
-    x[base + j * 2 + 1] = float2act(x0 * sin_val + x1 * cos_val);
+    x[base + (size_t)j * 2]     = float2act(x0 * cos_val - x1 * sin_val);
+    x[base + (size_t)j * 2 + 1] = float2act(x0 * sin_val + x1 * cos_val);
 }
 
 void rope_fused_forward(
     act_t* x, const float* cos_table, const float* sin_table,
     int B, int S, int num_heads, int d_head, int offset,
     cudaStream_t stream,
-    const int* pos_ids)
+    const int* pos_ids,
+    int max_pos)
 {
     if (B <= 0 || S <= 0 || num_heads <= 0 || d_head <= 0) return;
     int half_dim = d_head / 2;
     int block = 256;
     if ((d_head % 8 == 0) &&
         ((((uintptr_t)x | (uintptr_t)cos_table | (uintptr_t)sin_table) & 15) == 0)) {
-        int vec8_per_head = d_head >> 3;
-        int total_vec8    = B * S * num_heads * vec8_per_head;
-        int grid          = (total_vec8 + block - 1) / block;
+        int    vec8_per_head = d_head >> 3;
+        size_t total_vec8    = (size_t)B * (size_t)S * (size_t)num_heads * (size_t)vec8_per_head;
+        int    grid          = (int)((total_vec8 + block - 1) / block);
         rope_vec8_kernel<false><<<grid, block, 0, stream>>>(
-            x, cos_table, sin_table, pos_ids, total_vec8, S, num_heads, vec8_per_head, half_dim, offset);
+            x, cos_table, sin_table, pos_ids, total_vec8, S, num_heads,
+            vec8_per_head, half_dim, offset, max_pos);
     } else {
-        int total = B * S * num_heads * half_dim;
-        int grid  = (total + block - 1) / block;
+        size_t total = (size_t)B * (size_t)S * (size_t)num_heads * (size_t)half_dim;
+        int    grid  = (int)((total + block - 1) / block);
         rope_scalar_kernel<false><<<grid, block, 0, stream>>>(
-            x, cos_table, sin_table, pos_ids, B, S, num_heads, d_head, offset);
+            x, cos_table, sin_table, pos_ids, total, S, num_heads, d_head, offset, max_pos);
     }
 }
 
@@ -771,23 +952,25 @@ void rope_fused_backward(
     act_t* dx, const float* cos_table, const float* sin_table,
     int B, int S, int num_heads, int d_head, int offset,
     cudaStream_t stream,
-    const int* pos_ids)
+    const int* pos_ids,
+    int max_pos)
 {
     if (B <= 0 || S <= 0 || num_heads <= 0 || d_head <= 0) return;
     int half_dim = d_head / 2;
     int block = 256;
     if ((d_head % 8 == 0) &&
         ((((uintptr_t)dx | (uintptr_t)cos_table | (uintptr_t)sin_table) & 15) == 0)) {
-        int vec8_per_head = d_head >> 3;
-        int total_vec8    = B * S * num_heads * vec8_per_head;
-        int grid          = (total_vec8 + block - 1) / block;
+        int    vec8_per_head = d_head >> 3;
+        size_t total_vec8    = (size_t)B * (size_t)S * (size_t)num_heads * (size_t)vec8_per_head;
+        int    grid          = (int)((total_vec8 + block - 1) / block);
         rope_vec8_kernel<true><<<grid, block, 0, stream>>>(
-            dx, cos_table, sin_table, pos_ids, total_vec8, S, num_heads, vec8_per_head, half_dim, offset);
+            dx, cos_table, sin_table, pos_ids, total_vec8, S, num_heads,
+            vec8_per_head, half_dim, offset, max_pos);
     } else {
-        int total = B * S * num_heads * half_dim;
-        int grid  = (total + block - 1) / block;
+        size_t total = (size_t)B * (size_t)S * (size_t)num_heads * (size_t)half_dim;
+        int    grid  = (int)((total + block - 1) / block);
         rope_scalar_kernel<true><<<grid, block, 0, stream>>>(
-            dx, cos_table, sin_table, pos_ids, B, S, num_heads, d_head, offset);
+            dx, cos_table, sin_table, pos_ids, total, S, num_heads, d_head, offset, max_pos);
     }
 }
 
@@ -798,17 +981,17 @@ void rope_fused_backward(
 __global__ void transpose_0213_vec8_kernel(
     const uint4* __restrict__ src_v8,
     uint4*       __restrict__ dst_v8,
-    int total_v8, int d1, int d2, int v8_d3)
+    size_t total_v8, int d1, int d2, int v8_d3)
 {
-    int idx = blockIdx.x * blockDim.x + threadIdx.x;
+    size_t idx = (size_t)blockIdx.x * blockDim.x + threadIdx.x;
     if (idx >= total_v8) return;
 
-    int c3  = idx % v8_d3;
-    int tmp = idx / v8_d3;
-    int i2  = tmp % d2;
-    int t2  = tmp / d2;
-    int i1  = t2 % d1;
-    int i0  = t2 / d1;
+    int    c3  = (int)(idx % (size_t)v8_d3);
+    size_t tmp = idx / (size_t)v8_d3;
+    int    i2  = (int)(tmp % (size_t)d2);
+    size_t t2  = tmp / (size_t)d2;
+    int    i1  = (int)(t2 % (size_t)d1);
+    int    i0  = (int)(t2 / (size_t)d1);
 
     size_t dst_idx = (((size_t)i0 * d2 + i2) * d1 + i1) * v8_d3 + c3;
     dst_v8[dst_idx] = __ldg(&src_v8[idx]);
@@ -842,9 +1025,9 @@ void transpose_0213_fp16(
     if (total == 0) return;
     int block = 256;
     if ((d3 % 8 == 0) && ((((uintptr_t)src | (uintptr_t)dst) & 15) == 0)) {
-        int v8_d3    = d3 >> 3;
-        int total_v8 = d0 * d1 * d2 * v8_d3;
-        int grid     = (total_v8 + block - 1) / block;
+        int    v8_d3    = d3 >> 3;
+        size_t total_v8 = (size_t)d0 * (size_t)d1 * (size_t)d2 * (size_t)v8_d3;
+        int    grid     = (int)((total_v8 + block - 1) / block);
         transpose_0213_vec8_kernel<<<grid, block, 0, stream>>>(
             reinterpret_cast<const uint4*>(src),
             reinterpret_cast<uint4*>(dst),
@@ -1045,137 +1228,18 @@ void swiglu_fused_backward(
 }
 
 // =============================================================================
-// Cross-Entropy Fused — Legacy Separate Forward & Backward (kept for API compat)
-// =============================================================================
-__global__ void cross_entropy_forward_kernel(
-    const act_t* __restrict__ logits,
-    const int* __restrict__ targets,
-    const float* __restrict__ mask,
-    float* __restrict__ loss_out,
-    int B, int S, int V)
-{
-    int bid = blockIdx.x;
-    if (bid >= B * S) return;
-
-    extern __shared__ float shared[];
-    float* smax = shared;
-    float* ssum = shared + blockDim.x;
-    int tid = threadIdx.x;
-
-    const act_t* row = logits + (size_t)bid * V;
-    int tgt = targets[bid];
-    float m = mask[bid];
-
-    float max_val = -1e30f;
-    for (int i = tid; i < V; i += blockDim.x) {
-        float v = act2float(row[i]);
-        if (v > max_val) max_val = v;
-    }
-    smax[tid] = max_val;
-    __syncthreads();
-    for (int s = blockDim.x / 2; s > 0; s >>= 1) {
-        if (tid < s) { if (smax[tid + s] > smax[tid]) smax[tid] = smax[tid + s]; }
-        __syncthreads();
-    }
-    max_val = smax[0];
-    __syncthreads();
-
-    float sum_exp = 0.0f;
-    for (int i = tid; i < V; i += blockDim.x) {
-        sum_exp += expf(act2float(row[i]) - max_val);
-    }
-    ssum[tid] = sum_exp;
-    __syncthreads();
-    for (int s = blockDim.x / 2; s > 0; s >>= 1) {
-        if (tid < s) ssum[tid] += ssum[tid + s];
-        __syncthreads();
-    }
-    float log_sum = logf(ssum[0]);
-
-    if (tid == 0) {
-        if (m > 0.0f && tgt >= 0 && tgt < V) {
-            float target_logit = act2float(row[tgt]);
-            loss_out[bid] = -(target_logit - max_val - log_sum) * m;
-        } else {
-            loss_out[bid] = 0.0f;
-        }
-    }
-}
-
-void cross_entropy_fused_forward(
-    const act_t* logits, const int* targets, const float* mask,
-    float* loss_out, int B, int S, int V,
-    cudaStream_t stream)
-{
-    int N = B * S;
-    size_t shared_bytes = 256 * 2 * sizeof(float);
-    cross_entropy_forward_kernel<<<N, 256, shared_bytes, stream>>>(
-        logits, targets, mask, loss_out, B, S, V);
-}
-
-__global__ void cross_entropy_backward_kernel(
-    const act_t* __restrict__ logits,
-    const int* __restrict__ targets,
-    const float* __restrict__ mask,
-    act_t* __restrict__ d_logits,
-    int B, int S, int V, float inv_n)
-{
-    int bid = blockIdx.x;
-    if (bid >= B * S) return;
-
-    extern __shared__ float sm[];
-    int tid = threadIdx.x;
-
-    const act_t* row  = logits   + (size_t)bid * V;
-    act_t*       drow = d_logits + (size_t)bid * V;
-    int   tgt = targets[bid];
-    float m   = mask[bid];
-
-    float local_max = -1e30f;
-    for (int j = tid; j < V; j += blockDim.x) {
-        float v = act2float(row[j]);
-        if (v > local_max) local_max = v;
-    }
-    sm[tid] = local_max; __syncthreads();
-    for (int s = blockDim.x/2; s > 0; s >>= 1) {
-        if (tid < s && sm[tid+s] > sm[tid]) sm[tid] = sm[tid+s];
-        __syncthreads();
-    }
-    float max_val = sm[0]; __syncthreads();
-
-    float local_sum = 0.0f;
-    for (int j = tid; j < V; j += blockDim.x)
-        local_sum += expf(act2float(row[j]) - max_val);
-    sm[tid] = local_sum; __syncthreads();
-    for (int s = blockDim.x/2; s > 0; s >>= 1) {
-        if (tid < s) sm[tid] += sm[tid+s];
-        __syncthreads();
-    }
-    float sum_exp = sm[0];
-
-    for (int j = tid; j < V; j += blockDim.x) {
-        float prob = expf(act2float(row[j]) - max_val) / sum_exp;
-        float grad = (prob - (j == tgt ? 1.0f : 0.0f)) * m * inv_n;
-        drow[j] = float2act(grad);
-    }
-}
-
-void cross_entropy_fused_backward(
-    const act_t* logits, const int* targets, const float* mask,
-    act_t* d_logits, int B, int S, int V,
-    cudaStream_t stream)
-{
-    int N = B * S;
-    float inv_n = 1.0f / (float)N;
-    size_t shared_bytes = 256 * sizeof(float);
-    cross_entropy_backward_kernel<<<N, 256, shared_bytes, stream>>>(
-        logits, targets, mask, d_logits, B, S, V, inv_n);
-}
-
-// =============================================================================
-// AdamW Fused Update (Host-precomputed bias correction -> 0 GPU powf calls,
+// AdamW Fused Update (Host-precomputed FP64 bias correction -> 0 GPU powf calls,
 //                     Vectorized float4 + uint2)
+// Note: Production training uses multi_tensor_adamw_launch which performs an
+// atomic all-tensor GPU skip on any NaN/Inf. Standalone adamw_fused_update
+// skips non-finite elements individually as a defensive guard.
 // =============================================================================
+static inline float compute_inv_bias_corr(float beta, int eff_step) {
+    double b = (double)beta;
+    if (b <= 0.0 || b >= 1.0) return 1.0f;
+    double denom = 1.0 - std::pow(b, (double)eff_step);
+    return (denom > 1e-12) ? (float)(1.0 / denom) : 1.0f;
+}
 __global__ void adamw_fused_vec4_kernel(
     act_t* __restrict__ param,
     float*  __restrict__ master_param,
@@ -1285,8 +1349,8 @@ void adamw_fused_update(
 {
     if (numel == 0) return;
     int eff_step  = step > 0 ? step : 1;
-    float inv_bc1 = 1.0f / (1.0f - std::pow(beta1, (float)eff_step));
-    float inv_bc2 = 1.0f / (1.0f - std::pow(beta2, (float)eff_step));
+    float inv_bc1 = compute_inv_bias_corr(beta1, eff_step);
+    float inv_bc2 = compute_inv_bias_corr(beta2, eff_step);
     float wd_decay = lr * wd;
 
     int block = 256;
@@ -1433,7 +1497,7 @@ __global__ void multi_tensor_adamw_kernel(
     __shared__ float s_grad_scale;
     if (threadIdx.x == 0) {
         bool bad = false;
-        if (d_nan_inf && (d_nan_inf[0] + d_nan_inf[1]) > 0u) bad = true;
+        if (d_nan_inf && (d_nan_inf[0] > 0u || d_nan_inf[1] > 0u)) bad = true;
         float norm_sq = d_norm_sq ? d_norm_sq[0] : 0.0f;
         if (!isfinite(norm_sq)) bad = true;
         if (bad) {
@@ -1553,8 +1617,8 @@ void multi_tensor_adamw_launch(
 {
     if (num_chunks <= 0) return;
     int eff_step  = step > 0 ? step : 1;
-    float inv_bc1 = 1.0f / (1.0f - std::pow(beta1, (float)eff_step));
-    float inv_bc2 = 1.0f / (1.0f - std::pow(beta2, (float)eff_step));
+    float inv_bc1 = compute_inv_bias_corr(beta1, eff_step);
+    float inv_bc2 = compute_inv_bias_corr(beta2, eff_step);
 
     multi_tensor_adamw_kernel<<<num_chunks, 256, 0, stream>>>(
         d_metas, d_chunks, num_chunks,
@@ -1734,7 +1798,11 @@ void elementwise_sqrt_fp16(const act_t* in, act_t* out, size_t n, cudaStream_t s
 
 // =============================================================================
 // Embedding gather (Warp-per-token vectorized uint4 coalesced loads/stores)
+// Out-of-bounds token IDs (< 0 or >= V) zero-fill the output row (matching
+// embed_scatter_add skipping OOB grads) and emit a one-time diagnostic warning.
 // =============================================================================
+static __device__ unsigned int g_embed_oob_warned = 0u;
+
 __global__ void embedding_gather_vec8_kernel(
     const act_t* __restrict__ embed,
     const int*    __restrict__ ids,
@@ -1746,12 +1814,22 @@ __global__ void embedding_gather_vec8_kernel(
     if (tok_idx >= N) return;
 
     int token_id = __ldg(&ids[tok_idx]);
-    if (token_id < 0 || token_id >= V) token_id = 0;
+    uint4*    dst_v8 = reinterpret_cast<uint4*>(out + (size_t)tok_idx * D);
+    const int vec_D  = D >> 3;
+
+    if (token_id < 0 || token_id >= V) {
+        if (lane == 0 && atomicCAS(&g_embed_oob_warned, 0u, 1u) == 0u) {
+            printf("[WARN] embedding_gather OOB token_id=%d (vocab V=%d) — zero-filling row (logged once)\n",
+                   token_id, V);
+        }
+        const uint4 z = make_uint4(0u, 0u, 0u, 0u);
+        for (int v = lane; v < vec_D; v += 32) {
+            dst_v8[v] = z;
+        }
+        return;
+    }
 
     const uint4* src_v8 = reinterpret_cast<const uint4*>(embed + (size_t)token_id * D);
-    uint4*       dst_v8 = reinterpret_cast<uint4*>(out   + (size_t)tok_idx  * D);
-    const int    vec_D  = D >> 3;
-
     for (int v = lane; v < vec_D; v += 32) {
         dst_v8[v] = __ldg(&src_v8[v]);
     }
@@ -1768,10 +1846,21 @@ __global__ void embedding_gather_warp_scalar_kernel(
     if (tok_idx >= N) return;
 
     int token_id = __ldg(&ids[tok_idx]);
-    if (token_id < 0 || token_id >= V) token_id = 0;
+    act_t* out_row = out + (size_t)tok_idx * D;
 
-    const act_t* row     = embed + (size_t)token_id * D;
-    act_t*       out_row = out   + (size_t)tok_idx  * D;
+    if (token_id < 0 || token_id >= V) {
+        if (lane == 0 && atomicCAS(&g_embed_oob_warned, 0u, 1u) == 0u) {
+            printf("[WARN] embedding_gather OOB token_id=%d (vocab V=%d) — zero-filling row (logged once)\n",
+                   token_id, V);
+        }
+        const act_t z = float2act(0.0f);
+        for (int d = lane; d < D; d += 32) {
+            out_row[d] = z;
+        }
+        return;
+    }
+
+    const act_t* row = embed + (size_t)token_id * D;
     for (int d = lane; d < D; d += 32) {
         out_row[d] = __ldg(&row[d]);
     }

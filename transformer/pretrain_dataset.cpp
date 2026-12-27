@@ -29,6 +29,7 @@ PretrainDataset::PretrainDataset(const PretrainDatasetConfig& cfg)
     // cfg_.seq_len, so the last (max_seq - 256) tokens of every sequence stayed
     // at their zero-initialised value and the model trained on runs of token 0.
     if (cfg_.seq_len == 0) cfg_.seq_len = cfg_.curriculum[0].seq_len;
+    seq_len_atomic_.store(cfg_.seq_len, std::memory_order_relaxed);
     for (uint32_t i = 0; i < cfg_.curriculum.size(); ++i) {
         if (cfg_.curriculum[i].seq_len == cfg_.seq_len) { stage_idx_ = i; break; }
     }
@@ -58,10 +59,12 @@ bool PretrainDataset::init() {
 bool PretrainDataset::advance_curriculum() {
     if (stage_idx_ + 1 >= cfg_.curriculum.size()) return false;
     ++stage_idx_;
-    cfg_.seq_len = cfg_.curriculum[stage_idx_].seq_len;
+    uint32_t new_seq = cfg_.curriculum[stage_idx_].seq_len;
+    cfg_.seq_len = new_seq;
+    seq_len_atomic_.store(new_seq, std::memory_order_release);
     std::cout << "[Dataset] Curriculum advanced to stage " << stage_idx_
               << " (" << cfg_.curriculum[stage_idx_].name << ")"
-              << " seq_len=" << cfg_.seq_len << "\n";
+              << " seq_len=" << new_seq << "\n";
     // Drop shards produced with the previous seq_len (they have a different
     // sample stride and must not be mixed into the new stage).
     active_shards_.clear();
@@ -72,9 +75,10 @@ bool PretrainDataset::advance_curriculum() {
     admitted_count_    = 0;
     leftover_shard_.reset();
     leftover_pos_ = 0;
-    // Refresh language sampling weights for the new phase
+    // Refresh language sampling weights for the new phase & wake prefetch thread
     update_lang_weights();
     rebuild_distribution();
+    flush_ready_shards();
     return true;
 }
 
@@ -96,6 +100,7 @@ bool PretrainDataset::next_batch(uint32_t* tokens_out, uint32_t n_samples) {
     // to a random byte offset in a random file and shuffles within the shard,
     // so no sample is privileged. The tokens_consumed_ counter only advances
     // for samples actually emitted, so the token budget stays exact.
+    const uint32_t cur_seq_len = seq_len_atomic_.load(std::memory_order_acquire);
     uint32_t filled = 0;
 
     auto refill_active = [&]() {
@@ -117,7 +122,7 @@ bool PretrainDataset::next_batch(uint32_t* tokens_out, uint32_t n_samples) {
                 ready_shards_.pop_front();
                 ring_cv_not_full_.notify_one();
             }
-            if (shard && shard->n_samples > 0 && shard->seq_len == cfg_.seq_len) {
+            if (shard && shard->n_samples > 0 && shard->seq_len == cur_seq_len) {
                 uint32_t start_pos = 0;
                 if (!initial_fill_done_) {
                     // First fill: fan the shards out evenly over their lifetime
@@ -153,14 +158,14 @@ bool PretrainDataset::next_batch(uint32_t* tokens_out, uint32_t n_samples) {
         if (rr >= active_shards_.size()) rr = 0;
 
         ActiveShard& as = active_shards_[rr];
-        const uint32_t* src = as.shard->tokens.data() + (size_t)as.pos * cfg_.seq_len;
-        uint32_t* dst = tokens_out + (size_t)filled * cfg_.seq_len;
-        memcpy(dst, src, cfg_.seq_len * sizeof(uint32_t));
+        const uint32_t* src = as.shard->tokens.data() + (size_t)as.pos * cur_seq_len;
+        uint32_t* dst = tokens_out + (size_t)filled * cur_seq_len;
+        memcpy(dst, src, cur_seq_len * sizeof(uint32_t));
         ++as.pos;
         ++filled;
         last_batch_lang_ = as.shard->lang;
-        delivered_[(size_t)last_batch_lang_] += cfg_.seq_len;
-        tokens_consumed_.fetch_add(cfg_.seq_len, std::memory_order_relaxed);
+        delivered_[(size_t)last_batch_lang_] += cur_seq_len;
+        tokens_consumed_.fetch_add(cur_seq_len, std::memory_order_relaxed);
 
         if (as.pos >= as.shard->n_samples) {
             // Shard exhausted: drop it. Do not advance rr (next shard shifts
@@ -193,6 +198,151 @@ static bool file_uses_separator(const std::string& path,
         if (line == sep) return true;
     }
     return false;
+}
+
+// Empirical UTF-8 bytes per vocab_10 (98,304) token for probing untagged files
+static double vocab10_bpt(Language l) {
+    switch (l) {
+        case Language::English:    return 3.643;
+        case Language::Japanese:   return 3.752;
+        case Language::Indonesian: return 4.168;
+        case Language::Korean:     return 3.426;
+        case Language::Chinese:    return 2.849;
+        case Language::Arabic:     return 3.244;
+        case Language::Code:
+        case Language::CodeTS:
+        case Language::CodeGo:
+        case Language::CodePy:     return 3.040;
+        case Language::Math:       return 3.562;
+        default:                   return 3.500;
+    }
+}
+
+static const char* ctx_tier_name(CtxTier t) {
+    switch (t) {
+        case CtxTier::T4K:   return "4K";
+        case CtxTier::T8K:   return "8K";
+        case CtxTier::T16K:  return "16K";
+        case CtxTier::T32K:  return "32K";
+        case CtxTier::T64K:  return "64K";
+        case CtxTier::T128K: return "128K";
+        default:             return "?";
+    }
+}
+
+static CtxTier detect_ctx_tier(const std::string& path, Language lang,
+                               bool doc_mode, const std::string& sep) {
+    std::string low = path;
+    std::transform(low.begin(), low.end(), low.begin(),
+                   [](unsigned char c){ return (char)std::tolower(c); });
+
+    // 1. Explicit filename / directory tier tags (highest priority)
+    if (low.find("_ctx128k") != std::string::npos ||
+        low.find("_128k") != std::string::npos ||
+        low.find("128k_natural") != std::string::npos ||
+        low.find("longctx") != std::string::npos ||
+        low.find("repos_topo") != std::string::npos) {
+        return CtxTier::T128K;
+    }
+    if (low.find("_ctx64k") != std::string::npos || low.find("_64k.") != std::string::npos) {
+        return CtxTier::T64K;
+    }
+    if (low.find("_ctx32k") != std::string::npos || low.find("_32k.") != std::string::npos) {
+        return CtxTier::T32K;
+    }
+    if (low.find("_ctx16k") != std::string::npos || low.find("_16k.") != std::string::npos) {
+        return CtxTier::T16K;
+    }
+    if (low.find("_ctx8k") != std::string::npos || low.find("_8k.") != std::string::npos) {
+        return CtxTier::T8K;
+    }
+    if (low.find("_ctx4k") != std::string::npos || low.find("_4k.") != std::string::npos) {
+        return CtxTier::T4K;
+    }
+
+    // 2. Empirical probe over first 4 MiB: estimate average document length in vocab_10 tokens
+    if (!doc_mode || sep.empty()) return CtxTier::T4K;
+    std::ifstream f(path);
+    if (!f) return CtxTier::T4K;
+    std::string line;
+    size_t bytes = 0, seps = 0;
+    while (bytes < (4u << 20) && std::getline(f, line)) {
+        bytes += line.size() + 1;
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        if (line == sep) ++seps;
+    }
+    if (bytes < 4096) return CtxTier::T4K;
+    double avg_bytes = (seps == 0) ? (double)bytes : ((double)bytes / (double)seps);
+    double avg_toks  = avg_bytes / vocab10_bpt(lang);
+    if (avg_toks <= 4096.0)  return CtxTier::T4K;
+    if (avg_toks <= 8192.0)  return CtxTier::T8K;
+    if (avg_toks <= 16384.0) return CtxTier::T16K;
+    if (avg_toks <= 32768.0) return CtxTier::T32K;
+    if (avg_toks <= 65536.0) return CtxTier::T64K;
+    return CtxTier::T128K;
+}
+
+// Industry-scale 6-phase x 6-tier progressive anti-forgetting curriculum weights
+// (Llama 3 / Qwen 2.5 / DeepSeek-V3 / Fu et al. ICML 2024):
+//   - Majority (50-65%) of tokens come from documents matching or exceeding the
+//     active context window (vital with intra-document causal masking doc_ids).
+//   - 35-50% multi-scale replay across shorter context tiers prevents catastrophic
+//     forgetting of short-context reasoning, coding, math, and crisp QA.
+//   - 5% look-ahead to the next tier pre-warms upcoming RoPE theta transitions.
+// Overridable via comma-separated env var TW_TIER_MIX_<4K|8K|16K|32K|64K|128K>
+// (e.g. TW_TIER_MIX_128K="0.10,0.05,0.10,0.10,0.15,0.50").
+static void target_ctx_tier_weights(uint32_t seq_len, float out[6]) {
+    const char* env_key = nullptr;
+    if (seq_len <= 4096) {
+        // Phase 1 (4K): 90% T4K + 10% T8K pre-warm
+        const float def[6] = {0.90f, 0.10f, 0.00f, 0.00f, 0.00f, 0.00f};
+        std::memcpy(out, def, sizeof(def));
+        env_key = "TW_TIER_MIX_4K";
+    } else if (seq_len <= 8192) {
+        // Phase 2 (8K): 60% T8K + 5% T16K + 35% T4K anti-forgetting replay
+        const float def[6] = {0.35f, 0.60f, 0.05f, 0.00f, 0.00f, 0.00f};
+        std::memcpy(out, def, sizeof(def));
+        env_key = "TW_TIER_MIX_8K";
+    } else if (seq_len <= 16384) {
+        // Phase 3 (16K): 50% T16K + 5% T32K + 25% T8K + 20% T4K replay
+        const float def[6] = {0.20f, 0.25f, 0.50f, 0.05f, 0.00f, 0.00f};
+        std::memcpy(out, def, sizeof(def));
+        env_key = "TW_TIER_MIX_16K";
+    } else if (seq_len <= 32768) {
+        // Phase 4 (32K): 45% T32K + 5% T64K + 20% T16K + 15% T8K + 15% T4K replay
+        const float def[6] = {0.15f, 0.15f, 0.20f, 0.45f, 0.05f, 0.00f};
+        std::memcpy(out, def, sizeof(def));
+        env_key = "TW_TIER_MIX_32K";
+    } else if (seq_len <= 65536) {
+        // Phase 5 (64K): 45% T64K + 5% T128K + 15% T32K + 15% T16K + 10% T8K + 10% T4K replay
+        const float def[6] = {0.10f, 0.10f, 0.15f, 0.15f, 0.45f, 0.05f};
+        std::memcpy(out, def, sizeof(def));
+        env_key = "TW_TIER_MIX_64K";
+    } else {
+        // Phase 6 (128K): 50% T128K + 15% T64K (65% >=64K) + 10% T32K + 10% T16K + 5% T8K + 10% T4K replay
+        const float def[6] = {0.10f, 0.05f, 0.10f, 0.10f, 0.15f, 0.50f};
+        std::memcpy(out, def, sizeof(def));
+        env_key = "TW_TIER_MIX_128K";
+    }
+
+    if (env_key) {
+        const char* v = std::getenv(env_key);
+        if (v && *v) {
+            float parsed[6] = {0};
+            std::stringstream ss(v);
+            std::string tok;
+            int idx = 0;
+            float sum = 0.0f;
+            while (idx < 6 && std::getline(ss, tok, ',')) {
+                parsed[idx] = std::max(0.0f, (float)std::atof(tok.c_str()));
+                sum += parsed[idx];
+                ++idx;
+            }
+            if (idx == 6 && sum > 0.0f) {
+                for (int i = 0; i < 6; ++i) out[i] = parsed[i] / sum;
+            }
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -318,17 +468,25 @@ void PretrainDataset::discover_files() {
                 continue;
             }
 
-            uint64_t byte_size = entry.file_size();
             ec.clear();
-            uint64_t resolved_size = fs::file_size(resolved, ec);
-            if (!ec) byte_size = resolved_size;
+            uint64_t byte_size = fs::file_size(resolved, ec);
+            if (ec) {
+                ec.clear();
+                byte_size = fs::file_size(entry.path(), ec);
+                if (ec) {
+                    broken_links.push_back(entry.path().string());
+                    continue;
+                }
+            }
 
             CorpusFile cf;
-            cf.path      = resolved_str;
-            cf.lang      = lang;
-            cf.weight    = weight;
-            cf.byte_size = byte_size;
-            cf.doc_mode  = file_uses_separator(resolved_str, cfg_.doc_separator);
+            cf.path       = resolved_str;
+            cf.lang       = lang;
+            cf.weight     = weight;
+            cf.byte_size  = byte_size;
+            cf.doc_mode   = file_uses_separator(resolved_str, cfg_.doc_separator);
+            cf.ctx_tier   = detect_ctx_tier(resolved_str, lang, cf.doc_mode, cfg_.doc_separator);
+            cf.is_longctx = ((uint8_t)cf.ctx_tier >= (uint8_t)CtxTier::T16K);
             files_.push_back(std::move(cf));
         }
     }
@@ -344,7 +502,8 @@ void PretrainDataset::discover_files() {
     std::cout << "\n";
     for (const auto& f : files_) {
         std::cout << "  " << f.path << "  (" << f.byte_size/1024/1024 << " MB, "
-                  << (f.doc_mode ? "doc-mode" : "line-mode") << ")\n";
+                  << (f.doc_mode ? "doc-mode" : "line-mode")
+                  << ", tier=" << ctx_tier_name(f.ctx_tier) << ")\n";
     }
     if (!broken_links.empty()) {
         std::cerr << "[Dataset] WARNING: " << broken_links.size()
@@ -385,23 +544,71 @@ void PretrainDataset::rebuild_distribution() {
     // still stay proportional to their size.
     //     w = lang_weight * (file_size / total_size_of_that_language)
     constexpr size_t kNumLangs = static_cast<size_t>(Language::Count);
+    constexpr size_t kNumTiers = static_cast<size_t>(CtxTier::Count);
     double lang_total[kNumLangs] = {0};
+    double tier_bytes[kNumLangs][kNumTiers] = {{0}};
     for (const auto& f : files_) {
         size_t li = (size_t)f.lang;
-        if (li < kNumLangs) lang_total[li] += (double)f.byte_size;
+        size_t ti = (size_t)f.ctx_tier;
+        if (li < kNumLangs && ti < kNumTiers) {
+            lang_total[li]     += (double)f.byte_size;
+            tier_bytes[li][ti] += (double)f.byte_size;
+        }
     }
+
+    // 6-tier progressive anti-forgetting curriculum mix for current seq_len
+    const uint32_t cur_seq = seq_len_atomic_.load(std::memory_order_acquire);
+    float target_tw[kNumTiers] = {0};
+    target_ctx_tier_weights(cur_seq, target_tw);
+
+    // Per-language effective tier shares: if a language bucket has 0 bytes in
+    // tier `t`, redistribute target_tw[t] to the nearest populated tier (preferring
+    // longer tier first so long-context attention budget never collapses downward).
+    float eff_tw[kNumLangs][kNumTiers] = {{0}};
+    for (size_t li = 0; li < kNumLangs; ++li) {
+        if (lang_total[li] <= 0.0) continue;
+        for (size_t t = 0; t < kNumTiers; ++t) {
+            if (target_tw[t] <= 0.0f) continue;
+            if (tier_bytes[li][t] > 0.0) {
+                eff_tw[li][t] += target_tw[t];
+            } else {
+                // Find nearest populated tier (prefer higher/longer on tie)
+                int best = -1;
+                for (int dist = 1; dist < (int)kNumTiers && best < 0; ++dist) {
+                    if ((int)t + dist < (int)kNumTiers && tier_bytes[li][t + dist] > 0.0) {
+                        best = (int)t + dist;
+                    } else if ((int)t - dist >= 0 && tier_bytes[li][t - dist] > 0.0) {
+                        best = (int)t - dist;
+                    }
+                }
+                if (best >= 0) eff_tw[li][best] += target_tw[t];
+            }
+        }
+        float sum = 0.0f;
+        for (size_t t = 0; t < kNumTiers; ++t) sum += eff_tw[li][t];
+        if (sum > 0.0f) {
+            for (size_t t = 0; t < kNumTiers; ++t) eff_tw[li][t] /= sum;
+        }
+    }
+
+    std::cout << "[Dataset] Context-tier mix at seq_len=" << cur_seq << " ("
+              << "4K=" << (int)(target_tw[0]*100+0.5f) << "% "
+              << "8K=" << (int)(target_tw[1]*100+0.5f) << "% "
+              << "16K=" << (int)(target_tw[2]*100+0.5f) << "% "
+              << "32K=" << (int)(target_tw[3]*100+0.5f) << "% "
+              << "64K=" << (int)(target_tw[4]*100+0.5f) << "% "
+              << "128K=" << (int)(target_tw[5]*100+0.5f) << "%)\n";
 
     std::vector<float> weights;
     weights.reserve(files_.size());
     for (const auto& f : files_) {
         size_t li = (size_t)f.lang;
-        double total = (li < kNumLangs) ? lang_total[li] : 0.0;
-        // A zero-byte file yields no samples; giving it weight would just
-        // burn prefetch cycles on empty shards. total==0 means every file of
-        // this language is empty, which lands in the same branch.
-        float w = (f.byte_size > 0 && total > 0.0)
-                ? f.weight * (float)((double)f.byte_size / total)
-                : 0.0f;
+        size_t ti = (size_t)f.ctx_tier;
+        double t_tot = (li < kNumLangs && ti < kNumTiers) ? tier_bytes[li][ti] : 0.0;
+        float w = 0.0f;
+        if (f.byte_size > 0 && t_tot > 0.0 && li < kNumLangs && ti < kNumTiers) {
+            w = f.weight * eff_tw[li][ti] * (float)((double)f.byte_size / t_tot);
+        }
         weights.push_back(w);
     }
     {
@@ -457,8 +664,8 @@ void PretrainDataset::prefetch_loop() {
 std::shared_ptr<Shard> PretrainDataset::load_shard() {
     if (files_.empty()) return nullptr;
 
-    // Copy seq_len once to avoid race with advance_curriculum()
-    uint32_t seq_len = cfg_.seq_len;
+    // Read seq_len atomically to avoid data race with set_seq_len() / advance_curriculum()
+    uint32_t seq_len = seq_len_atomic_.load(std::memory_order_acquire);
 
     // Pick a file with weighted sampling (protected against rebuild race)
     size_t file_idx;
@@ -478,20 +685,31 @@ std::shared_ptr<Shard> PretrainDataset::load_shard() {
         return shard;
     }
 
-    // Seek to random offset to avoid always reading from the top
+    // Seek to random offset to avoid always reading from the top, while still
+    // sampling byte 0 directly ~6% of the time so leading documents are reached
+    // cleanly without needing wrap-around.
     uint64_t file_size = cf.byte_size;
+    uint64_t start_offset = 0;
     if (file_size > 1024) {
         uint64_t max_offset = file_size - 512;
-        uint64_t offset = rng_() % max_offset;
-        f.seekg(offset);
-        std::string discard;
-        std::getline(f, discard); // skip partial line
+        start_offset = ((rng_() & 15ULL) == 0ULL) ? 0ULL : (rng_() % max_offset);
+        if (start_offset > 0) {
+            f.seekg(static_cast<std::streamoff>(start_offset));
+            std::string discard;
+            std::getline(f, discard); // skip partial line
+        }
     }
 
-    TokenPacker packer(seq_len, 0 /* EOS=0=<|endoftext|> */);
+    TokenPacker packer(seq_len, cfg_.bos_id);
     std::vector<uint32_t> ids;
     std::string line;
-    uint32_t target_samples = cfg_.shard_tokens / seq_len;
+    // Scale effective shard token capacity at long context (64K/128K) so every
+    // shard holds >= 2 * kMixShards samples and staggered admission never discards
+    // ~45% of long-context samples (nor yields 0 samples if shard_tokens < seq_len).
+    const uint64_t eff_shard_tokens = std::max<uint64_t>(
+        (uint64_t)cfg_.shard_tokens,
+        (uint64_t)kMixShards * (uint64_t)seq_len * 2ULL);
+    uint32_t target_samples = (uint32_t)std::max<uint64_t>(1ULL, eff_shard_tokens / (uint64_t)seq_len);
 
     // Pre-allocate shard token storage
     shard->tokens.reserve((size_t)target_samples * seq_len);
@@ -500,26 +718,27 @@ std::shared_ptr<Shard> PretrainDataset::load_shard() {
     uint64_t n_lines = 0;
     uint64_t n_docs  = 0;
 
-    // Tokenize one document. Documents longer than max_doc_bytes are SPLIT at a
-    // line boundary (falling back to a UTF-8 codepoint boundary), never
-    // truncated — the previous 1024-byte hard cut discarded the tail of ~88% of
-    // fineweb_edu_extra lines and ~81% of culturax_ja lines.
-    const size_t max_doc = std::max<size_t>(256, cfg_.max_doc_bytes);
-    auto emit_doc = [&](std::string& doc) {
+    // Tokenize one document (or continuation segment of a giant book > max_doc*8)
+    // without artificially slicing genuine 64K-128K documents or dropping blank lines.
+    // Strips internal EOS/BOS markers between continuation chunks so intra-document
+    // masking (doc_ids) preserves the FULL unbroken 64K-128K attention span!
+    const size_t max_doc = std::max<size_t>(std::max<size_t>(256, cfg_.max_doc_bytes),
+                                            (size_t)seq_len * 5);
+    auto emit_doc = [&](std::string& doc, bool doc_already_started = false, bool doc_continues = false) {
         if (doc.empty()) return;
         size_t pos = 0;
+        bool is_first_chunk = !doc_already_started;
         while (pos < doc.size() && shard->n_samples < target_samples) {
             size_t take = std::min(max_doc, doc.size() - pos);
             if (pos + take < doc.size()) {
-                // Prefer to break on the last newline inside the window so a
-                // source file is never split mid-statement.
-                size_t nl = doc.rfind('\n', pos + take);
+                // Prefer to break right AFTER the last newline inside the window so a
+                // source file is never split mid-statement AND blank lines are kept verbatim.
+                size_t nl = doc.rfind('\n', pos + take - 1);
                 if (nl != std::string::npos && nl > pos + max_doc / 2) {
-                    take = nl - pos;
+                    take = (nl - pos) + 1;
                 } else {
                     // Otherwise back up to a UTF-8 lead byte so no codepoint is
-                    // cut in half (a dangling continuation byte tokenizes to a
-                    // rare byte-level token right before the next document).
+                    // cut in half.
                     while (take > 1 &&
                            (static_cast<unsigned char>(doc[pos + take]) & 0xC0) == 0x80)
                         --take;
@@ -527,8 +746,19 @@ std::shared_ptr<Shard> PretrainDataset::load_shard() {
             }
             std::string chunk = doc.substr(pos, take);
             pos += take;
-            while (pos < doc.size() && doc[pos] == '\n') ++pos;  // drop the break itself
+            const bool is_last_chunk = (!doc_continues && pos >= doc.size());
             tokenize_line(chunk, ids);
+            if (ids.empty()) continue;
+            // Preserve ONE BOS at start of doc and ONE EOS at end of doc
+            // across continuation chunks so intra-doc masking never breaks a
+            // continuous 64K-128K book or repository!
+            if (!is_first_chunk && !ids.empty() && ids.front() == cfg_.bos_id) {
+                ids.erase(ids.begin());
+            }
+            if (!is_last_chunk && !ids.empty() && ids.back() == cfg_.eos_id) {
+                ids.pop_back();
+            }
+            is_first_chunk = false;
             if (ids.empty()) continue;
             packer.feed(ids);
             ++n_docs;
@@ -547,30 +777,73 @@ std::shared_ptr<Shard> PretrainDataset::load_shard() {
         // they are kept verbatim.
         std::string doc;
         doc.reserve(max_doc + 1024);
-        // The random seek above lands mid-document; skip to the next separator
-        // so we never train on a half document.
-        bool synced = (f.tellg() == std::streampos(0));
-        while (shard->n_samples < target_samples && std::getline(f, line)) {
+        // The random seek above lands mid-document unless start_offset == 0;
+        // skip to the next separator so we never train on a half document.
+        // If EOF is reached before filling target_samples (common in 64K/128K
+        // multi-doc files), wrap ONCE to byte 0 so shards are never empty.
+        bool synced  = (start_offset == 0);
+        bool wrapped = false;
+        bool doc_started = false;
+        while (shard->n_samples < target_samples) {
+            if (!std::getline(f, line)) {
+                if (synced && !doc.empty()) {
+                    emit_doc(doc, doc_started, /*doc_continues=*/false);
+                    doc_started = false;
+                }
+                if (!wrapped && start_offset > 0 && shard->n_samples < target_samples) {
+                    wrapped = true;
+                    f.clear();
+                    f.seekg(0);
+                    synced = true;
+                    doc.clear();
+                    doc_started = false;
+                    continue;
+                }
+                break;
+            }
             ++n_lines;
             if (!line.empty() && line.back() == '\r') line.pop_back();
             if (line == cfg_.doc_separator) {
-                if (!synced) { synced = true; doc.clear(); continue; }
-                emit_doc(doc);
+                if (!synced) { synced = true; doc.clear(); doc_started = false; continue; }
+                emit_doc(doc, doc_started, /*doc_continues=*/false);
+                doc_started = false;
+                if (wrapped) {
+                    std::streampos p = f.tellg();
+                    if (p != std::streampos(-1) && (uint64_t)p >= start_offset) break;
+                }
                 continue;
             }
             if (!synced) continue;
-            if (doc.size() + line.size() + 1 > (size_t)max_doc * 8) emit_doc(doc);
+            if (doc.size() + line.size() + 1 > (size_t)max_doc * 8) {
+                doc += '\n';
+                emit_doc(doc, doc_started, /*doc_continues=*/true);
+                doc_started = true;
+            }
             if (!doc.empty()) doc += '\n';
             doc += line;
         }
-        emit_doc(doc);
+        emit_doc(doc, doc_started, /*doc_continues=*/false);
     } else {
-        // Legacy layout: one document per line.
-        while (shard->n_samples < target_samples && std::getline(f, line)) {
+        // Legacy layout: one document per line (also wraps once if needed).
+        bool wrapped = false;
+        while (shard->n_samples < target_samples) {
+            if (!std::getline(f, line)) {
+                if (!wrapped && start_offset > 0 && shard->n_samples < target_samples) {
+                    wrapped = true;
+                    f.clear();
+                    f.seekg(0);
+                    continue;
+                }
+                break;
+            }
             if (line.empty()) continue;
             if (!line.empty() && line.back() == '\r') line.pop_back();
             ++n_lines;
             emit_doc(line);
+            if (wrapped) {
+                std::streampos p = f.tellg();
+                if (p != std::streampos(-1) && (uint64_t)p >= start_offset) break;
+            }
         }
     }
 
@@ -578,7 +851,9 @@ std::shared_ptr<Shard> PretrainDataset::load_shard() {
     static bool showed_nlines = false;
     if (n_lines > 0 && !showed_nlines) {
         showed_nlines = true;
-        std::cout << "[prefetch] file=" << cf.path.substr(cf.path.find_last_of('/')+1)
+        auto slash = cf.path.find_last_of("/\\");
+        std::string fname = (slash == std::string::npos) ? cf.path : cf.path.substr(slash + 1);
+        std::cout << "[prefetch] file=" << fname
                   << (cf.doc_mode ? " (doc-mode)" : " (line-mode)")
                   << " lines=" << n_lines
                   << " docs=" << n_docs
@@ -619,7 +894,7 @@ void PretrainDataset::print_info(std::ostream& os) const {
     os << "=== PretrainDataset ===\n";
     os << "  Corpus root  : " << cfg_.corpus_root << "\n";
     os << "  Files        : " << files_.size() << "\n";
-    os << "  Seq len      : " << cfg_.seq_len << "\n";
+    os << "  Seq len      : " << current_seq_len() << "\n";
     os << "  Stage        : " << stage_idx_ << " / " << cfg_.curriculum.size() << "\n";
     os << "  Tokens used  : " << tokens_consumed_.load() << "\n";
 

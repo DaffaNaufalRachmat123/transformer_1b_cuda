@@ -12,12 +12,22 @@ Sections:
 
 import json
 import os
-import re
 import time
-from collections import defaultdict, Counter
+from collections import Counter
 from typing import Dict, List
 
 from ..common import text_sha256
+
+
+def _safe_relpath(path: str) -> str:
+    try:
+        return os.path.relpath(path)
+    except ValueError:
+        return os.path.abspath(path)
+
+
+def _as_str(val) -> str:
+    return val if isinstance(val, str) else ""
 
 
 class DPOInspector:
@@ -69,7 +79,7 @@ class DPOInspector:
                 if not fname.endswith(".jsonl"):
                     continue
                 fpath = os.path.join(dpo_dir, fname)
-                key = os.path.relpath(fpath)
+                key = _safe_relpath(fpath)
                 pairs = []
                 broken = 0
                 try:
@@ -125,8 +135,8 @@ class DPOInspector:
 
         for pairs in all_pairs.values():
             for p in pairs:
-                cl = len(p.get("chosen", ""))
-                rl = len(p.get("rejected", ""))
+                cl = len(_as_str(p.get("chosen")))
+                rl = len(_as_str(p.get("rejected")))
                 chosen_lens.append(cl)
                 rejected_lens.append(rl)
                 if cl > rl:
@@ -136,20 +146,23 @@ class DPOInspector:
                 else:
                     same_length += 1
 
-        total = len(chosen_lens) or 1
+        actual_total = len(chosen_lens)
+        denom = max(1, actual_total)
         self.results["length_analysis"] = {
-            "total_pairs": total,
-            "avg_chosen_len": round(sum(chosen_lens)/total, 1),
-            "avg_rejected_len": round(sum(rejected_lens)/total, 1),
+            "total_pairs": actual_total,
+            "avg_chosen_len": round(sum(chosen_lens) / denom, 1),
+            "avg_rejected_len": round(sum(rejected_lens) / denom, 1),
             "chosen_longer": chosen_longer,
-            "chosen_longer_pct": round(100*chosen_longer/total, 1),
+            "chosen_longer_pct": round(100 * chosen_longer / denom, 1),
             "rejected_longer": rejected_longer,
             "same_length": same_length,
         }
 
-        if rejected_longer > total * 0.3:
-            self.results["alerts"].append(f"Length bias: {rejected_longer}/{total} pairs have longer rejected ({100*rejected_longer//total}%)")
-        print(f"  Chosen longer: {chosen_longer} ({100*chosen_longer//total}%), rejected longer: {rejected_longer} ({100*rejected_longer//total}%)")
+        if actual_total > 0 and rejected_longer > actual_total * 0.3:
+            self.results["alerts"].append(
+                f"Length bias: {rejected_longer}/{actual_total} pairs have longer rejected ({100*rejected_longer//denom}%)"
+            )
+        print(f"  Chosen longer: {chosen_longer} ({100*chosen_longer//denom}%), rejected longer: {rejected_longer} ({100*rejected_longer//denom}%)")
 
     def _check_gaps(self, all_pairs: Dict[str, List[Dict]]):
         print("\n[4/6] Gap analysis...")
@@ -159,25 +172,24 @@ class DPOInspector:
 
         for pairs in all_pairs.values():
             for p in pairs:
-                cl = p.get("chosen", "").strip()
-                rl = p.get("rejected", "").strip()
+                cl = _as_str(p.get("chosen")).strip()
+                rl = _as_str(p.get("rejected")).strip()
                 delta = abs(len(cl) - len(rl))
                 gaps.append(delta)
 
-                if cl == rl:
-                    trivial += 1
-                if delta < 5 and cl != rl:
+                if cl == rl or cl.casefold() == rl.casefold():
                     trivial += 1
                 if delta > 5000:
                     extreme_gap += 1
 
-        total = len(gaps) or 1
+        actual_total = len(gaps)
+        denom = max(1, actual_total)
         gaps_sorted = sorted(gaps)
         self.results["gap_analysis"] = {
-            "total_pairs": total,
-            "avg_gap_chars": round(sum(gaps)/total, 1),
-            "p50_gap": gaps_sorted[len(gaps_sorted)//2] if gaps_sorted else 0,
-            "p90_gap": gaps_sorted[int(len(gaps_sorted)*0.9)] if gaps_sorted else 0,
+            "total_pairs": actual_total,
+            "avg_gap_chars": round(sum(gaps) / denom, 1),
+            "p50_gap": gaps_sorted[len(gaps_sorted) // 2] if gaps_sorted else 0,
+            "p90_gap": gaps_sorted[int(len(gaps_sorted) * 0.9)] if gaps_sorted else 0,
             "trivial_pairs": trivial,
             "extreme_gap_pairs": extreme_gap,
         }
@@ -194,14 +206,14 @@ class DPOInspector:
             for p in pairs:
                 if "chosen" not in p or "rejected" not in p or "prompt" not in p:
                     missing_fields += 1
-                if not p.get("chosen", "").strip():
+                if not _as_str(p.get("chosen")).strip():
                     empty_chosen += 1
-                if not p.get("rejected", "").strip():
+                if not _as_str(p.get("rejected")).strip():
                     empty_rejected += 1
                 if not p.get("task"):
                     missing_task += 1
 
-        total = sum(v["pairs"] for v in self.results["files"].values()) or 1
+        total = sum(v["pairs"] for v in self.results["files"].values())
         self.results["quality_flags"] = {
             "missing_fields": missing_fields,
             "empty_chosen": empty_chosen,
@@ -218,7 +230,7 @@ class DPOInspector:
 
         for key, pairs in all_pairs.items():
             for p in pairs:
-                prompt = p.get("prompt", "")
+                prompt = _as_str(p.get("prompt"))
                 h = text_sha256(prompt)
                 if h in seen:
                     dup_count += 1

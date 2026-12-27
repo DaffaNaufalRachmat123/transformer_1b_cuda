@@ -1,35 +1,45 @@
 """
-Pretraining corpus inspector — analyze data/corpus_final/ and data/corpus_extra/.
+Pretraining corpus inspector — analyze 6-language 180B corpus directories.
 
 Sections:
  1. File inventory — sizes, line counts, symlinks, estimated tokens
- 2. Language verification — FastText check per language directory
+ 2. Language verification — classifier check per language directory
  3. Quality score distribution — perplexity, readability, entropy per file
  4. Repetition check — line dup ratio, n-gram repetition
  5. Composition check — alpha/numeric/symbol ratios
  6. Boilerplate ratio — boilerplate line detection
- 7. Tokenization stats — encode samples with vocab_6
- 8. Contamination scan — 13-gram overlap with benchmarks
- 9. Cross-file dedup — SHA-256 overlap check
+ 7. Tokenization stats — encode samples with vocab_10 (BPEReference)
+ 8. Cross-file dedup — SHA-256 overlap check
+ 9. Contamination scan — 13-gram overlap with benchmarks
 """
 
-import json
 import os
 import random
 import sys
 import time
 from collections import defaultdict
-from typing import Dict, List, Optional, Tuple
+from pathlib import Path
+from typing import Dict, List
 
 from ..common import text_sha256
 
 
+def _safe_relpath(path: str) -> str:
+    try:
+        return os.path.relpath(path)
+    except ValueError:
+        return os.path.abspath(path)
+
+
 class CorpusInspector:
-    def __init__(self, corpus_dirs: List[str], sample_size: int = 5000, seed: int = 42):
+    def __init__(self, corpus_dirs: List[str], sample_size: int = 5000, seed: int = 42,
+                 vocab_dir: str = "vocab_10"):
         self.corpus_dirs = corpus_dirs
-        self.sample_size = sample_size
+        self.sample_size = max(1, int(sample_size))
         self.seed = seed
+        self.vocab_dir = vocab_dir
         self._sample_cache: Dict[str, List[str]] = {}
+        self._path_map: Dict[str, str] = {}
         self.results = {
             "files": {},
             "language_summary": {},
@@ -93,7 +103,8 @@ class CorpusInspector:
                         real_size = size
                         lines = 0
 
-                    key = os.path.relpath(fpath)
+                    key = _safe_relpath(fpath)
+                    self._path_map[key] = os.path.abspath(rpath if os.path.isfile(rpath) else fpath)
                     self.results["files"][key] = {
                         "path": key,
                         "language": lang_dir,
@@ -139,8 +150,10 @@ class CorpusInspector:
             return
 
         LANG_DIR_TO_CODE = {
-            "english": "en", "indonesian": "id", "japanese": "ja", "korean": "ko",
-            "code": "en", "math": "en", "mixed": "en",
+            "english": "en", "indonesian": "id", "japanese": "ja",
+            "korean": "ko", "chinese": "zh", "arabic": "ar",
+            "code": "en", "code_ts": "en", "code_go": "en", "code_py": "en",
+            "math": "en", "mixed": "en",
         }
         lang_results = {}
         for key, finfo in self.results["files"].items():
@@ -198,7 +211,7 @@ class CorpusInspector:
             fpath = self._resolve_path(key)
             if not os.path.isfile(fpath) or finfo["size_mb"] < 0.5:
                 continue
-            lines = self._get_cached_sample(fpath, min(self.sample_size, 50))
+            lines = self._get_cached_sample(fpath, min(self.sample_size, 500))
             if not lines:
                 continue
 
@@ -208,7 +221,7 @@ class CorpusInspector:
                     continue
                 s = scorer.score(line, finfo["language"])
                 all_scores.append(s)
-                if len(all_scores) >= 200:
+                if len(all_scores) >= min(self.sample_size, 500):
                     break
 
             if not all_scores:
@@ -258,7 +271,7 @@ class CorpusInspector:
             fpath = self._resolve_path(key)
             if not os.path.isfile(fpath) or finfo["size_mb"] < 0.5:
                 continue
-            lines = self._get_cached_sample(fpath, min(self.sample_size, 50))
+            lines = self._get_cached_sample(fpath, min(self.sample_size, 500))
             if not lines:
                 continue
 
@@ -296,7 +309,7 @@ class CorpusInspector:
             fpath = self._resolve_path(key)
             if not os.path.isfile(fpath) or finfo["size_mb"] < 0.5:
                 continue
-            lines = self._get_cached_sample(fpath, min(self.sample_size, 50))
+            lines = self._get_cached_sample(fpath, min(self.sample_size, 500))
             if not lines:
                 continue
 
@@ -327,7 +340,7 @@ class CorpusInspector:
             fpath = self._resolve_path(key)
             if not os.path.isfile(fpath) or finfo["size_mb"] < 0.5:
                 continue
-            lines = self._get_cached_sample(fpath, min(self.sample_size, 50))
+            lines = self._get_cached_sample(fpath, min(self.sample_size, 500))
             text = "\n".join(lines[:500])
             if not text.strip():
                 continue
@@ -344,23 +357,27 @@ class CorpusInspector:
     # ─── 7. Tokenization Stats ─────────────────────────────────────────────
 
     def _check_tokenization(self):
-        print("\n[7/8] Tokenization stats...")
-        vocab_path = "vocab_6/vocab.txt"
-        merges_path = "vocab_6/merges.txt"
-        if not os.path.exists(vocab_path):
-            self.results["alerts"].append("vocab_6/ not found — skipping tokenization stats")
+        print("\n[7/9] Tokenization stats...")
+        repo_root = Path(__file__).resolve().parents[2]
+        vdir = Path(self.vocab_dir)
+        if not vdir.is_absolute():
+            vdir = repo_root / vdir
+        if not (vdir / "vocab.txt").is_file():
+            self.results["alerts"].append(f"{self.vocab_dir}/vocab.txt not found — skipping tokenization stats")
             return
 
         try:
-            from ..tokenization.encoder import TokenizationEncoder
-            encoder = TokenizationEncoder(vocab_path=vocab_path, merges_path=merges_path, max_seq_len=2048)
-            encoder.load_vocab()
+            scripts_dir = str(repo_root / "scripts")
+            if scripts_dir not in sys.path:
+                sys.path.insert(0, scripts_dir)
+            from bpe_reference import BPEReference
+            encoder = BPEReference(vdir)
         except Exception as e:
             self.results["alerts"].append(f"Tokenizer unavailable: {e}")
             return
 
         tok_results = {}
-        tok_sample = min(self.sample_size, 5)
+        tok_sample = min(self.sample_size, 200)
         for key, finfo in self.results["files"].items():
             fpath = self._resolve_path(key)
             if not os.path.isfile(fpath) or finfo["size_mb"] < 0.5:
@@ -375,11 +392,11 @@ class CorpusInspector:
             for line in lines:
                 if len(line.strip()) < 50:
                     continue
-                ids = encoder.encode(line, add_bos=False, add_eos=False, max_len=2048)
+                ids = encoder.encode(line, add_bos=False, add_eos=False)
                 total_chars += len(line)
                 total_tokens += len(ids)
                 count += 1
-                if count >= 30:
+                if count >= tok_sample:
                     break
 
             ratio = round(total_chars / max(1, total_tokens), 1)
@@ -414,7 +431,7 @@ class CorpusInspector:
             fpath = self._resolve_path(key)
             if not os.path.isfile(fpath) or finfo["size_mb"] < 0.5:
                 continue
-            lines = self._get_cached_sample(fpath, min(self.sample_size, 50))
+            lines = self._get_cached_sample(fpath, min(self.sample_size, 500))
             duplicates = 0
             for line in lines:
                 h = text_sha256(line.strip())
@@ -490,7 +507,10 @@ class CorpusInspector:
     # ─── Helpers ──────────────────────────────────────────────────────────
 
     def _resolve_path(self, key: str) -> str:
-        fpath = os.path.join(os.getcwd(), key)
+        if key in self._path_map:
+            p = self._path_map[key]
+            return p if os.path.isfile(p) else ""
+        fpath = key if os.path.isabs(key) else os.path.join(os.getcwd(), key)
         if os.path.islink(fpath):
             return os.path.realpath(fpath)
         return fpath if os.path.isfile(fpath) else ""

@@ -11,12 +11,13 @@ from typing import Dict
 class ReportWriter:
     def __init__(self, output_path: str = "inspection_report.json"):
         self.output_path = output_path
+        self.last_report: Dict = {}
 
-    def write(self, corpus_results: Dict = None, sft_results: Dict = None, dpo_results: Dict = None) -> str:
+    def build_report(self, corpus_results: Dict = None, sft_results: Dict = None, dpo_results: Dict = None) -> Dict:
         report = {
             "metadata": {
                 "generated_at": time.strftime("%Y-%m-%dT%H:%M:%S"),
-                "pipeline_version": "pretrain_v1",
+                "pipeline_version": "tier_a_1374m_v1",
             },
             "alerts": [],
         }
@@ -35,8 +36,15 @@ class ReportWriter:
 
         report["summary"] = self._build_summary(report)
         report["alerts"] = list(dict.fromkeys(report["alerts"]))
+        return report
 
-        os.makedirs(os.path.dirname(self.output_path) if os.path.dirname(self.output_path) else ".", exist_ok=True)
+    def write(self, corpus_results: Dict = None, sft_results: Dict = None, dpo_results: Dict = None) -> str:
+        report = self.build_report(corpus_results, sft_results, dpo_results)
+        self.last_report = report
+
+        out_dir = os.path.dirname(self.output_path)
+        if out_dir:
+            os.makedirs(out_dir, exist_ok=True)
         with open(self.output_path, "w", encoding="utf-8") as f:
             json.dump(report, f, indent=2, ensure_ascii=False, default=str)
 
@@ -51,6 +59,10 @@ class ReportWriter:
             "totals": r.get("_totals", {}),
             "languages": lang_s,
             "quality_by_language": quality_l,
+            "quality_distribution": r.get("quality_distribution", {}),
+            "repetition": r.get("repetition", {}),
+            "composition": r.get("composition", {}),
+            "boilerplate": r.get("boilerplate", {}),
             "tokenization_by_language": tok_l,
             "files": {k: {
                 "language": v["language"], "size_mb": v["size_mb"],
@@ -71,6 +83,7 @@ class ReportWriter:
             "task_distribution": r.get("task_distribution", {}).get("global", {}),
             "template_validation": r.get("template_validation", {}).get("validity_pct"),
             "turn_statistics": r.get("turn_statistics", {}),
+            "response_quality": r.get("response_quality", {}),
             "tokenization": r.get("tokenization", {}),
             "cross_dedup": r.get("cross_dedup", {}),
             "response_style": r.get("response_style", {}),
@@ -81,9 +94,11 @@ class ReportWriter:
         return {
             "totals": r.get("_totals", {}),
             "language_distribution": r.get("language_distribution", {}),
+            "task_distribution": r.get("task_distribution", {}),
             "length_analysis": r.get("length_analysis", {}),
             "gap_analysis": r.get("gap_analysis", {}),
             "quality_flags": r.get("quality_flags", {}),
+            "cross_dedup": r.get("cross_dedup", {}),
             "files": {k: {"pairs": v["pairs"], "languages": v["languages"]} for k, v in r.get("files", {}).items()},
         }
 
