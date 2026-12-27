@@ -210,9 +210,9 @@ So, C = 10, M = 5 and B = 35. Checking that 10 + 5 + 35 = 50, and 10 x 6 + 5 x 4
 
 Our Favourite Illusions
 
- Shadow Illusion Are the squares A and B the same colour? Spinning Dancer Which way is the dancer spinning? Impossible Waterfall? Is the water flowing uphill in this impossible Escher type waterfall? The Butterfly A colourful butterfly?
- Duck Or Rabbit? Is this a duck or a rabbit? Hidden Faces Can you find his three daughters as well? Blind Spot An amazing demonstration of your blind spot. Impossible Prongs? Impossible prongs?
- What Am I? Can you tell what this is a picture of? Who Turned To? Who is missing? Same Eyes? Are her eyes the same colour? Parallel Cafe Wall Lines? Are the horizontal lines parallel?
+Shadow Illusion Are the squares A and B the same colour? Spinning Dancer Which way is the dancer spinning? Impossible Waterfall? Is the water flowing uphill in this impossible Escher type waterfall? The Butterfly A colourful butterfly?
+Duck Or Rabbit? Is this a duck or a rabbit? Hidden Faces Can you find his three daughters as well? Blind Spot An amazing demonstration of your blind spot. Impossible Prongs? Impossible prongs?
+What Am I? Can you tell what this is a picture of? Who Turned To? Who is missing? Same Eyes? Are her eyes the same colour? Parallel Cafe Wall Lines? Are the horizontal lines parallel?
 <|endoftext|>
 # You are out shopping with \$N, and you find an item whose price has a random value between \$0 and \$N.
 
@@ -2027,15 +2027,15 @@ All you need of NEET at this link: NEET
 
 ## FAQs on Refraction & Reflection of Plane Waves using Huygens Principle - Physics Class 12 - NEET
 
- 1. What is refraction and reflection of plane waves?
+1. What is refraction and reflection of plane waves?
 Ans. Refraction is the bending of a wave as it passes from one medium to another, while reflection is the bouncing back of a wave after striking a surface. In the context of plane waves, refraction and reflection refer to the behavior of the wavefronts as they encounter different mediums or surfaces.
- 2. How does Huygens Principle explain refraction and reflection of plane waves?
+2. How does Huygens Principle explain refraction and reflection of plane waves?
 Ans. According to Huygens Principle, every point on a wavefront acts as a source of secondary spherical wavelets. These secondary wavelets combine to form the new wavefront. In the case of refraction, the change in speed of the wavefront as it enters a new medium causes the wavefront to change direction. In reflection, the wavefront encounters a surface and the secondary wavelets bounce back, resulting in the reflection of the wave.
- 3. Can you explain how refraction and reflection affect the direction of plane waves?
+3. Can you explain how refraction and reflection affect the direction of plane waves?
 Ans. Refraction causes a change in the direction of plane waves when they pass from one medium to another. This change occurs due to the change in speed of the wavefront in different mediums. The angle at which the wavefront enters the new medium, known as the angle of incidence, determines the angle at which it is refracted, known as the angle of refraction. Reflection, on the other hand, causes the wavefront to bounce back in the opposite direction when it encounters a surface.
- 4. What factors determine the extent of refraction and reflection in plane waves?
+4. What factors determine the extent of refraction and reflection in plane waves?
 Ans. The extent of refraction depends on the change in speed and the angle of incidence of the wavefront. The greater the difference in speed between the two mediums, the greater the change in direction of the wavefront. Additionally, the angle of incidence plays a role in determining the angle of refraction. The extent of reflection depends on the nature of the surface encountered by the wavefront, as well as the angle of incidence. Smooth surfaces tend to have more reflection compared to rough surfaces.
- 5. How are refraction and reflection of plane waves useful in practical applications?
+5. How are refraction and reflection of plane waves useful in practical applications?
 Ans. Refraction and reflection of plane waves have numerous practical applications. For example, in optics, lenses are designed based on the principles of refraction to focus or diverge light. In telecommunications, the reflection of radio waves off the ionosphere allows for long-distance communication. Refraction is also used in the field of medicine for techniques such as ultrasound imaging and laser eye surgery.
 
 ## Physics Class 12
@@ -2361,7 +2361,7 @@ $y = f(x) = a \sin(b x + c) + d$ , in blue (with phase shift)
 
 $y = f(x) = a \sin(b x) + d$ , in red (with no phase shift, c = 0)
 
- a = 1 b = 1 c = 0.5 d = 0
+a = 1 b = 1 c = 0.5 d = 0
 >
 
 How do the 4 coefficients a, b, c and d affect the graph of f(x)?
@@ -2539,9 +2539,9 @@ Example : convert 45 yd/s to pm/s:
 ## Convert Yard/second or Picometer/second to Other Speed and Velocity Units
 
 Yard/second Conversion Table
- yd/s to m/s 1 yd/s = 0.9144 m/s yd/s to km/h 1 yd/s = 3.29184 km/h yd/s to mi/h 1 yd/s = 2.0454545455 mi/h yd/s to m/h 1 yd/s = 3291.84 m/h yd/s to m/min 1 yd/s = 54.864 m/min yd/s to km/min 1 yd/s = 0.054864 km/min yd/s to km/s 1 yd/s = 0.0009144 km/s yd/s to cm/h 1 yd/s = 329184 cm/h yd/s to cm/min 1 yd/s = 5486.4 cm/min yd/s to cm/s 1 yd/s = 91.44 cm/s yd/s to mm/h 1 yd/s = 3291840 mm/h yd/s to mm/min 1 yd/s = 54864 mm/min yd/s to mm/s 1 yd/s = 914.4 mm/s yd/s to ft/h 1 yd/s = 10800 ft/h yd/s to ft/min 1 yd/s = 180 ft/min yd/s to ft/s 1 yd/s = 3 ft/s yd/s to yd/h 1 yd/s = 3600 yd/h yd/s to yd/min 1 yd/s = 60 yd/min yd/s to mi/min 1 yd/s = 0.0340909091 mi/min yd/s to mi/s 1 yd/s = 0.0005681818 mi/s yd/s to kt 1 yd/s = 1.7774514039 kt yd/s to kt (UK) 1 yd/s = 1.7763157895 kt (UK) yd/s to c 1 yd/s = 3.050110086E-9 c yd/s to Cosmic velocity - first 1 yd/s = 0.0001157468 Cosmic velocity - first yd/s to Cosmic velocity - second 1 yd/s = 0.0000816429 Cosmic velocity - second yd/s to Cosmic velocity - third 1 yd/s = 0.000054853 Cosmic velocity - third yd/s to Earth's velocity 1 yd/s = 0.0000307206 Earth's velocity yd/s to Velocity of sound in pure water 1 yd/s = 0.0006167128 Velocity of sound in pure water yd/s to Velocity of sound in sea water (20°C, 10 meter deep) 1 yd/s = 0.0006009464 Velocity of sound in sea water (20°C, 10 meter deep) yd/s to Mach (20°C, 1 atm) 1 yd/s = 0.002661234 Mach (20°C, 1 atm) yd/s to Mach (SI standard) 1 yd/s = 0.0030991736 Mach (SI standard) Created @ o.vg Free Unit Converters
+yd/s to m/s 1 yd/s = 0.9144 m/s yd/s to km/h 1 yd/s = 3.29184 km/h yd/s to mi/h 1 yd/s = 2.0454545455 mi/h yd/s to m/h 1 yd/s = 3291.84 m/h yd/s to m/min 1 yd/s = 54.864 m/min yd/s to km/min 1 yd/s = 0.054864 km/min yd/s to km/s 1 yd/s = 0.0009144 km/s yd/s to cm/h 1 yd/s = 329184 cm/h yd/s to cm/min 1 yd/s = 5486.4 cm/min yd/s to cm/s 1 yd/s = 91.44 cm/s yd/s to mm/h 1 yd/s = 3291840 mm/h yd/s to mm/min 1 yd/s = 54864 mm/min yd/s to mm/s 1 yd/s = 914.4 mm/s yd/s to ft/h 1 yd/s = 10800 ft/h yd/s to ft/min 1 yd/s = 180 ft/min yd/s to ft/s 1 yd/s = 3 ft/s yd/s to yd/h 1 yd/s = 3600 yd/h yd/s to yd/min 1 yd/s = 60 yd/min yd/s to mi/min 1 yd/s = 0.0340909091 mi/min yd/s to mi/s 1 yd/s = 0.0005681818 mi/s yd/s to kt 1 yd/s = 1.7774514039 kt yd/s to kt (UK) 1 yd/s = 1.7763157895 kt (UK) yd/s to c 1 yd/s = 3.050110086E-9 c yd/s to Cosmic velocity - first 1 yd/s = 0.0001157468 Cosmic velocity - first yd/s to Cosmic velocity - second 1 yd/s = 0.0000816429 Cosmic velocity - second yd/s to Cosmic velocity - third 1 yd/s = 0.000054853 Cosmic velocity - third yd/s to Earth's velocity 1 yd/s = 0.0000307206 Earth's velocity yd/s to Velocity of sound in pure water 1 yd/s = 0.0006167128 Velocity of sound in pure water yd/s to Velocity of sound in sea water (20°C, 10 meter deep) 1 yd/s = 0.0006009464 Velocity of sound in sea water (20°C, 10 meter deep) yd/s to Mach (20°C, 1 atm) 1 yd/s = 0.002661234 Mach (20°C, 1 atm) yd/s to Mach (SI standard) 1 yd/s = 0.0030991736 Mach (SI standard) Created @ o.vg Free Unit Converters
 Yard/second Conversion Table
- yd/s to m/ms 1 yd/s = 0.00091440000000366 m/ms yd/s to m/us 1 yd/s = 9.1440000000366E-7 m/us yd/s to m/ns 1 yd/s = 9.1440000000366E-10 m/ns yd/s to km/ms 1 yd/s = 9.1440000000366E-7 km/ms yd/s to km/us 1 yd/s = 9.1440000000366E-10 km/us yd/s to km/ns 1 yd/s = 9.1440000000366E-13 km/ns yd/s to km/d 1 yd/s = 79.004160000316 km/d yd/s to hm/s 1 yd/s = 0.0091440000000366 hm/s yd/s to dm/s 1 yd/s = 9.1440000000366 dm/s yd/s to um/s 1 yd/s = 914400.00000366 um/s yd/s to nm/s 1 yd/s = 914400000.00366 nm/s yd/s to pm/s 1 yd/s = 914400000003.66 pm/s yd/s to mi/d 1 yd/s = 49.091208091396 mi/d yd/s to nmi/h 1 yd/s = 1.7774514016631 nmi/h yd/s to nautical league (int.)/h 1 yd/s = 0.59248380055437 nautical league (int.)/h yd/s to kyd/s 1 yd/s = 0.01 kyd/s yd/s to in/s 1 yd/s = 36 in/s Created @ o.vg Free Unit Converters
+yd/s to m/ms 1 yd/s = 0.00091440000000366 m/ms yd/s to m/us 1 yd/s = 9.1440000000366E-7 m/us yd/s to m/ns 1 yd/s = 9.1440000000366E-10 m/ns yd/s to km/ms 1 yd/s = 9.1440000000366E-7 km/ms yd/s to km/us 1 yd/s = 9.1440000000366E-10 km/us yd/s to km/ns 1 yd/s = 9.1440000000366E-13 km/ns yd/s to km/d 1 yd/s = 79.004160000316 km/d yd/s to hm/s 1 yd/s = 0.0091440000000366 hm/s yd/s to dm/s 1 yd/s = 9.1440000000366 dm/s yd/s to um/s 1 yd/s = 914400.00000366 um/s yd/s to nm/s 1 yd/s = 914400000.00366 nm/s yd/s to pm/s 1 yd/s = 914400000003.66 pm/s yd/s to mi/d 1 yd/s = 49.091208091396 mi/d yd/s to nmi/h 1 yd/s = 1.7774514016631 nmi/h yd/s to nautical league (int.)/h 1 yd/s = 0.59248380055437 nautical league (int.)/h yd/s to kyd/s 1 yd/s = 0.01 kyd/s yd/s to in/s 1 yd/s = 36 in/s Created @ o.vg Free Unit Converters
 
 ## FAQ
 
@@ -3048,7 +3048,7 @@ D: $$FV of Growing Annuity = R3 \cdot \left(\frac{((1 + i / 12)^{b * 12} - (1 + 
 <|endoftext|>
 # Problem #1583
 
- 1583 Every high school in the city of Euclid sent a team of $3$ students to a math contest. Each participant in the contest received a different score. Andrea's score was the median among all students, and hers was the highest score on her team. Andrea's teammates Beth and Carla placed $37$th and $64$th, respectively. How many schools are in the city? $\textbf{(A)}\ 22 \qquad \textbf{(B)}\ 23 \qquad \textbf{(C)}\ 24 \qquad \textbf{(D)}\ 25 \qquad \textbf{(E)}\ 26$ This problem is copyrighted by the American Mathematics Competitions.
+1583 Every high school in the city of Euclid sent a team of $3$ students to a math contest. Each participant in the contest received a different score. Andrea's score was the median among all students, and hers was the highest score on her team. Andrea's teammates Beth and Carla placed $37$th and $64$th, respectively. How many schools are in the city? $\textbf{(A)}\ 22 \qquad \textbf{(B)}\ 23 \qquad \textbf{(C)}\ 24 \qquad \textbf{(D)}\ 25 \qquad \textbf{(E)}\ 26$ This problem is copyrighted by the American Mathematics Competitions.
 Note: you aren't logged in. If you log in, we'll keep a record of which problems you've solved.
 
 • Reduce fractions to lowest terms and enter in the form 7/9. • Numbers involving pi should be written as 7pi or 7pi/3 as appropriate. • Square roots should be written as sqrt(3), 5sqrt(5), sqrt(3)/2, or 7sqrt(2)/3 as appropriate. • Exponents should be entered in the form 10^10. • If the problem is multiple choice, enter the appropriate (capital) letter. • Enter points with parentheses, like so: (4,5) • Complex numbers should be entered in rectangular form unless otherwise specified, like so: 3+4i. If there is no real component, enter only the imaginary component (i.e. 2i, NOT 0+2i).
@@ -3362,7 +3362,7 @@ paragraph 2
 [example link](https://brilliant.org)example link
 > This is a quote
 This is a quote
-    # I indented these lines
+# I indented these lines
 # 4 spaces, and now they show
 # up as a code block.
 
@@ -3979,7 +3979,7 @@ This option is available only when Planet model is set to `Earth (WGS84)`.
 
 Planet model
 
-Specifies the planet model to use: `Custom` or ```Earth (WGS84)```.
+Specifies the planet model to use: `Custom` or```Earth (WGS84)```.
 
 Flattening
 
@@ -4790,8 +4790,7 @@ Here are two examples:
 ``````#AS 5434995
 5434995 / 65536 = 82
 5434995 - (82 * 65536) = 61043
-asdot = 82.61043``````
-``````#AS 1499547
+asdot = 82.61043````````````#AS 1499547
 1499547 / 65536 = 22
 1499547 - (22 * 65536) = 57755
 asdot = 22.57755``````
@@ -4819,8 +4818,7 @@ Both routers support 4-byte AS numbers. You can see this when you configure the 
 As you can see, this IOS router supports asplain and asdot numbers. Let’s pick asplain and establish a BGP neighbor adjacency:
 
 ``````R1(config)#router bgp 12000012
-R1(config-router)#neighbor 192.168.12.2 remote-as 12000012``````
-``````R2(config)#router bgp 12000012
+R1(config-router)#neighbor 192.168.12.2 remote-as 12000012````````````R2(config)#router bgp 12000012
 R2(config-router)#neighbor 192.168.12.1 remote-as 12000012``````
 
 You can see the asplain AS numbers in all bgp show commands:
@@ -4938,6 +4936,7 @@ Well, if you display the AS path on the 2-byte AS compatible router, then you wi
 ... Continue reading in our forum
 
 5. Thanks Laz for the explanation.
+```
 <|endoftext|>
 # Build a Better Student With First-Grade Math Activities
 
@@ -5065,10 +5064,10 @@ This site is supported by donations to The OEIS Foundation.
 
 Please make a donation to keep the OEIS running. We are now in our 55th year. In the past year we added 12000 new sequences and reached 8000 citations (which often say "discovered thanks to the OEIS"). We need to raise money to hire someone to manage submissions, which would reduce the load on our editors and speed up editing. Other ways to donate
 
- Hints (Greetings from The On-Line Encyclopedia of Integer Sequences!)
- A223078 Positive integers with the property that if the base-4 representation is reversed the result is three times the original number. 2
- 75, 315, 1275, 5115, 19275, 20475, 76875, 81915, 307275, 322875, 327675, 1228875, 1290555, 1310715, 4915275, 4934475, 5161275, 5223675, 5242875, 19660875, 19741515, 20644155, 20890875, 20971515, 78643275, 78720075, 78969675, 82575675, 82652475, 83559675 (list; graph; refs; listen; history; text; internal format)
- OFFSET 1,1 COMMENTS From Robert Israel, Apr 23 2019: (Start) All terms are divisible by 15. If x is a term and x < 4^k, then x*(4^k+1) is a term.  In particular the sequence is infinite. (End) LINKS Robert Israel, Table of n, a(n) for n = 1..985 MAPLE rev4:= proc(n) local L, i;   L:= convert(n, base, 4);   add(L[-i]*4^(i-1), i=1..nops(L)) end proc: Res:= NULL: for d from 2 to 15 do   d1:= ceil(d/2); d2:= d-d1;   for a from 4^(d1-1) to 4^d1/3 do      b:= rev4(a)/3 mod 4^d2;      x:= 4^d2*a+b;      if rev4(x) = 3*x then Res:= Res, x; fi od od: Res; # Robert Israel, Apr 23 2019 MATHEMATICA Select[Range[84*10^6], 3#==FromDigits[Reverse[IntegerDigits[#, 4]], 4]&] (* Harvey P. Dale, Mar 03 2018 *) CROSSREFS Cf. A173951, A223077, A223079, A214927. Sequence in context: A292313 A158765 A226741 * A055561 A193252 A223452 Adjacent sequences:  A223075 A223076 A223077 * A223079 A223080 A223081 KEYWORD nonn,base AUTHOR N. J. A. Sloane, Mar 14 2013 EXTENSIONS More terms from Alois P. Heinz, Mar 14 2013 STATUS approved
+Hints (Greetings from The On-Line Encyclopedia of Integer Sequences!)
+A223078 Positive integers with the property that if the base-4 representation is reversed the result is three times the original number. 2
+75, 315, 1275, 5115, 19275, 20475, 76875, 81915, 307275, 322875, 327675, 1228875, 1290555, 1310715, 4915275, 4934475, 5161275, 5223675, 5242875, 19660875, 19741515, 20644155, 20890875, 20971515, 78643275, 78720075, 78969675, 82575675, 82652475, 83559675 (list; graph; refs; listen; history; text; internal format)
+OFFSET 1,1 COMMENTS From Robert Israel, Apr 23 2019: (Start) All terms are divisible by 15. If x is a term and x < 4^k, then x*(4^k+1) is a term.  In particular the sequence is infinite. (End) LINKS Robert Israel, Table of n, a(n) for n = 1..985 MAPLE rev4:= proc(n) local L, i;   L:= convert(n, base, 4);   add(L[-i]*4^(i-1), i=1..nops(L)) end proc: Res:= NULL: for d from 2 to 15 do   d1:= ceil(d/2); d2:= d-d1;   for a from 4^(d1-1) to 4^d1/3 do      b:= rev4(a)/3 mod 4^d2;      x:= 4^d2*a+b;      if rev4(x) = 3*x then Res:= Res, x; fi od od: Res; # Robert Israel, Apr 23 2019 MATHEMATICA Select[Range[84*10^6], 3#==FromDigits[Reverse[IntegerDigits[#, 4]], 4]&] (* Harvey P. Dale, Mar 03 2018 *) CROSSREFS Cf. A173951, A223077, A223079, A214927. Sequence in context: A292313 A158765 A226741 * A055561 A193252 A223452 Adjacent sequences:  A223075 A223076 A223077 * A223079 A223080 A223081 KEYWORD nonn,base AUTHOR N. J. A. Sloane, Mar 14 2013 EXTENSIONS More terms from Alois P. Heinz, Mar 14 2013 STATUS approved
 
 Contribute new seq. or comment | Format | Style Sheet | Transforms | Superseeker | Recent The OEIS Community | Maintained by The OEIS Foundation Inc.
 
@@ -6493,7 +6492,7 @@ Mol to millimol converter. 1 Mol is equal to 1000 mmillimoles.
 
 conversion table ←→
 
- mol 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35 36 37 38 39 40 41 42 43 44 45 46 47 48 49 50 51 52 53 54 55 56 57 58 59 60 61 62 63 64 65 66 67 68 69 70 71 72 73 74 75 76 77 78 79 80 81 82 83 84 85 86 87 88 89 90 91 92 93 94 95 96 97 98 99 100 500 1000 mmol 1000 2000 3000 4000 5000 6000 7000 8000 9000 10000 11000 12000 13000 14000 15000 16000 17000 18000 19000 20000 21000 22000 23000 24000 25000 26000 27000 28000 29000 30000 31000 32000 33000 34000 35000 36000 37000 38000 39000 40000 41000 42000 43000 44000 45000 46000 47000 48000 49000 50000 51000 52000 53000 54000 55000 56000 57000 58000 59000 60000 61000 62000 63000 64000 65000 66000 67000 68000 69000 70000 71000 72000 73000 74000 75000 76000 77000 78000 79000 80000 81000 82000 83000 84000 85000 86000 87000 88000 89000 90000 91000 92000 93000 94000 95000 96000 97000 98000 99000 100000 500000 1000000
+mol 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35 36 37 38 39 40 41 42 43 44 45 46 47 48 49 50 51 52 53 54 55 56 57 58 59 60 61 62 63 64 65 66 67 68 69 70 71 72 73 74 75 76 77 78 79 80 81 82 83 84 85 86 87 88 89 90 91 92 93 94 95 96 97 98 99 100 500 1000 mmol 1000 2000 3000 4000 5000 6000 7000 8000 9000 10000 11000 12000 13000 14000 15000 16000 17000 18000 19000 20000 21000 22000 23000 24000 25000 26000 27000 28000 29000 30000 31000 32000 33000 34000 35000 36000 37000 38000 39000 40000 41000 42000 43000 44000 45000 46000 47000 48000 49000 50000 51000 52000 53000 54000 55000 56000 57000 58000 59000 60000 61000 62000 63000 64000 65000 66000 67000 68000 69000 70000 71000 72000 73000 74000 75000 76000 77000 78000 79000 80000 81000 82000 83000 84000 85000 86000 87000 88000 89000 90000 91000 92000 93000 94000 95000 96000 97000 98000 99000 100000 500000 1000000
 Round:
 Moles:
 Millimoles:
@@ -6563,8 +6562,7 @@ Click "Create Table". Enter a "Start" value (5, 100 etc). Select an "Increment" 
 
 VIEWS: 19 PAGES: 5
 
-• pg 1
-```									Problem Solving Tasks for Grades 6-8
+• pg 1```									Problem Solving Tasks for Grades 6-8
 Directions:
 1. Select tasks that are the appropriate level of challenge for you. Use the Exemplars
 rubric as a guide for explaining your solutions to the problems you choose from the
@@ -6655,8 +6653,8 @@ Integer Games
 
 http://classroom.jc-schools.net/basic/math-integ.html
 
+```To top
 ```
-To top
 <|endoftext|>
 ### Astronomy Angle Notes:
 
@@ -6677,7 +6675,7 @@ A Microsoft Excel file with the most important equations already laid out is ava
 
 Degrees = ArcSeconds / 3600
 Radians = Degrees • ( π / 180)
- EXAMPLE: Our Space telescope can resolve down to 0.05 arc-seconds. What is this in radians? First, we convert arc-seconds to Degrees. 0.05 / 3600 = 1.389E-05 degrees Then to Radians 1.389E-05 • ( π / 180) = 2.42E-07 radians
+EXAMPLE: Our Space telescope can resolve down to 0.05 arc-seconds. What is this in radians? First, we convert arc-seconds to Degrees. 0.05 / 3600 = 1.389E-05 degrees Then to Radians 1.389E-05 • ( π / 180) = 2.42E-07 radians
 
 ### Calculating Angular Diameter for distant objects when given Actual Diameters and Distances
 
@@ -6689,7 +6687,7 @@ Where:
 d: Diameter of object
 D: Distance between observer and object.
 NOTE: d/D must be expressed in the same unit.
- EXAMPLE: Earth's moon has a diameter of about 3,474 km and is about 384,000~ km from Earth. What is its angular size? 2 • arctan (½ • 3,474 / 384,000) = 0.009 radians
+EXAMPLE: Earth's moon has a diameter of about 3,474 km and is about 384,000~ km from Earth. What is its angular size? 2 • arctan (½ • 3,474 / 384,000) = 0.009 radians
 
 ### Calculating Distance when given Angular and Actual Diameters for distant objects
 
@@ -6701,7 +6699,7 @@ Where:
 d: Diameter of object
 D: Distance between observer and object.
 NOTE: d/D must be expressed in the same unit.
- EXAMPLE: The Hubble Space Telescope has a visual resolution of 0.1 arc-seconds (0.00000048 radians). How far away can it see an object 100 meters in diameter? 100 / [ 2 * TAN(0.00000048/2) ] = 208,333,333.33 meters or 208,333.33 kilometers
+EXAMPLE: The Hubble Space Telescope has a visual resolution of 0.1 arc-seconds (0.00000048 radians). How far away can it see an object 100 meters in diameter? 100 / [ 2 * TAN(0.00000048/2) ] = 208,333,333.33 meters or 208,333.33 kilometers
 
 ### Dawes Limit for Resolution of an Visual Light Optical Telescope
 
@@ -7517,6 +7515,7 @@ Certain Fortran operators have precedence over others when combined in an expres
 Use parentheses to specify the order in which operators are evaluated within an expression. Expressions within parentheses are treated as an entity.
 
 In an expression containing more than one operation, the processor first evaluates any expressions within parentheses. Subexpressions within parentheses are evaluated beginning with the innermost subexpression and proceeding sequentially to the outermost. The processor then scans the expression from left to right and performs the operations according to the operator precedence described previously.
+```
 <|endoftext|>
 Find all School-related info fast with the new School-Specific MBA Forum
 
@@ -7917,8 +7916,7 @@ vr = next(vr)
 else // dist(v,vr) == dist(v,vl)
 ans = ans + 1
 vl = prev(vl)
-vr = next(vr)
-``````
+vr = next(vr)``````
 
 (By precalculating the prefix sums, you can find `dist` in O(1).)
 
@@ -7938,11 +7936,10 @@ A simple understanding of this array is as follows. Stretch your graph and lay i
 
 For your example and for vertex "b" chosen as `v`:
 
-``````          a--------b--c--d--e
+``````a--------b--c--d--e
 --|--|--|--|--|--|--|--|--|-->
 -4 -3 -2 -1  0  1  2  3  4
-a: ... 0  1  0  0  1  1  1  1  0 ...
-``````
+a: ... 0  1  0  0  1  1  1  1  0 ...``````
 
 For another array, array `b`, we define the values in a symmetrical way with respect to origin, as if we have inverted the direction of the axis:
 
@@ -7957,8 +7954,7 @@ Let us now consider more closely arrays `a` and `b` and how do they change when 
 For arbitrary vertex `v` denote `d=dist(v0,v)`. Then it is easy to see that for vertex `v` the arrays `a` and `b` are just arrays `a0` and `b0` shifted by `d`:
 
 ``````a[i]=a0[i+d]
-b[i]=b0[i-d]
-``````
+b[i]=b0[i-d]``````
 
 It is obvious if you remember the picture with the tree stretched along a coordinate axis.
 
@@ -7966,8 +7962,7 @@ Now let us consider one more array, `S` (one array for all vertices), and for ea
 
 More precisely, let us define array `S` so that for each `d`
 
-``````S[d] = sum_over_i(a0[i+d]*b0[i-d])
-``````
+``````S[d] = sum_over_i(a0[i+d]*b0[i-d])``````
 
 Once we know the `S` array, we can iterate over vertices and for each vertex `v` obtain its `sum(c)` simply as `S[d]` with `d=dist(v,v0)`, because for each vertex `v` we have `sum(c)=sum(a0[i+d]*b0[i-d])`.
 
@@ -7984,10 +7979,10 @@ calculate S = corrected_convolution(a0, b0)    // O(L log L)
 v0 = leftmost vertex (root)
 for v in vertices:
 d = dist(v0, v)
-ans = ans + (S[d]-1)/2
-``````
+ans = ans + (S[d]-1)/2``````
 
 (I call it `corrected_convolution` because `S` is not exactly a convolution, but a very similar object for which a similar algorithm can be applied. Moreover, you can even define `S'[2*d]=S[d]=sum(a0[i+d]*b0[i-d])=sum(a0[i]*b0[i-2*d])`, and then `S'` is the convolution proper.)
+```
 <|endoftext|>
 Take Class 10 Tuition from the Best Tutors
 
@@ -8361,16 +8356,16 @@ Here are the steps of a smart word wrap algorithm with combinations:
 6. Find the best result
 
 In phase 1, the words will look like this:
-       ("aaa", "bb", "cc", "ddddd")
+("aaa", "bb", "cc", "ddddd")
 
 In phase 2, we will have an array with two sub-arrays, which contains other sub-arrays:
-    (
+(
 ["aaa", ["bb", ["cc", ["ddddd"]]], ["bb", "cc", ["ddddd"]]],
 ["aaa", "bb", ["cc", ["ddddd"]]],
 )
 
 The phase 3 represents a small transformation of the paths from the phase 2:
-    (
+(
 [
 { "aaa" => [{ "bb" => [{ "cc" => "ddddd" }] }] },
 { "aaa" => [{ "bb cc" => "ddddd" }] },
@@ -8379,14 +8374,14 @@ The phase 3 represents a small transformation of the paths from the phase 2:
 )
 
 In phase 4, we need to create the combinations using the paths from the phase 3:
-    (
+(
 [[[["aaa", "bb", "cc", "ddddd"]]]],
 [[["aaa", "bb cc", "ddddd"]]],
 [[["aaa bb", "cc", "ddddd"]]],
 )
 
 In phase 5, the combinations have to be arrays of strings, so we need to normalize them:
-    (
+(
 ["aaa", "bb", "cc", "ddddd"],
 ["aaa", "bb cc", "ddddd"],
 ["aaa bb", "cc", "ddddd"],
@@ -9163,7 +9158,7 @@ original
 # COMPOUND INTEREST
 
 Definition of Compound Interest.
- If, at stated intervals during the term of an investment, the interest due is added to the principal and thereafter earns interest, the sum by which the original principal has increased by the end of the term of the investment is called compound interest.  At the end of the term, the total amount due, which consists of the original principal plus the compound interest, is called the compound amount.  We speak of interest being compounded, or payable, or converted into principal. The time between successive conversions of interest into principal is called the conversion period.  In a compound interest transaction we must know: o the conversion period and o the rate at which interest is earned during a conversion period.  Thus, if the rate is 6%, compounded quarterly, the conversion period is 3 months and interest is earned at the rate 6% per year during each period, or at the rate 1.5% per conversion period (or 1.5% per quarter, that is 6% per annum divided by into 4 quarters).
+If, at stated intervals during the term of an investment, the interest due is added to the principal and thereafter earns interest, the sum by which the original principal has increased by the end of the term of the investment is called compound interest.  At the end of the term, the total amount due, which consists of the original principal plus the compound interest, is called the compound amount.  We speak of interest being compounded, or payable, or converted into principal. The time between successive conversions of interest into principal is called the conversion period.  In a compound interest transaction we must know: o the conversion period and o the rate at which interest is earned during a conversion period.  Thus, if the rate is 6%, compounded quarterly, the conversion period is 3 months and interest is earned at the rate 6% per year during each period, or at the rate 1.5% per conversion period (or 1.5% per quarter, that is 6% per annum divided by into 4 quarters).
 
 Example 1. Find the compound amount after 1 year if \$100 is invested at the rate 8%, compounded quarterly. Solution. The rate per conversion period is 2%. Original principal is \$100. • • • • At the end of the first 3 months or first quarter, a \$2.000 interest is due, the new principal is \$102.000 At end of the second quarter, a \$2.040 interest is due. New principal is \$104.040 At end of the third quarter, a \$2.081 interest is due. The new principal is \$106.121 At end of 1 yr, \$2.122 interest is due. New principal is \$108.243.
 
@@ -9176,11 +9171,11 @@ scribd
 <|endoftext|>
 The OEIS is supported by the many generous donors to the OEIS Foundation.
 
- Year-end appeal: Please make a donation to the OEIS Foundation to support ongoing development and maintenance of the OEIS. We are now in our 59th year, we have over 358,000 sequences, and we’ve crossed 10,300 citations (which often say “discovered thanks to the OEIS”). Other ways to Give
- Hints (Greetings from The On-Line Encyclopedia of Integer Sequences!)
- A193872 Even dodecagonal numbers: 4*n*(5*n - 2). 3
- 0, 12, 64, 156, 288, 460, 672, 924, 1216, 1548, 1920, 2332, 2784, 3276, 3808, 4380, 4992, 5644, 6336, 7068, 7840, 8652, 9504, 10396, 11328, 12300, 13312, 14364, 15456, 16588, 17760, 18972, 20224, 21516, 22848, 24220, 25632, 27084, 28576, 30108, 31680 (list; graph; refs; listen; history; text; internal format)
- OFFSET 0,2 COMMENTS Even 12-gonal numbers. Bisection of A051624. LINKS Harvey P. Dale, Table of n, a(n) for n = 0..1000 Index entries for linear recurrences with constant coefficients, signature (3,-3,1). FORMULA a(n) = 4*A147874(n+1). a(n) = 4*n*A016885(n-1), n >= 1. MATHEMATICA PolygonalNumber[12, 2*Range[0, 40]] (* Requires Mathematica version 10 or later *) (* Harvey P. Dale, Jan 02 2017 *) PROG (PARI) a(n)=4*n*(5*n-2) \\ Charles R Greathouse IV, Jun 17 2017 CROSSREFS Cf. A016885, A051624, A147874. Sequence in context: A008425 A154507 A105916 * A258617 A307061 A074359 Adjacent sequences: A193869 A193870 A193871 * A193873 A193874 A193875 KEYWORD nonn,easy AUTHOR Omar E. Pol, Aug 19 2011 STATUS approved
+Year-end appeal: Please make a donation to the OEIS Foundation to support ongoing development and maintenance of the OEIS. We are now in our 59th year, we have over 358,000 sequences, and we’ve crossed 10,300 citations (which often say “discovered thanks to the OEIS”). Other ways to Give
+Hints (Greetings from The On-Line Encyclopedia of Integer Sequences!)
+A193872 Even dodecagonal numbers: 4*n*(5*n - 2). 3
+0, 12, 64, 156, 288, 460, 672, 924, 1216, 1548, 1920, 2332, 2784, 3276, 3808, 4380, 4992, 5644, 6336, 7068, 7840, 8652, 9504, 10396, 11328, 12300, 13312, 14364, 15456, 16588, 17760, 18972, 20224, 21516, 22848, 24220, 25632, 27084, 28576, 30108, 31680 (list; graph; refs; listen; history; text; internal format)
+OFFSET 0,2 COMMENTS Even 12-gonal numbers. Bisection of A051624. LINKS Harvey P. Dale, Table of n, a(n) for n = 0..1000 Index entries for linear recurrences with constant coefficients, signature (3,-3,1). FORMULA a(n) = 4*A147874(n+1). a(n) = 4*n*A016885(n-1), n >= 1. MATHEMATICA PolygonalNumber[12, 2*Range[0, 40]] (* Requires Mathematica version 10 or later *) (* Harvey P. Dale, Jan 02 2017 *) PROG (PARI) a(n)=4*n*(5*n-2) \\ Charles R Greathouse IV, Jun 17 2017 CROSSREFS Cf. A016885, A051624, A147874. Sequence in context: A008425 A154507 A105916 * A258617 A307061 A074359 Adjacent sequences: A193869 A193870 A193871 * A193873 A193874 A193875 KEYWORD nonn,easy AUTHOR Omar E. Pol, Aug 19 2011 STATUS approved
 
 Contribute new seq. or comment | Format | Style Sheet | Transforms | Superseeker | Recents The OEIS Community | Maintained by The OEIS Foundation Inc.
 
@@ -10123,7 +10118,7 @@ Calculations:
 
 Calculations:
 
- Subject Mathematics Due By (Pacific Time) 07/22/2015 12:00 am
+Subject Mathematics Due By (Pacific Time) 07/22/2015 12:00 am
 TutorRating
 pallavi
 
@@ -10213,6 +10208,7 @@ Quiz of this Question
 Please comment below if you find anything wrong in the above post
 
 My Personal Notes arrow_drop_up
+```
 <|endoftext|>
 # Thread: epsilon delta proof for 2 variable limit
 
@@ -10504,10 +10500,10 @@ Can't we construct a mapping from $V^3(R^1)$ to $R$ such that $a.b.c = a_{x}b_{x
 <|endoftext|>
 The OEIS Foundation is supported by donations from users of the OEIS and by a grant from the Simons Foundation.
 
- Hints (Greetings from The On-Line Encyclopedia of Integer Sequences!)
- A271143 Numbers k such that 42*k^3 + 270*k^2 - 26436*k + 250703 is prime. 12
- 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 41, 43, 44, 48, 51, 54, 55, 56, 58, 61, 62, 63, 64, 65, 66, 67, 69, 71, 76, 78, 79, 84, 87, 88, 89, 90, 92 (list; graph; refs; listen; history; text; internal format)
- OFFSET 1,3 COMMENTS 40 is the first value not in the sequence. LINKS Robert Price, Table of n, a(n) for n = 1..3092 Eric Weisstein's World of Mathematics, Prime-Generating Polynomials EXAMPLE 4 is in this sequence since 42*4^3 + 270*4^2 - 26436*4 + 250703 = 151967, which is prime. MATHEMATICA Select[Range[0, 100], PrimeQ[42#^3 + 270#^2 - 26436# + 250703] &] PROG (PARI) is(n)=isprime(42*n^3+270*n^2-26436*n+250703) \\ Charles R Greathouse IV, Feb 17 2017 CROSSREFS Cf. A050265-A050268, A005846, A007641, A007635, A048988, A256585, A271980, A272074, A272075, A272160, A271144. Sequence in context: A267069 A083243 A002837 * A056561 A321993 A236674 Adjacent sequences:  A271140 A271141 A271142 * A271144 A271145 A271146 KEYWORD nonn AUTHOR Robert Price, Apr 23 2016 STATUS approved
+Hints (Greetings from The On-Line Encyclopedia of Integer Sequences!)
+A271143 Numbers k such that 42*k^3 + 270*k^2 - 26436*k + 250703 is prime. 12
+0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 41, 43, 44, 48, 51, 54, 55, 56, 58, 61, 62, 63, 64, 65, 66, 67, 69, 71, 76, 78, 79, 84, 87, 88, 89, 90, 92 (list; graph; refs; listen; history; text; internal format)
+OFFSET 1,3 COMMENTS 40 is the first value not in the sequence. LINKS Robert Price, Table of n, a(n) for n = 1..3092 Eric Weisstein's World of Mathematics, Prime-Generating Polynomials EXAMPLE 4 is in this sequence since 42*4^3 + 270*4^2 - 26436*4 + 250703 = 151967, which is prime. MATHEMATICA Select[Range[0, 100], PrimeQ[42#^3 + 270#^2 - 26436# + 250703] &] PROG (PARI) is(n)=isprime(42*n^3+270*n^2-26436*n+250703) \\ Charles R Greathouse IV, Feb 17 2017 CROSSREFS Cf. A050265-A050268, A005846, A007641, A007635, A048988, A256585, A271980, A272074, A272075, A272160, A271144. Sequence in context: A267069 A083243 A002837 * A056561 A321993 A236674 Adjacent sequences:  A271140 A271141 A271142 * A271144 A271145 A271146 KEYWORD nonn AUTHOR Robert Price, Apr 23 2016 STATUS approved
 
 Contribute new seq. or comment | Format | Style Sheet | Transforms | Superseeker | Recent The OEIS Community | Maintained by The OEIS Foundation Inc.
 

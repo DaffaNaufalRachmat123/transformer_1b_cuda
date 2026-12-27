@@ -1388,166 +1388,6 @@ Definisi asli dari kimia organik ini berasal dari kesalahpahaman bahwa semua sen
 دراسة المواد العضوية تتضمن استخدام المطيافية (مثل رنين مغناطيسي نووي) ومطيافية الكتلة والطرق الفيزيائية والكيميائية الأخرى لتحديد التركيب الكيميائي والصيغة الكيميائية للمركبات العضوية وفهم تفاعلاتها، بل وإضافة مواد يستفيد منها الإنسان، مثل الأدوية والأسمدة والبوليميرات المختلفة المستخدمة أحيانها كعوازل كهربائية أو حرارية أو صوتية. يدخل في تركيب المواد العضوية بصفة أساسية الكربون والنتروجين والهيدروجين والأكسجين. الكربون هو عمودها الفقري حيث أنه رباعي التكافؤ، وقابل لتكوين سلاسل طويلة وحلقات لجزيئات عضوية، مثل جزيئات البروتين المتعددة والبوليمرات المختلفة . دراسة خواص المواد تتضمن الخواص الفيزيائية والكيميائية، وتستخدم طرقًا شبيهة وطرق تقدير التفاعلية الكيميائية، بهدف فهم سلوك المادة العضوية في شكلها النقي (إن وجد)، وفي المحاليل والمزائج والأشكال المصنعة. وتتضمن دراسة التفاعلات العضوية التحقيق في نطاقها باستخدامها في إعداد المركبات الهدف (مثل المنتجات الطبيعية والأدوية والمكثورات وغيرها) عن طريق الاصطناع الكيميائي، فضلا عن دراسة مركزة في تفاعلية الجزيئات...
 <|endoftext|>
 <|lang_en|>
-# Release
-
-Originally released 24th September 2021, v1.1 released 13 July 2025.
-
-## Lead Authors
-
-- [Andrew van der Stock](mailto:vanderaj@owasp.org) (twitter: [@vanderaj](https://x.com/vanderaj))
-- [Brian Glas](mailto:brian.glas@owasp.org) (twitter: [@infosecdad](https://x.com/infosecdad))
-- [Neil Smithline](mailto:neil.smithline@owasp.org) (twitter: [@appsecneil](https://x.com/appsecneil))
-- [Torsten Gigler](mailto:torsten.gigler@owasp.org) (twitter: [@torsten_tweet](https://x.com/torsten_tweet))
-
-## Contributors
-
-- Orange Tsai [@orange_8361](https://x.com/orange_8361), Author of A10-2021: Server Side Request Forgery
-- Jim Manico [@manicode](https://x.com/manicode) and Jakub Maćkowski [@kubamackowski](https://x.com/kubamackowski) - OWASP CheatSheets Coordination
-
-## How you can help
-
-At this stage, we are asking for
-
-- Data scientists - please peer review our analysis
-- Web designers - we need to make a mobile friendly version
-- Translators - please review the English text to make sure it's translatable
-- ASVS, Testing Guide, and Code Review Guide leadership - please use our data and help us link our documents and standards together
-
-## Log issues and pull requests
-
-Please log any corrections or issues:
-
-- [https://github.com/OWASP/Top10/issues](https://github.com/OWASP/Top10/issues)
-<|translate|><|lang_ja|>
-# リリース
-
-2021年9月24日 リリース
-
-## 筆頭著者
-
-- [Andrew van der Stock](mailto:vanderaj@owasp.org) (twitter: [@vanderaj](https://x.com/vanderaj))
-- [Brian Glas](mailto:brian.glas@owasp.org) (twitter: [@infosecdad](https://x.com/infosecdad))
-- [Neil Smithline](mailto:neil.smithline@owasp.org) (twitter: [@appsecneil](https://x.com/appsecneil))
-- [Torsten Gigler](mailto:torsten.gigler@owasp.org) (twitter: [@torsten_tweet](https://x.com/torsten_tweet))
-
-## コントリビューター
-
-- Orange Tsai [@orange_8361](https://x.com/orange_8361), A10-2021: サーバーサイドリクエストフォージェリ 著者
-- Jim Manico [@manicode](https://x.com/manicode) と Jakub Maćkowski [@kubamackowski](https://x.com/kubamackowski) - OWASP CheatSheets コーディネーション
-
-## 支援の方法
-
-現在、以下の方々を必要としています
-
-- データサイエンティスト - 私たちの分析のピアレビューをお願いします
-- Webデザイナー - モバイルフレンドリーなバージョンの制作を必要としています
-- 翻訳者 - 翻訳のために英語のテキストのレビューをお願いします
-- ASVS、Testing GuideそしてCode Review Guideのリーダー - 私たちのデータを活用してください。また、私たちのドキュメントや標準を共に結びつけるための支援をお願いします。
-
-## イシューとプルリクエストの起票
-
-修正やイシューの起票をお願いします:
-
-- [https://github.com/OWASP/Top10/issues](https://github.com/OWASP/Top10/issues)
-<|translate|><|lang_id|>
-## Rilis
-
-Rilis tanggal 24 September 2021
-
-## Penulis Utama
-
-- [Andrew van der Stock](mailto:vanderaj@owasp.org) (twitter: [@vanderaj](https://x.com/vanderaj))
-- [Brian Glas](mailto:brian.glas@owasp.org) (twitter: [@infosecdad](https://x.com/infosecdad))
-- [Neil Smithline](mailto:neil.smithline@owasp.org) (twitter: [@appsecneil](https://x.com/appsecneil))
-- [Torsten Gigler](mailto:torsten.gigler@owasp.org) (twitter: [@torsten_tweet](https://x.com/torsten_tweet))
-
-## Kontributor
-
-- Orange Tsai, penulis A10-2021: Server Side Request Forgery
-- Jim Manico danJakub Maćkowski - OWASP CheatSheets Coordination
-
-## Bagaimana Anda dapat berkontribusi
-
-Pada level ini, kami mengharapkan
-
-- Pengolah data - mereview analisa kami
-- Desainer web - kami membutuhkan versi yang sesuai untuk perangkat portabel
-- Translators - menolong meninjau teks bahasa Inggris untuk memastikan ini dapat diterjemahkan
-- ASVS, panduan testing, dan pemimpin panduan tinjauan kode - silahkan menggunakan data kami dan membantu kami menghubungkan 
-dokumen kami dan standarnya secara bersama-sama.
-
-## Masalah log dan permintaan penarikan
-
-Berikan koreksi apapun atau jika ada isu pada:
-
-- [https://github.com/OWASP/Top10/issues](https://github.com/OWASP/Top10/issues)
-<|translate|>[AR]
-# الاصدار 
-
- 24th September 2021
-
-## المؤلفون الرئيسيون
-
-- [Andrew van der Stock](mailto:vanderaj@owasp.org) (twitter: [@vanderaj](https://x.com/vanderaj))
-- [Brian Glas](mailto:brian.glas@owasp.org) (twitter: [@infosecdad](https://x.com/infosecdad))
-- [Neil Smithline](mailto:neil.smithline@owasp.org) (twitter: [@appsecneil](https://x.com/appsecneil))
-- [Torsten Gigler](mailto:torsten.gigler@owasp.org) (twitter: [@torsten_tweet](https://x.com/torsten_tweet))
-
-## المساهمين
-
-- Orange Tsai [@orange_8361](https://x.com/orange_8361), Author of A10-2021: Server Side Request Forgery
-- Jim Manico [@manicode](https://x.com/manicode) and Jakub Maćkowski [@kubamackowski](https://x.com/kubamackowski) - OWASP CheatSheets Coordination
-
-## المترجمين
-
--  [Malek Aldossary](https://x.com/Malajab), [Mohammed Alsuhaymi](https://x.com/msuhaymi),[Thamer Alshammeri](https://x.com/t44t_), [Yara Eissa Abdu Ajeebi](https://x.com/YE_A1), [Wesal Majeed Alobaidi](https://x.com/Wesal_m6), [Amal Almutairi](http://linkedin.com/in/amal-almutairi-9a617915b), [Noura Abdulmohsen Alsubaie](https://x.com/NouraAlsubaie97), [Mohammed Ibrahem Alsheky](https://www.linkedin.com/in/mohammed-ibrahem-6b088368), [Zainab Hussain Al Hussain](https://x.com/zain303), [FAHAD ALOTAIFEE](https://x.com/fad_777), [Nowayer](https://x.com/_Nowayer_), [Saja Alqurashi](https://x.com/saja_alqurashi), [Raghad Aljabr](http://linkedin.com/in/raghad-aljabr-3b3846124), [Majed alrhyel](https://x.com/1en_majed), [Almaha](https://x.com/emy797kay), [Mohammed AL Busaidi](https://www.linkedin.com/in/mohammed-al-busaidi-124988ab), [Aljohara Alsubaie](http://linkedin.com/in/aljohara-alsubaie-538b3b168), [Rana Gharmallah Alzahrani](http://linkedin.com/in/rana-alzahrani-26447b19b), [Haniya](https://x.com/_______HAA), [Fahdah Alhadayan ](https://www.linkedin.com/in/fahdahmh ), [Ibtisam AlTuraif](https://x.com/EbAlturaif), [Abeer Alwelaie ](https://x.com/abeerp7_), [Nasser bin Hasen ](https://x.com/r00t_nasser), [Mubark Allaghbi](https://x.com/mallaghbi), [Roaa Aljohani](https://www.linkedin.com/in/roaa-aljohani-86824b89)
-
-## كيف تقوم بمساعدتنا
-
-في هذه المراحل، نطلب مساعدتك فيما يلي:
-
-- علماء البيانات: يرجى مراجعة التحليلات التي قمنا بها.
-- مصمّمو الويب: نحتاج إلى إنشاء نسخة متوافقة مع الأجهزة المحمولة.
-- المترجمون: يرجى مراجعة النص باللغة الإنجليزية والتأكد أنه قابل للترجمة.
-
-## طلبات الرفع وتسجيل التذاكر
-
-في حال وجود أي مشكلة أو تعديل، يرجى زيارة الرابط التالي:
-
-- [https://github.com/OWASP/Top10/issues](https://github.com/OWASP/Top10/issues)
-<|translate|>[ZH]
-# 发表版本
-
-于 2021 年 9 月 24 日正式发表
-
-## 专案主导者
-
-- [Andrew van der Stock](mailto:vanderaj@owasp.org) (twitter: [@vanderaj](https://x.com/vanderaj))
-- [Brian Glas](mailto:brian.glas@owasp.org) (twitter: [@infosecdad](https://x.com/infosecdad))
-- [Neil Smithline](mailto:neil.smithline@owasp.org) (twitter: [@appsecneil](https://x.com/appsecneil))
-- [Torsten Gigler](mailto:torsten.gigler@owasp.org) (twitter: [@torsten_tweet](https://x.com/torsten_tweet))
-
-## 共享专家
-
-- Orange Tsai, [@orange_8361](https://x.com/orange_8361) A10-2021: 服务端请求伪造 的作者
-- Jim Manico [@manicode](https://x.com/manicode) 和 Jakub Maćkowski [@kubamackowski](https://x.com/kubamackowski)
-
-## 你能如何帮助
-
-在目前阶段，我們需要
-
-- 资料科学家 - 协助确认我們的资料分析結果
-- 网页设计师 - 我們需要做一個交互友善的版本
-- 翻译人员 - 请协助确认英文版本文字並确认可被翻译到其他语言版本
-- ASVS, Testing Guide, 和 Code Review Guide 专案领袖 - 请使用我們的资料并协助我們把其他的文件和标准连接起來
-
-## 问题及 Pull Request
-
-请将任何问题或是需被修改的地方记录到此:
-
-- [https://github.com/OWASP/Top10/issues](https://github.com/OWASP/Top10/issues)
-<|endoftext|>
-<|lang_en|>
 # About OWASP
 
 The Open Worldwide Application Security Project (OWASP) is an open community dedicated to enabling organizations to develop, purchase, and maintain applications and APIs that can be trusted.
@@ -1734,17 +1574,7 @@ standard since its inception in 2003. If you want to use the OWASP Top
 10 as a coding or testing standard, know that it is the bare minimum and
 just a starting point.
 
-One of the difficulties of using the OWASP Top 10 as a standard is that
-we document AppSec risks, and not necessarily easily testable issues.
-For example, A04:2021-Insecure Design is beyond the scope of most forms
-of testing. Another example is testing whether in-place, in-use, and effective
-logging and monitoring are implemented, which can only be done with interviews and requesting a
-sampling of effective incident responses. A static code analysis tool
-can look for the absence of logging, but it might be impossible to
-determine if business logic or access control is logging critical
-security breaches. Penetration testers may only be able to determine
-that they have invoked incident response in a test environment, which
-is rarely monitored in the same way as production.
+One of the difficulties of using the OWASP Top 10 as a standard is that we document AppSec risks, and not necessarily easily testable issues. For example, A04:2021-Insecure Design is beyond the scope of most forms of testing. Another example is testing whether in-place, in-use, and effective logging and monitoring are implemented, which can only be done with interviews and requesting a sampling of effective incident responses. A static code analysis tool can look for the absence of logging, but it might be impossible to determine if business logic or access control is logging critical security breaches. Penetration testers may only be able to determine that they have invoked incident response in a test environment, which is rarely monitored in the same way as production.
 
 Here are our recommendations for when it is appropriate to use the OWASP
 Top 10:
@@ -1816,17 +1646,7 @@ standard since its inception in 2003. If you want to use the OWASP Top
 10 as a coding or testing standard, know that it is the bare minimum and
 just a starting point.
 
-One of the difficulties of using the OWASP Top 10 as a standard is that
-we document appsec risks, and not necessarily easily testable issues.
-For example, A04:2021-Insecure Design is beyond the scope of most forms
-of testing. Another example is testing in place, in use, and effective
-logging and monitoring can only be done with interviews and requesting a
-sampling of effective incident responses. A static code analysis tool
-can look for the absence of logging, but it might be impossible to
-determine if business logic or access control is logging critical
-security breaches. Penetration testers may only be able to determine
-that they have invoked incident response in a test environment, which
-are rarely monitored in the same way as production.
+One of the difficulties of using the OWASP Top 10 as a standard is that we document appsec risks, and not necessarily easily testable issues. For example, A04:2021-Insecure Design is beyond the scope of most forms of testing. Another example is testing in place, in use, and effective logging and monitoring can only be done with interviews and requesting a sampling of effective incident responses. A static code analysis tool can look for the absence of logging, but it might be impossible to determine if business logic or access control is logging critical security breaches. Penetration testers may only be able to determine that they have invoked incident response in a test environment, which are rarely monitored in the same way as production.
 
 Here are our recommendations for when it is appropriate to use the OWASP
 Top 10:
@@ -1859,24 +1679,13 @@ of the OWASP Top 10, because it’s simply untrue.
 # Bagaimana cara menggunakan OWASP Top 10 sebagai sebuah standarisasi
 
 OWASP Top 10 terutama merupakan dokumen kesadaran. Bagaimanapun, hal ini
-tidak menutup organisasi untuk menggunakannya sebagai sebuah standar de 
+tidak menutup organisasi untuk menggunakannya sebagai sebuah standar de
 facto pada industri keamanan aplikasi sejak kelahirannya pada tahun 2003.
-Apabila anda ingin menggunakan OWASP Top 10 sebagai standar dalam coding 
+Apabila anda ingin menggunakan OWASP Top 10 sebagai standar dalam coding
 atau pengujian, ketahuilah bahwa ini adalah batas minimal dan hanya sebuah
 tahap awal.
 
-Salah satu kesulitan dalam menggunakan OWASP Top 10 sebagai sebuah standar
-adalah kita mendokumentasikan resiko keamanan aplikasi, dan belum tentu
-sebuah masalah yang mudah diuji. Sebagai contohnya, A04:2021-Insecure Design
-yang mana berada di luar cakupan sebagian besar bentuk dari pengujian.
-Contoh lainnya adalah pengujian di tempat, digunakan, dan pencatatan dan
-pemantauan yang efektif hanya dapat dilakukan dengan wawancara dan meminta
-sebuah sampel dari respon tanggapan insiden yang efektif. Sebuah alat analisa
-kode statis dapat melihat mengenai ketidakhadiran pada pencatatan, namun hal
-ini mungkin mustahil untuk ditentukan apabila business logic atau kontrol
-akses mencatat penjebolan keamanan yang kritis. penguji penetrasi hanya dapat
-menentukan bahwa mereka telah memanggil respons insiden di lingkungan pengujian, 
-yang jarang dipantau dengan cara yang sama seperti pada produksi.
+Salah satu kesulitan dalam menggunakan OWASP Top 10 sebagai sebuah standar adalah kita mendokumentasikan resiko keamanan aplikasi, dan belum tentu sebuah masalah yang mudah diuji. Sebagai contohnya, A04:2021-Insecure Design yang mana berada di luar cakupan sebagian besar bentuk dari pengujian. Contoh lainnya adalah pengujian di tempat, digunakan, dan pencatatan dan pemantauan yang efektif hanya dapat dilakukan dengan wawancara dan meminta sebuah sampel dari respon tanggapan insiden yang efektif. Sebuah alat analisa kode statis dapat melihat mengenai ketidakhadiran pada pencatatan, namun hal ini mungkin mustahil untuk ditentukan apabila business logic atau kontrol akses mencatat penjebolan keamanan yang kritis. penguji penetrasi hanya dapat menentukan bahwa mereka telah memanggil respons insiden di lingkungan pengujian, yang jarang dipantau dengan cara yang sama seperti pada produksi.
 
 Berikut adalah rekomendasi kami mengenai kapan waktu yang tepat untuk
 menggunakan OWASP Top 10:
@@ -1899,7 +1708,7 @@ Kami akan mendorong siapa pun yang ingin mengadopsi standar keamanan
 aplikasi untuk menggunakan OWASP Application Security Verification
 Standar (ASVS), yang mana ini dirancang agar dapat diverifikasi dan
 diuji, dan dapat digunakan di berbagai bagian dari siklus hidup
-pengembangan yang aman. 
+pengembangan yang aman.
 
 ASVS hanyalah sebuah pilihan yang dapat diterima untuk vendor alat.
 Alat tidak bisa secara menyeluruh mendeteksi, menguji, ataupun melindungi
@@ -2011,7 +1820,7 @@ Kontribusi terhadap proyek seperti komentar, koreksi, atau terjemahan harus dila
 <|translate|><|lang_id|>
 # Daftar Isi
 
-* [Daftar Isi](0x00-toc.md)  
+* [Daftar Isi](0x00-toc.md)
 * [Tentang OWASP](0x01-about-owasp.md)
 * [Kata Pengantar](0x02-foreword.md)
 * [Pendahuluan](0x03-introduction.md)
@@ -2019,17 +1828,17 @@ Kontribusi terhadap proyek seperti komentar, koreksi, atau terjemahan harus dila
 * [Risiko Keamanan API](0x10-api-security-risks.md)
 * [OWASP Top 10 Risiko Keamanan API - 2023](0x11-t10.md)
 * [API1:2023 Kerusakan Otorisasi Tingkat Obyek](0xa1-broken-object-level-authorization.md)
-* [API2:2023 Kerusakan Otentikasi](0xa2-broken-authentication.md)  
+* [API2:2023 Kerusakan Otentikasi](0xa2-broken-authentication.md)
 * [API3:2023 Kerusakan Otorisasi Tingkat Properti Obyek](0xa3-broken-object-property-level-authorization.md)
 * [API4:2023 Konsumsi Sumber Daya yang Tidak Dibatasi](0xa4-unrestricted-resource-consumption.md)
 * [API5:2023 Kerusakan Otorisasi Tingkat Fungsi](0xa5-broken-function-level-authorization.md)
-* [API6:2023 Akses Tanpa Batas ke Aliran Bisnis Sensitif](0xa6-unrestricted-access-to-sensitive-business-flows.md) 
+* [API6:2023 Akses Tanpa Batas ke Aliran Bisnis Sensitif](0xa6-unrestricted-access-to-sensitive-business-flows.md)
 * [API7:2023 Pemalsuan Permintaan Sisi Server](0xa7-server-side-request-forgery.md)
 * [API8:2023 Kesalahan Konfigurasi Keamanan](0xa8-security-misconfiguration.md)
 * [API9:2023 Manajemen Inventaris yang Tidak Tepat](0xa9-improper-inventory-management.md)
 * [API10:2023 Konsumsi API yang Tidak Aman](0xaa-unsafe-consumption-of-apis.md)
 * [Apa Selanjutnya untuk Pengembang](0xb0-next-devs.md)
-* [Apa Selanjutnya untuk DevSecOps](0xb1-next-devsecops.md)  
+* [Apa Selanjutnya untuk DevSecOps](0xb1-next-devsecops.md)
 * [Metodologi dan Data](0xd0-about-data.md)
 * [Ucapan Terima Kasih](0xd1-acknowledgments.md)
 <|endoftext|>
@@ -2044,7 +1853,7 @@ At OWASP, you'll find free and open:
 
 * Application security tools and standards.
 * Complete books on application security testing, secure code development, and
-  secure code review.
+secure code review.
 * Presentations and [videos][1].
 * [Cheat sheets][2] on many common topics.
 * Standard security controls and libraries.
@@ -2100,12 +1909,12 @@ Open Worldwide Application Security Project (OWASP) adalah komunitas terbuka yan
 
 Di OWASP, Anda akan menemukan gratis dan terbuka:
 
-* Alat dan standar keamanan aplikasi. 
+* Alat dan standar keamanan aplikasi.
 * Buku lengkap tentang pengujian keamanan aplikasi, pengembangan kode yang aman, dan tinjauan kode yang aman.
 * Presentasi dan [video][1].
 * [Cheat sheet][2] berbagai topik umum.
 * Kendali dan pustaka keamanan standar.
-* [Chapter lokal di seluruh dunia][3]. 
+* [Chapter lokal di seluruh dunia][3].
 * Penelitian mutakhir.
 * [Beragam konferensi di seluruh dunia][4].
 * [Mailing list][5] ([arsip][6]).
@@ -2116,9 +1925,9 @@ Semua alat, dokumen, video, presentasi, dan chapter OWASP gratis dan terbuka bag
 
 Kami menganjurkan melihat keamanan aplikasi sebagai masalah orang, proses, dan teknologi, karena pendekatan paling efektif terhadap keamanan aplikasi membutuhkan peningkatan di area ini.
 
-OWASP adalah organisasi jenis baru. Kebebasan kami dari tekanan komersial memungkinkan kami untuk memberikan informasi praktis, tidak bias, dan hemat biaya tentang keamanan aplikasi. 
+OWASP adalah organisasi jenis baru. Kebebasan kami dari tekanan komersial memungkinkan kami untuk memberikan informasi praktis, tidak bias, dan hemat biaya tentang keamanan aplikasi.
 
-OWASP tidak berafiliasi dengan perusahaan teknologi mana pun, meskipun kami mendukung penggunaan teknologi keamanan komersial yang terinformasi. OWASP memproduksi banyak jenis materi dengan cara kolaboratif, transparan, dan terbuka. 
+OWASP tidak berafiliasi dengan perusahaan teknologi mana pun, meskipun kami mendukung penggunaan teknologi keamanan komersial yang terinformasi. OWASP memproduksi banyak jenis materi dengan cara kolaboratif, transparan, dan terbuka.
 
 Yayasan OWASP adalah entitas nirlaba yang memastikan keberhasilan jangka panjang proyek. Hampir semua orang yang terkait dengan OWASP adalah relawan, termasuk dewan OWASP, pemimpin chapter, pemimpin proyek, dan anggota proyek. Kami mendukung penelitian keamanan inovatif dengan hibah dan infrastruktur.
 
@@ -2126,11 +1935,11 @@ Bergabunglah dengan kami!
 
 ## Hak Cipta dan Lisensi
 
-![license](images/license.png) 
+![license](images/license.png)
 
-Hak Cipta © 2003-2023 Yayasan OWASP. Dokumen ini dirilis di bawah [Creative Commons Attribution Share-Alike 4.0 license][8]. Untuk setiap penggunaan kembali atau distribusi, Anda harus menjelaskan kepada orang lain ketentuan lisensi karya ini. 
+Hak Cipta © 2003-2023 Yayasan OWASP. Dokumen ini dirilis di bawah [Creative Commons Attribution Share-Alike 4.0 license][8]. Untuk setiap penggunaan kembali atau distribusi, Anda harus menjelaskan kepada orang lain ketentuan lisensi karya ini.
 
-[1]: https://www.youtube.com/user/OWASPGLOBAL 
+[1]: https://www.youtube.com/user/OWASPGLOBAL
 [2]: https://cheatsheetseries.owasp.org/
 [3]: https://owasp.org/chapters/
 [4]: https://owasp.org/events/
@@ -2184,11 +1993,11 @@ section][4]. Thank you!
 [3]: ./0xd0-about-data.md
 [4]: ./0xd1-acknowledgments.md
 <|translate|><|lang_id|>
-# Kata Pengantar 
+# Kata Pengantar
 
 Elemen inovasi dasar di dunia yang digerakkan aplikasi  hari ini adalah Application Programming Interface (API). Dari bank, ritel, dan transportasi hingga IoT, kendaraan otonom, dan kota pintar, API merupakan bagian penting dari aplikasi seluler, SaaS, dan web aplikasi dan dapat ditemukan dalam aplikasi untuk pelanggan, mitra, dan internal.
 
-Berdasarkan sifatnya, API mengekspos logika aplikasi dan data sensitif seperti Informasi Pribadi yang Dapat Diidentifikasi (PII) dan karena ini, API semakin menjadi target para penyerang. Tanpa API yang aman, inovasi cepat akan menjadi mustahil. 
+Berdasarkan sifatnya, API mengekspos logika aplikasi dan data sensitif seperti Informasi Pribadi yang Dapat Diidentifikasi (PII) dan karena ini, API semakin menjadi target para penyerang. Tanpa API yang aman, inovasi cepat akan menjadi mustahil.
 
 Meskipun masih dapat menggunakan Top 10 risiko keamanan aplikasi web yang lebih luas, namun karena sifat khususnya, dibutuhkan daftar risiko keamanan API yang spesifik. Keamanan API berfokus pada strategi dan solusi untuk memahami dan memitigasi kerentanan unik dan risiko keamanan yang terkait dengan API.
 
@@ -2196,19 +2005,19 @@ Jika Anda sudah akrab dengan [Proyek OWASP Top 10][1], maka Anda akan melihat ke
 
 Anda dapat berkontribusi pada OWASP API Security Top 10 dengan pertanyaan, komentar, dan ide Anda di repositori proyek GitHub kami:
 
-* https://owasp.org/www-project-api-security/ 
+* https://owasp.org/www-project-api-security/
 * https://github.com/OWASP/API-Security/blob/master/CONTRIBUTING.md
 
 Anda dapat menemukan OWASP API Security Top 10 di sini:
 
 * https://owasp.org/www-project-api-security/
-* https://github.com/OWASP/API-Security  
+* https://github.com/OWASP/API-Security
 
 Kami ingin berterima kasih kepada semua kontributor yang membuat proyek ini terwujud dengan upaya dan kontribusi mereka. Mereka semua tercantum di bagian [Ucapan Terima Kasih][4]. Terima kasih!
 
 [1]: https://owasp.org/www-project-top-ten/
 [2]: ./0x10-api-security-risks.md
-[3]: ./0xd0-about-data.md 
+[3]: ./0xd0-about-data.md
 [4]: ./0xd1-acknowledgments.md
 <|endoftext|>
 <|lang_en|>
@@ -2345,16 +2154,16 @@ The OWASP API Security Top 10 2023 is a forward-looking awareness document for
 a fast pace industry. It does not replace other TOP 10's. In this edition:
 
 * We've combined Excessive Data Exposure and Mass Assignment focusing on the
-  common root cause: object property level authorization validation failures.
+common root cause: object property level authorization validation failures.
 * We've put more emphasis on resource consumption, over focusing on the pace
-  they are exhausted.
+they are exhausted.
 * We've created a new category "Unrestricted Access to Sensitive Business Flows"
-  to address new threats, including most of those that can be mitigated using
-  rate limiting.
+to address new threats, including most of those that can be mitigated using
+rate limiting.
 * We added "Unsafe Consumption of APIs" to address something we've started
-  seeing: attackers have started looking for a target's integrated services to
-  compromise those, instead of hitting the APIs of their target directly. This
-  is the right time to start creating awareness about this increasing risk.
+seeing: attackers have started looking for a target's integrated services to
+compromise those, instead of hitting the APIs of their target directly. This
+is the right time to start creating awareness about this increasing risk.
 
 APIs play an increasingly important role in modern microservices architecture,
 Single Page Applications (SPAs), mobile apps, IoT, etc. The OWASP API Security
@@ -2375,7 +2184,7 @@ Thank you!
 
 Ini adalah edisi kedua OWASP API Security Top 10, tepat empat tahun setelah rilis pertama. Banyak perubahan terjadi dalam area keamanan API. Lalu lintas API meningkat dalam fase yang cepat, beberapa protokol API mendapatkan banyak daya tarik, berbagai solusi/vendor keamanan API telah bermunculan, dan tentu saja, para penyerang telah mengembangkan kemampuan dan teknik baru untuk menyerang API. Sudah saatnya untuk memperbarui daftar sepuluh risiko paling kritis keamanan API.
 
-Dengan semakin matangnya industri keamanan API, untuk pertama kalinya, ada [panggilan publik untuk data][1]. Namun sayangnya, tidak ada data yang dikontribusikan, namun berdasarkan pengalaman tim proyek, tinjauan cermat spesialis keamanan API, dan masukan dari komunitas, kami membuat daftar baru ini. Dalam bagian 
+Dengan semakin matangnya industri keamanan API, untuk pertama kalinya, ada [panggilan publik untuk data][1]. Namun sayangnya, tidak ada data yang dikontribusikan, namun berdasarkan pengalaman tim proyek, tinjauan cermat spesialis keamanan API, dan masukan dari komunitas, kami membuat daftar baru ini. Dalam bagian
 [Metodologi dan Data][2], anda akan menemukan informasi rinci mengenai bagaimana versi ini dikembangkan. Informasi lebih rinci mengenai risiko keamanan silakan mengacu ke bagian
 [Risiko Keamanan API][3].
 
@@ -2383,7 +2192,7 @@ OWASP API Security Top 10 2023 adalah dokumen kesadaran berwawasan ke depan untu
 
 * Kami telah menggabungkan Paparan Data Berlebihan dan  Penugasan Massal dengan berfokus pada akar masalah yang sama: kegagalan validasi otorisasi tingkat properti obyek.
 * Kami lebih menekankan pada konsumsi sumber daya, daripada berfokus pada kecepatan mereka dihabiskan.
-* Kami telah membuat kategori baru "Akses Tanpa Batas ke Aliran Bisnis Sensitif" untuk mengatasi ancaman baru, termasuk ancaman yang dapat dimitigasi dengan menggunakan pembatasan. 
+* Kami telah membuat kategori baru "Akses Tanpa Batas ke Aliran Bisnis Sensitif" untuk mengatasi ancaman baru, termasuk ancaman yang dapat dimitigasi dengan menggunakan pembatasan.
 * Kami menambahkan "Konsumsi API yang Tidak Aman" untuk mengatasi sesuatu hal yang mulai kami jumpai: penyerang telah mulai menyasar layanan integrasi target, alih-alih menyerang API target secara langsung. Saat ini adalah saat yang tepat untuk mulai membuat kesadaran atas meningkatnya risiko ini.
 
 API memainkan peranan penting dalam arsitektur mikroservice modern, Single Page Applications (SPA), aplikasi mobile, IoT, dsb. OWASP API Security
@@ -2411,16 +2220,7 @@ The table below summarizes the terminology associated with the risk score.
 | API Specific | Average: **2** | Common **2** | Average **2** | Moderate **2** | Business Specific |
 | API Specific | Difficult: **1** | Difficult **1** | Difficult **1** | Minor **1** | Business Specific |
 
-**Note**: This approach does not take the likelihood of the threat agent into
-account. Nor does it account for any of the various technical details associated
-with your particular application. Any of these factors could significantly
-affect the overall likelihood of an attacker finding and exploiting a particular
-vulnerability. This rating does not take into account the actual impact on your
-business. Your organization will have to decide how much security risk from
-applications and APIs the organization is willing to accept given your culture,
-industry, and regulatory environment. The purpose of the OWASP API Security Top
-10 is not to do this risk analysis for you. Since this edition is not
-data-driven, prevalence results from a consensus among the team members.
+**Note**: This approach does not take the likelihood of the threat agent into account. Nor does it account for any of the various technical details associated with your particular application. Any of these factors could significantly affect the overall likelihood of an attacker finding and exploiting a particular vulnerability. This rating does not take into account the actual impact on your business. Your organization will have to decide how much security risk from applications and APIs the organization is willing to accept given your culture, industry, and regulatory environment. The purpose of the OWASP API Security Top 10 is not to do this risk analysis for you. Since this edition is not data-driven, prevalence results from a consensus among the team members.
 
 ## References
 
@@ -2583,14 +2383,7 @@ Function Level Authorization][5] (BFLA) rather than BOLA.
 
 ### Scenario #1
 
-An e-commerce platform for online stores (shops) provides a listing page with
-the revenue charts for their hosted shops. Inspecting the browser requests, an
-attacker can identify the API endpoints used as a data source for those charts
-and their pattern: `/shops/{shopName}/revenue_data.json`. Using another API
-endpoint, the attacker can get the list of all hosted shop names. With a
-simple script to manipulate the names in the list, replacing `{shopName}` in
-the URL, the attacker gains access to the sales data of thousands of e-commerce
-stores.
+An e-commerce platform for online stores (shops) provides a listing page with the revenue charts for their hosted shops. Inspecting the browser requests, an attacker can identify the API endpoints used as a data source for those charts and their pattern: `/shops/{shopName}/revenue_data.json`. Using another API endpoint, the attacker can get the list of all hosted shop names. With a simple script to manipulate the names in the list, replacing `{shopName}` in the URL, the attacker gains access to the sales data of thousands of e-commerce stores.
 
 ### Scenario #2
 
@@ -2630,13 +2423,13 @@ checks, a user may be able to delete another user's document.
 ## How To Prevent
 
 * Implement a proper authorization mechanism that relies on the user policies
-  and hierarchy.
+and hierarchy.
 * Use the authorization mechanism to check if the logged-in user has access to
-  perform the requested action on the record in every function that uses an
-  input from the client to access a record in the database.
+perform the requested action on the record in every function that uses an
+input from the client to access a record in the database.
 * Prefer the use of random and unpredictable values as GUIDs for records' IDs.
 * Write tests to evaluate the vulnerability of the authorization mechanism. Do
-  not deploy changes that make the tests fail.
+not deploy changes that make the tests fail.
 
 ## References
 
@@ -2656,7 +2449,7 @@ checks, a user may be able to delete another user's document.
 [4]: https://cwe.mitre.org/data/definitions/639.html
 [5]: ./0xa5-broken-function-level-authorization.md
 <|translate|><|lang_id|>
-# API1:2023 Otorisasi Level Obyek yang Rusak 
+# API1:2023 Otorisasi Level Obyek yang Rusak
 
 | Agen ancaman/Vektor serangan | Kelemahan Keamanan | Dampak |
 | - | - | - |
@@ -2671,17 +2464,17 @@ Setiap endpoint API yang menerima ID obyek, dan melakukan tindakan apa pun pada 
 
 Kegagalan dalam mekanisme ini biasanya mengarah pada pengungkapan informasi yang tidak sah, modifikasi, atau penghancuran semua data.
 
-Membandingkan ID pengguna sesi saat ini (misalnya dengan mengekstraknya dari token JWT) dengan parameter ID rentan bukanlah solusi yang memadai untuk menyelesaikan Otorisasi Level obyek yang Rusak (BOLA). Pendekatan ini hanya bisa mengatasi sebagian kecil kasus. 
+Membandingkan ID pengguna sesi saat ini (misalnya dengan mengekstraknya dari token JWT) dengan parameter ID rentan bukanlah solusi yang memadai untuk menyelesaikan Otorisasi Level obyek yang Rusak (BOLA). Pendekatan ini hanya bisa mengatasi sebagian kecil kasus.
 
 Dalam kasus BOLA, memang dirancang bahwa pengguna akan memiliki akses ke endpoint/fungsi API yang rentan. Pelanggaran terjadi pada level obyek, dengan memanipulasi ID. Jika penyerang berhasil mengakses endpoint/fungsi API yang seharusnya tidak mereka akses - ini adalah kasus [Otorisasi Tingkat Fungsi yang Rusak][5] (BFLA) daripada BOLA.
 
-## Skenario Serangan Contoh 
+## Skenario Serangan Contoh
 
 ### Skenario #1
 
 Sebuah platform e-commerce untuk toko online (toko) menyediakan sebuah halaman berisi grafik pendapatan toko yang di-hosting. Dengan memeriksa permintaan browser, seorang penyerang dapat mengidentifikasi endpoint API yang digunakan sebagai sumber data untuk grafik tersebut dan polanya: `/shops/{shopName}/revenue_data.json`. Menggunakan endpoint API lainnya, penyerang dapat memperoleh daftar semua nama toko yang di-hosting. Dengan skrip sederhana untuk memanipulasi nama dalam daftar, mengganti `{shopName}` dalam URL, penyerang mendapatkan akses ke data penjualan ribuan toko e-commerce.
 
-### Skenario #2 
+### Skenario #2
 
 Sebuah produsen otomotif telah mengaktifkan kendali jarak jauh kendaraannya melalui API seluler untuk berkomunikasi dengan ponsel pengemudi. API memungkinkan pengemudi untuk memulai dan menghentikan mesin dan mengunci serta membuka kunci pintu dari jarak jauh. Sebagai bagian dari alur ini, pengguna mengirim Nomor Identifikasi Kendaraan (VIN) ke API.
 API gagal memvalidasi bahwa VIN mewakili kendaraan yang dimiliki pengguna yang login, yang menyebabkan kerentanan BOLA. Seorang penyerang dapat mengakses kendaraan yang bukan miliknya.
@@ -2710,18 +2503,18 @@ Karena dokumen dengan ID yang diberikan dihapus tanpa pemeriksaan izin lebih lan
 ## Cara Mencegah
 
 * Terapkan mekanisme otorisasi yang tepat yang mengandalkan kebijakan dan hierarki pengguna.
-* Gunakan mekanisme otorisasi untuk memeriksa apakah pengguna yang login memiliki akses untuk melakukan tindakan yang diminta pada catatan di setiap fungsi yang menggunakan input dari klien untuk mengakses catatan di basis data.  
-* Sebaiknya gunakan nilai acak dan tidak terduga sebagai GUID untuk ID catatan. 
+* Gunakan mekanisme otorisasi untuk memeriksa apakah pengguna yang login memiliki akses untuk melakukan tindakan yang diminta pada catatan di setiap fungsi yang menggunakan input dari klien untuk mengakses catatan di basis data.
+* Sebaiknya gunakan nilai acak dan tidak terduga sebagai GUID untuk ID catatan.
 * Tulis tes untuk mengevaluasi kerentanan mekanisme otorisasi. Jangan terapkan perubahan yang membuat tes gagal.
 
 ## Referensi
 
 ### OWASP
 
-* [Cheat Sheet Otorisasi][1]  
+* [Cheat Sheet Otorisasi][1]
 * [Cheat Sheet Otomatisasi Pengujian Otorisasi][2]
 
-### Eksternal  
+### Eksternal
 
 * [CWE-285: Otorisasi Tidak Tepat][3]
 * [CWE-639: Otorisasi yang Dilewati Melalui Kunci yang Dikendalikan Pengguna][4]
@@ -2749,14 +2542,14 @@ as authentication mechanisms.
 An API is vulnerable if it:
 
 * Permits credential stuffing where the attacker uses brute force with a list
-  of valid usernames and passwords.
+of valid usernames and passwords.
 * Permits attackers to perform a brute force attack on the same user account,
-  without presenting captcha/account lockout mechanism.
+without presenting captcha/account lockout mechanism.
 * Permits weak passwords.
 * Sends sensitive authentication details, such as auth tokens and passwords in
-  the URL.
+the URL.
 * Allows users to change their email address, current password, or do any other
-  sensitive operations without asking for password confirmation.
+sensitive operations without asking for password confirmation.
 * Doesn't validate the authenticity of tokens.
 * Accepts unsigned/weakly signed JWT tokens (`{"alg":"none"}`)
 * Doesn't validate the JWT expiration date.
@@ -2826,26 +2619,26 @@ account.
 ## How To Prevent
 
 * Make sure you know all the possible flows to authenticate to the API
-  (mobile/ web/deep links that implement one-click authentication/etc.). Ask
-  your engineers what flows you missed.
+(mobile/ web/deep links that implement one-click authentication/etc.). Ask
+your engineers what flows you missed.
 * Read about your authentication mechanisms. Make sure you understand what and
-  how they are used. OAuth is not authentication, and neither are API keys.
+how they are used. OAuth is not authentication, and neither are API keys.
 * Don't reinvent the wheel in authentication, token generation, or password
-  storage. Use the standards.
+storage. Use the standards.
 * Credential recovery/forgot password endpoints should be treated as login
-  endpoints in terms of brute force, rate limiting, and lockout protections.
+endpoints in terms of brute force, rate limiting, and lockout protections.
 * Require re-authentication for sensitive operations (e.g. changing the account
-  owner email address/2FA phone number).
+owner email address/2FA phone number).
 * Use the [OWASP Authentication Cheatsheet][1].
 * Where possible, implement multi-factor authentication.
 * Implement anti-brute force mechanisms to mitigate credential stuffing,
-  dictionary attacks, and brute force attacks on your authentication endpoints.
-  This mechanism should be stricter than the regular rate limiting mechanisms
-  on your APIs.
+dictionary attacks, and brute force attacks on your authentication endpoints.
+This mechanism should be stricter than the regular rate limiting mechanisms
+on your APIs.
 * Implement [account lockout][2]/captcha mechanisms to prevent brute force
-  attacks against specific users. Implement weak-password checks.
+attacks against specific users. Implement weak-password checks.
 * API keys should not be used for user authentication. They should only be used
-  for [API clients][3] authentication.
+for [API clients][3] authentication.
 
 ## References
 
@@ -2868,27 +2661,27 @@ account.
 [6]: https://cwe.mitre.org/data/definitions/204.html
 [7]: https://cwe.mitre.org/data/definitions/307.html
 <|translate|><|lang_id|>
-# API2:2023 Autentikasi yang Rusak  
+# API2:2023 Autentikasi yang Rusak
 
 | Agen ancaman/Vektor serangan | Kelemahan Keamanan | Dampak |
 | - | - | - |
 | Khusus API: **Mudah** dieksploitasi | **Umum** Prevalensi: **Mudah** Terdeteksi | **Parah** Teknis: Spesifik Bisnis |
 | Mekanisme autentikasi adalah target yang mudah bagi penyerang karena terpapar ke semua orang. Meskipun keterampilan teknis yang lebih tinggi mungkin dibutuhkan untuk mengeksploitasi beberapa masalah autentikasi, alat eksploitasi umumnya tersedia. | Kesalahpahaman insinyur perangkat lunak dan keamanan mengenai batasan autentikasi dan kerumitan implementasi bawaan menjadikan masalah autentikasi hal yang lazim. Metodologi untuk mendeteksi autentikasi yang rusak tersedia dan mudah dibuat. | Penyerang dapat memperoleh kendali penuh atas akun pengguna lain dalam sistem, membaca data pribadi mereka, dan melakukan tindakan sensitif atas nama mereka. Sistem kemungkinan besar tidak dapat membedakan tindakan penyerang dari tindakan pengguna yang sah. |
 
-## Apakah API Rentan? 
+## Apakah API Rentan?
 
 Endpoint dan alur autentikasi adalah aset yang perlu dilindungi. Selain itu, "Lupa kata sandi / reset kata sandi" harus diperlakukan sama dengan mekanisme autentikasi.
 
 Sebuah API rentan bila:
 
-* Mengizinkan credential stuffing ketika penyerang menggunakan brute force dengan daftar nama pengguna dan kata sandi yang valid. 
+* Mengizinkan credential stuffing ketika penyerang menggunakan brute force dengan daftar nama pengguna dan kata sandi yang valid.
 * Mengizinkan penyerang melakukan serangan brute force pada akun pengguna yang sama, tanpa menyajikan mekanisme captcha/penguncian akun.
-* Mengizinkan kata sandi yang lemah. 
+* Mengizinkan kata sandi yang lemah.
 * Mengirim detail autentikasi sensitif, seperti token auth dan kata sandi di URL.
 * Memungkinkan pengguna merubah alamat email mereka, kata sandi saat ini, atau melakukan operasi sensitif lainnya tanpa meminta konfirmasi kata sandi.
-* Tidak memvalidasi keaslian token.  
+* Tidak memvalidasi keaslian token.
 * Menerima token JWT yang tidak ditandatangani/lemah ditandatangani (`{"alg":"none"}`)
-* Tidak memvalidasi tanggal kadaluwarsa JWT. 
+* Tidak memvalidasi tanggal kadaluwarsa JWT.
 * Menggunakan kata sandi teks biasa, tidak dienkripsi, atau menggunakan hash yang lemah.
 * Menggunakan kunci enkripsi yang lemah.
 
@@ -2914,7 +2707,7 @@ POST /graphql
 }
 ```
 
-Jika kredensial valid, lalu token auth akan dikembalikan yang harus diberikan dalam permintaan berikutnya untuk mengidentifikasi pengguna. Upaya login dibatasi dengan pembatasan laju yang ketat: hanya tiga permintaan yang diizinkan per menit. 
+Jika kredensial valid, lalu token auth akan dikembalikan yang harus diberikan dalam permintaan berikutnya untuk mengidentifikasi pengguna. Upaya login dibatasi dengan pembatasan laju yang ketat: hanya tiga permintaan yang diizinkan per menit.
 
 Untuk melakukan brute force login dengan akun korban, aktor jahat memanfaatkan query batching GraphQL untuk mengatasi pembatasan tingkat permintaan, mempercepat serangan:
 
@@ -2925,7 +2718,7 @@ POST /graphql
   {"query":"mutation{login(username:\"victim\",password:\"123456\"){token}}"},
   {"query":"mutation{login(username:\"victim\",password:\"qwerty\"){token}}"},
   ...
-  {"query":"mutation{login(username:\"victim\",password:\"123\"){token}}"}, 
+  {"query":"mutation{login(username:\"victim\",password:\"123\"){token}}"},
 ]
 ```
 
@@ -2945,17 +2738,17 @@ Karena API tidak mengharuskan pengguna untuk mengkonfirmasi identitas mereka den
 ## Cara Mencegah
 
 * Pastikan Anda mengetahui semua alur kemungkinan untuk mengotentikasi API (mobile/web/tautan langsung yang mengimplementasikan otentikasi satu klik/dll.). Tanyakan pada insinyur Anda alur apa yang Anda lewatkan.
-* Bacalah tentang mekanisme autentikasi Anda. Pastikan Anda memahami apa dan bagaimana mereka digunakan. OAuth bukan otentikasi, dan demikian pula kunci API. 
+* Bacalah tentang mekanisme autentikasi Anda. Pastikan Anda memahami apa dan bagaimana mereka digunakan. OAuth bukan otentikasi, dan demikian pula kunci API.
 * Jangan menciptakan ulang dalam otentikasi, pembuatan token, atau penyimpanan kata sandi. Gunakan standar.
 * Endpoint pemulihan kredensial/lupa kata sandi harus diperlakukan seperti endpoint login dalam hal brute force, pembatasan tingkat, dan perlindungan penguncian.
-* Haruskan otentikasi ulang untuk operasi sensitif (misalnya mengubah alamat email pemilik akun/nomor telepon 2FA). 
-* Gunakan [Cheat Sheet Autentikasi OWASP][1].  
+* Haruskan otentikasi ulang untuk operasi sensitif (misalnya mengubah alamat email pemilik akun/nomor telepon 2FA).
+* Gunakan [Cheat Sheet Autentikasi OWASP][1].
 * Jika memungkinkan, terapkan otentikasi multifaktor.
-* Terapkan mekanisme anti-brute force untuk memitigasi credential stuffing, serangan kamus, dan serangan brute force pada endpoint otentikasi Anda. Mekanisme ini harus lebih ketat dari mekanisme pembatasan tingkat biasa pada API Anda.  
-* Implementasikan mekanisme penguncian akun/captcha untuk mencegah serangan brute force terhadap pengguna tertentu. Terapkan pemeriksaan kata sandi lemah.  
+* Terapkan mekanisme anti-brute force untuk memitigasi credential stuffing, serangan kamus, dan serangan brute force pada endpoint otentikasi Anda. Mekanisme ini harus lebih ketat dari mekanisme pembatasan tingkat biasa pada API Anda.
+* Implementasikan mekanisme penguncian akun/captcha untuk mencegah serangan brute force terhadap pengguna tertentu. Terapkan pemeriksaan kata sandi lemah.
 * Kunci API tidak boleh digunakan untuk otentikasi pengguna. Mereka hanya boleh digunakan untuk otentikasi [klien API][2].
 
-## Referensi 
+## Referensi
 
 ### OWASP
 
@@ -2993,11 +2786,11 @@ trying to access.
 An API endpoint is vulnerable if:
 
 * The API endpoint exposes properties of an object that are considered
-  sensitive and should not be read by the user. (previously named: "[Excessive
-  Data Exposure][1]")
+sensitive and should not be read by the user. (previously named: "[Excessive
+Data Exposure][1]")
 * The API endpoint allows a user to change, add/or delete the value of a
-  sensitive object's property which the user should not be able to access
-  (previously named: "[Mass Assignment][2]")
+sensitive object's property which the user should not be able to access
+(previously named: "[Mass Assignment][2]")
 
 ## Example Attack Scenarios
 
@@ -3096,19 +2889,19 @@ content.
 ## How To Prevent
 
 * When exposing an object using an API endpoint, always make sure that the user
-  should have access to the object's properties you expose.
+should have access to the object's properties you expose.
 * Avoid using generic methods such as `to_json()` and `to_string()`. Instead,
-  cherry-pick specific object properties you specifically want to return.
+cherry-pick specific object properties you specifically want to return.
 * If possible, avoid using functions that automatically bind a client's input
-  into code variables, internal objects, or object properties
-  ("Mass Assignment").
+into code variables, internal objects, or object properties
+("Mass Assignment").
 * Allow changes only to the object's properties that should be updated by the
-  client.
+client.
 * Implement a schema-based response validation mechanism as an extra layer of
-  security. As part of this mechanism, define and enforce data returned by all
-  API methods.
+security. As part of this mechanism, define and enforce data returned by all
+API methods.
 * Keep returned data structures to the bare minimum, according to the
-  business/functional requirements for the endpoint.
+business/functional requirements for the endpoint.
 
 ## References
 
@@ -3134,7 +2927,7 @@ content.
 | Agen ancaman/Vektor serangan | Kelemahan Keamanan | Dampak |
 | - | - | - |
 | Khusus API: **Mudah** dieksploitasi | **Umum** Prevalensi: **Mudah** Terdeteksi | **Sedang** Teknis: Spesifik Bisnis |
-| API cenderung mengekspos endpoint yang mengembalikan semua properti obyek. Hal ini khususnya berlaku untuk API REST. Untuk protokol lain seperti GraphQL, mungkin memerlukan permintaan yang dibuat untuk menentukan properti mana yang harus dikembalikan. Mengidentifikasi properti tambahan ini yang dapat dimanipulasi memerlukan lebih banyak upaya, tetapi ada beberapa alat otomatis yang tersedia untuk membantu tugas ini. | Memeriksa respons API sudah cukup untuk mengidentifikasi informasi sensitif dalam representasi obyek yang dikembalikan. Fuzzing biasanya digunakan untuk mengidentifikasi properti tambahan (tersembunyi). Apakah mereka dapat diubah adalah masalah pembuatan permintaan API dan menganalisis respons. Analisis efek samping mungkin diperlukan jika properti target tidak dikembalikan dalam respons API. | Akses tanpa otorisasi ke properti obyek privat/sensitif dapat mengakibatkan pengungkapan data, kehilangan data, atau kerusakan data. Dalam keadaan tertentu, akses tanpa otorisasi ke properti obyek dapat mengarah ke eskalasi hak istimewa atau pengambilalihan akun parsial/total. | 
+| API cenderung mengekspos endpoint yang mengembalikan semua properti obyek. Hal ini khususnya berlaku untuk API REST. Untuk protokol lain seperti GraphQL, mungkin memerlukan permintaan yang dibuat untuk menentukan properti mana yang harus dikembalikan. Mengidentifikasi properti tambahan ini yang dapat dimanipulasi memerlukan lebih banyak upaya, tetapi ada beberapa alat otomatis yang tersedia untuk membantu tugas ini. | Memeriksa respons API sudah cukup untuk mengidentifikasi informasi sensitif dalam representasi obyek yang dikembalikan. Fuzzing biasanya digunakan untuk mengidentifikasi properti tambahan (tersembunyi). Apakah mereka dapat diubah adalah masalah pembuatan permintaan API dan menganalisis respons. Analisis efek samping mungkin diperlukan jika properti target tidak dikembalikan dalam respons API. | Akses tanpa otorisasi ke properti obyek privat/sensitif dapat mengakibatkan pengungkapan data, kehilangan data, atau kerusakan data. Dalam keadaan tertentu, akses tanpa otorisasi ke properti obyek dapat mengarah ke eskalasi hak istimewa atau pengambilalihan akun parsial/total. |
 
 ## Apakah API Rentan?
 
@@ -3142,7 +2935,7 @@ Ketika mengizinkan pengguna mengakses obyek menggunakan endpoint API, penting un
 
 Sebuah endpoint API rentan jika:
 
-* Endpoint API memaparkan properti obyek yang dianggap sensitif dan tidak boleh dibaca oleh pengguna. (sebelumnya bernama: "[Paparan Data Berlebihan][1]")  
+* Endpoint API memaparkan properti obyek yang dianggap sensitif dan tidak boleh dibaca oleh pengguna. (sebelumnya bernama: "[Paparan Data Berlebihan][1]")
 * Endpoint API memungkinkan pengguna untuk mengubah, menambah/atau menghapus nilai properti obyek sensitif yang seharusnya tidak dapat diakses pengguna (sebelumnya bernama: "[Penugasan Massal][2]")
 
 ## Skenario Serangan Contoh
@@ -3184,15 +2977,15 @@ Sebagai bagian alur ini, sebuah panggilan API dikirim oleh host ke `POST /api/ho
 ```
 {
   "approved": true,
-  "comment": "Check-in setelah pukul 3 sore" 
+  "comment": "Check-in setelah pukul 3 sore"
 }
 ```
 
-Host mengirimkan ulan permintaan yang sah, dan menambahkan payload berbahaya berikut: 
+Host mengirimkan ulan permintaan yang sah, dan menambahkan payload berbahaya berikut:
 
 ```
 {
-  "approved": true, 
+  "approved": true,
   "comment": "Check-in setelah pukul 3 sore",
   "total_stay_price": "$1,000,000"
 }
@@ -3208,7 +3001,7 @@ Sebuah jejaring sosial yang didasarkan pada video pendek, menerapkan filter kont
 PUT /api/video/update_video
 
 {
-  "description": "video lucu tentang kucing" 
+  "description": "video lucu tentang kucing"
 }
 ```
 
@@ -3217,7 +3010,7 @@ Pengguna yang frustrasi dapat mengirimkan ulang permintaan yang sah, dan menamba
 ```
 {
   "description": "video lucu tentang kucing",
-  "blocked": false  
+  "blocked": false
 }
 ```
 
@@ -3226,7 +3019,7 @@ Endpoint API rentan karena tidak ada validasi apakah pengguna seharusnya memilik
 ## Cara Mencegah
 
 * Saat memaparkan obyek menggunakan endpoint API, selalu pastikan bahwa pengguna harus memiliki akses ke properti obyek yang Anda paparkan.
-* Hindari menggunakan metode generik seperti `to_json()` dan `to_string()`. Sebaliknya, pilih properti obyek tertentu yang ingin Anda kembalikan.  
+* Hindari menggunakan metode generik seperti `to_json()` dan `to_string()`. Sebaliknya, pilih properti obyek tertentu yang ingin Anda kembalikan.
 * Jika memungkinkan, hindari menggunakan fungsi yang secara otomatis mengikat input klien ke dalam variabel kode, obyek internal, atau properti obyek ("Penugasan Massal").
 * Izinkan perubahan hanya pada properti obyek yang seharusnya diperbarui oleh klien.
 * Terapkan mekanisme validasi respons berbasis skema sebagai lapisan keamanan tambahan. Sebagai bagian dari mekanisme ini, tentukan dan paksakan data yang dikembalikan oleh semua metode API.
@@ -3236,7 +3029,7 @@ Endpoint API rentan karena tidak ada validasi apakah pengguna seharusnya memilik
 
 ### OWASP
 
-* [API3:2019 Paparan Data Berlebihan - OWASP API Security Top 10 2019][1]  
+* [API3:2019 Paparan Data Berlebihan - OWASP API Security Top 10 2019][1]
 * [API6:2019 - Penugasan Massal - OWASP API Security Top 10 2019][2]
 * [Cheat Sheet Penugasan Massal][3]
 
@@ -3246,7 +3039,7 @@ Endpoint API rentan karena tidak ada validasi apakah pengguna seharusnya memilik
 * [CWE-915: Modifikasi Atribut Objek yang Ditentukan Secara Dinamis yang Tidak Terkendali dengan Benar][5]
 
 [1]: https://owasp.org/API-Security/editions/2019/id/0xa3-excessive-data-exposure/
-[2]: https://owasp.org/API-Security/editions/2019/id/0xa6-mass-assignment/ 
+[2]: https://owasp.org/API-Security/editions/2019/id/0xa6-mass-assignment/
 [3]: https://cheatsheetseries.owasp.org/cheatsheets/Mass_Assignment_Cheat_Sheet.html
 [4]: https://cwe.mitre.org/data/definitions/213.html
 [5]: https://cwe.mitre.org/data/definitions/915.html
@@ -3601,71 +3394,71 @@ The open Web presents incredible opportunities for developers. To take full adva
 ## Documentation for Web developers
 
 - [Web developer guides](/en-US/docs/MDN/Guides)
-  - : The Web Developer Guides provide practical, how-to content to help you use Web technologies for your goals or needs.
+- : The Web Developer Guides provide practical, how-to content to help you use Web technologies for your goals or needs.
 - [Tutorials for Web developers](/en-US/docs/MDN/Tutorials)
-  - : Tutorials to take you step-by-step through learning HTML, CSS, JavaScript, and Web APIs.
+- : Tutorials to take you step-by-step through learning HTML, CSS, JavaScript, and Web APIs.
 - [Accessibility](/en-US/docs/Web/Accessibility)
-  - : Enabling as many people as possible to use websites, even when those people's abilities are limited in some way.
+- : Enabling as many people as possible to use websites, even when those people's abilities are limited in some way.
 - [Performance](/en-US/docs/Web/Performance)
-  - : Making content as available and interactive as possible, as soon as possible.
+- : Making content as available and interactive as possible, as soon as possible.
 - [Privacy](/en-US/docs/Web/Privacy)
-  - : Protecting users' personal data.
+- : Protecting users' personal data.
 - [Security](/en-US/docs/Web/Security)
-  - : Protecting users from data leaks and data theft, side-channel attacks, and attacks such as cross-site scripting, content injection, and click-jacking.
+- : Protecting users from data leaks and data theft, side-channel attacks, and attacks such as cross-site scripting, content injection, and click-jacking.
 - [Glossary](/en-US/docs/Glossary)
-  - : Definitions of Web-related terms.
+- : Definitions of Web-related terms.
 
 ## Web technology references
 
 - [Web APIs](/en-US/docs/Web/API)
-  - : JavaScript programming APIs you can use to build apps on the Web.
+- : JavaScript programming APIs you can use to build apps on the Web.
 - [HTML](/en-US/docs/Web/HTML)
-  - : HTML provides the fundamental building blocks for structuring Web documents and apps.
+- : HTML provides the fundamental building blocks for structuring Web documents and apps.
 - [CSS](/en-US/docs/Web/CSS)
-  - : Cascading Style Sheets are used to describe the appearance of Web documents and apps.
+- : Cascading Style Sheets are used to describe the appearance of Web documents and apps.
 - [JavaScript](/en-US/docs/Web/JavaScript)
-  - : JavaScript is the Web's native programming language.
+- : JavaScript is the Web's native programming language.
 - [WebAssembly](/en-US/docs/WebAssembly)
-  - : WebAssembly allows programs written in C, C++, Rust, Swift, C#, Go, and more to run on the Web.
+- : WebAssembly allows programs written in C, C++, Rust, Swift, C#, Go, and more to run on the Web.
 - [HTTP](/en-US/docs/Web/HTTP)
-  - : HTTP is the fundamental Internet protocol for fetching documents, stylesheets, scripts, images, videos, fonts, and other resources over the Web — and for sending data back to Web servers.
+- : HTTP is the fundamental Internet protocol for fetching documents, stylesheets, scripts, images, videos, fonts, and other resources over the Web — and for sending data back to Web servers.
 - [Media](/en-US/docs/Web/Media)
-  - : Formats, codecs, protocols, APIs, and techniques for embedding and streaming video, audio, and image content in Web documents and apps.
+- : Formats, codecs, protocols, APIs, and techniques for embedding and streaming video, audio, and image content in Web documents and apps.
 - [SVG](/en-US/docs/Web/SVG)
-  - : Scalable Vector Graphics lets you create images that scale smoothly to any size.
+- : Scalable Vector Graphics lets you create images that scale smoothly to any size.
 - [MathML](/en-US/docs/Web/MathML)
-  - : MathML lets you display complex mathematical notation on the Web.
+- : MathML lets you display complex mathematical notation on the Web.
 - [URI](/en-US/docs/Web/URI)
-  - : Uniform Resource Identifiers are used by various technologies, including the browser itself via the address bar, to identify resources in various ways.
+- : Uniform Resource Identifiers are used by various technologies, including the browser itself via the address bar, to identify resources in various ways.
 - [WebDriver](/en-US/docs/Web/WebDriver)
-  - : WebDriver is a browser-automation mechanism for remotely controlling a browser by emulating the actions of a real person using the browser. It's widely used for cross-browser testing of Web apps.
+- : WebDriver is a browser-automation mechanism for remotely controlling a browser by emulating the actions of a real person using the browser. It's widely used for cross-browser testing of Web apps.
 - [Web Extensions](/en-US/docs/Mozilla/Add-ons/WebExtensions)
-  - : Web Extensions are a way for you to give users enhanced capabilities in their browsers — for doing things such as blocking ads and other content, customizing the appearance of pages, and more.
+- : Web Extensions are a way for you to give users enhanced capabilities in their browsers — for doing things such as blocking ads and other content, customizing the appearance of pages, and more.
 - [Web App Manifests](/en-US/docs/Web/Progressive_web_apps/Manifest)
-  - : Web App Manifests let you enable users to install Web apps to their device home screens, with aspects such as portrait/landscape screen orientation and display mode (e.g., full screen) pre-set.
+- : Web App Manifests let you enable users to install Web apps to their device home screens, with aspects such as portrait/landscape screen orientation and display mode (e.g., full screen) pre-set.
 - [Progressive Web Apps (PWAs)](/en-US/docs/Web/Progressive_web_apps)
-  - : Progressive Web Apps provide a user experience similar to native mobile apps.
+- : Progressive Web Apps provide a user experience similar to native mobile apps.
 - [OpenSearch](/en-US/docs/Web/XML/Guides/OpenSearch)
-  - : OpenSearch allows a website to describe a search engine for itself, so that a browser or other client application can use that search engine.
+- : OpenSearch allows a website to describe a search engine for itself, so that a browser or other client application can use that search engine.
 - [XML](/en-US/docs/Web/XML)
-  - : The Extensible Markup Language is a strict serialization of the [Document Object Model](/en-US/docs/Web/API/Document_Object_Model).
+- : The Extensible Markup Language is a strict serialization of the [Document Object Model](/en-US/docs/Web/API/Document_Object_Model).
 - [XSLT](/en-US/docs/Web/XML/XSLT)
-  - : Extensible Stylesheet Language Transformations is an [XML](/en-US/docs/Web/XML/Guides/XML_introduction)-based language used, in conjunction with specialized processing software, for the transformation of XML documents.
+- : Extensible Stylesheet Language Transformations is an [XML](/en-US/docs/Web/XML/Guides/XML_introduction)-based language used, in conjunction with specialized processing software, for the transformation of XML documents.
 - [XPath](/en-US/docs/Web/XML/XPath)
-  - : XPath uses a non-XML syntax to provide a flexible way of addressing (pointing to) different parts of an [XML](/en-US/docs/Web/XML/Guides/XML_introduction) document. It can also be used to test addressed nodes within a document to determine whether they match a pattern or not.
+- : XPath uses a non-XML syntax to provide a flexible way of addressing (pointing to) different parts of an [XML](/en-US/docs/Web/XML/Guides/XML_introduction) document. It can also be used to test addressed nodes within a document to determine whether they match a pattern or not.
 - [EXSLT](/en-US/docs/Web/XML/EXSLT)
-  - : EXSLT a set of extensions to [XSLT](/en-US/docs/Web/XML/XSLT).
+- : EXSLT a set of extensions to [XSLT](/en-US/docs/Web/XML/XSLT).
 
 ## Developer tools documentation
 
 - [Firefox Developer Tools](https://firefox-source-docs.mozilla.org/devtools-user/index.html)
-  - : Documentation for the set of web-developer tools built into Firefox.
+- : Documentation for the set of web-developer tools built into Firefox.
 - [Chrome DevTools](https://developer.chrome.com/docs/devtools/)
-  - : Documentation for the set of web-developer tools built into Chrome.
+- : Documentation for the set of web-developer tools built into Chrome.
 - [Safari Web Inspector](https://webkit.org/web-inspector/)
-  - : Documentation for the set of web-developer tools built into Safari.
+- : Documentation for the set of web-developer tools built into Safari.
 - [Edge DevTools](https://learn.microsoft.com/en-us/microsoft-edge/devtools/landing/)
-  - : Documentation for the set of web-developer tools built into Edge.
+- : Documentation for the set of web-developer tools built into Edge.
 <|translate|><|lang_ja|>
 # 開発者向けのウェブ技術
 
@@ -3674,76 +3467,76 @@ The open Web presents incredible opportunities for developers. To take full adva
 ## ウェブ開発者のためのドキュメント
 
 - [ウェブ開発者ガイド](/ja/docs/MDN/Guides)
-  - : ウェブ開発者ガイドでは、目標やニーズに合ったウェブ技術を使用するのに役立つ、実践的な手引きのコンテンツを提供しています。
+- : ウェブ開発者ガイドでは、目標やニーズに合ったウェブ技術を使用するのに役立つ、実践的な手引きのコンテンツを提供しています。
 - [ウェブ開発者向けチュートリアル](/ja/docs/MDN/Tutorials)
-  - : HTML、CSS、JavaScript、Web API の学習を段階的に進めるためのチュートリアルです。
+- : HTML、CSS、JavaScript、Web API の学習を段階的に進めるためのチュートリアルです。
 - [アクセシビリティ](/ja/docs/Web/Accessibility)
-  - : ウェブサイトを使用する人に何らかの制約があっても、できるだけ多くの人が使用できるようにすることです。
+- : ウェブサイトを使用する人に何らかの制約があっても、できるだけ多くの人が使用できるようにすることです。
 - [パフォーマンス](/ja/docs/Web/Performance)
-  - : コンテンツをできるだけ早く利用できるように、操作できるようにすることです。
+- : コンテンツをできるだけ早く利用できるように、操作できるようにすることです。
 - [プライバシー](/ja/docs/Web/Privacy)
-  - : ユーザーの個人データの保護です。
+- : ユーザーの個人データの保護です。
 - [セキュリティ](/ja/docs/Web/Security)
-  - : データ漏洩やデータ盗難、サイドチャンネル攻撃、クロスサイトスクリプティング、コンテンツインジェクション、クリックジャッキングなどの攻撃からユーザーを保護することです。
+- : データ漏洩やデータ盗難、サイドチャンネル攻撃、クロスサイトスクリプティング、コンテンツインジェクション、クリックジャッキングなどの攻撃からユーザーを保護することです。
 - [用語集](/ja/docs/Glossary)
-  - : ウェブ関連の用語の定義です。
+- : ウェブ関連の用語の定義です。
 
 ## ウェブ技術のリファレンス
 
 - [Web API](/ja/docs/Web/API)
-  - : ウェブでアプリを構築するために利用できる JavaScript のプログラミング API 群です。
+- : ウェブでアプリを構築するために利用できる JavaScript のプログラミング API 群です。
 - [HTML](/ja/docs/Web/HTML)
-  - : HTML は、ウェブの文書やアプリを構成する基礎的な構成要素を提供します。
+- : HTML は、ウェブの文書やアプリを構成する基礎的な構成要素を提供します。
 - [CSS](/ja/docs/Web/CSS)
-  - : カスケードスタイルシート (CSS) は、ウェブの文書やアプリの外観を記述するために使用されます。
+- : カスケードスタイルシート (CSS) は、ウェブの文書やアプリの外観を記述するために使用されます。
 - [JavaScript](/ja/docs/Web/JavaScript)
-  - : JavaScript は、ウェブのネイティブプログラミング言語です。
+- : JavaScript は、ウェブのネイティブプログラミング言語です。
 - [WebAssembly](/ja/docs/WebAssembly)
-  - : WebAssembly により、C、C++、Rust、Swift、C#、Go などで書かれたプログラムをウェブで実行できます。
+- : WebAssembly により、C、C++、Rust、Swift、C#、Go などで書かれたプログラムをウェブで実行できます。
 - [HTTP](/ja/docs/Web/HTTP)
-  - : HTTP は、文書、スタイルシート、スクリプト、画像、動画、フォント、その他のリソースをウェブ上で取得し、ウェブサーバーにデータを送り返すための基本的なインターネットプロトコルです。
+- : HTTP は、文書、スタイルシート、スクリプト、画像、動画、フォント、その他のリソースをウェブ上で取得し、ウェブサーバーにデータを送り返すための基本的なインターネットプロトコルです。
 - [メディア](/ja/docs/Web/Media)
-  - : ウェブ文書やアプリに動画、音声、画像コンテンツを埋め込んだりストリーミングしたりするための形式、コーデック、プロトコル、API、技術です。
+- : ウェブ文書やアプリに動画、音声、画像コンテンツを埋め込んだりストリーミングしたりするための形式、コーデック、プロトコル、API、技術です。
 - [SVG](/ja/docs/Web/SVG)
-  - : SVG を使用すると、画像を一連のベクトルと形状として記述して、描画されるサイズに関係なくスムーズに拡大縮小できます。
+- : SVG を使用すると、画像を一連のベクトルと形状として記述して、描画されるサイズに関係なくスムーズに拡大縮小できます。
 - [MathML](/ja/docs/Web/MathML)
-  - : MathML により、複雑な数式や構文を表示することができます。
+- : MathML により、複雑な数式や構文を表示することができます。
 - [URI](/ja/docs/Web/URI)
-  - : 統一リソース識別子は、アドレスバーを介してブラウザー自体を含むさまざまな技術によって、さまざまな方法でリソースを識別するために使用されます。
+- : 統一リソース識別子は、アドレスバーを介してブラウザー自体を含むさまざまな技術によって、さまざまな方法でリソースを識別するために使用されます。
 - [WebDriver](/ja/docs/Web/WebDriver)
-  - : WebDriverは、実際にブラウザーを使用している人の動作をエミュレートして、ブラウザーを遠隔制御するためのブラウザーオートメーションメカニズムです。
+- : WebDriverは、実際にブラウザーを使用している人の動作をエミュレートして、ブラウザーを遠隔制御するためのブラウザーオートメーションメカニズムです。
 - [ウェブ拡張機能](/ja/docs/Mozilla/Add-ons/WebExtensions)
-  - : ウェブ拡張機能は、ユーザーがブラウザーで広告や他のコンテンツをブロックしたり、ページの外観をカスタマイズしたりするなどの機能を強化するための方法です。
+- : ウェブ拡張機能は、ユーザーがブラウザーで広告や他のコンテンツをブロックしたり、ページの外観をカスタマイズしたりするなどの機能を強化するための方法です。
 - [ウェブアプリマニフェスト](/ja/docs/Web/Progressive_web_apps/Manifest)
-  - : ウェブアプリマニフェストにより、縦画面/横画面の方向や表示モード（全画面など）をあらかじめ設定し、ユーザーの機器のホーム画面へウェブアプリケーションをインストールすることができます。
+- : ウェブアプリマニフェストにより、縦画面/横画面の方向や表示モード（全画面など）をあらかじめ設定し、ユーザーの機器のホーム画面へウェブアプリケーションをインストールすることができます。
 - [プログレッシブウェブアプリ (PWA)](/ja/docs/Web/Progressive_web_apps)
-  - : プログレッシブウェブアプリは、ネイティブアプリのような使い勝手をもたらします。
+- : プログレッシブウェブアプリは、ネイティブアプリのような使い勝手をもたらします。
 - [OpenSearch](/ja/docs/Web/XML/Guides/OpenSearch)
-  - : OpenSearch を使用すると、ウェブサイトはそれ自体の検索エンジンを記述することができるため、ブラウザーやその他のクライアントアプリケーションがその検索エンジンを使用することができます。
+- : OpenSearch を使用すると、ウェブサイトはそれ自体の検索エンジンを記述することができるため、ブラウザーやその他のクライアントアプリケーションがその検索エンジンを使用することができます。
 - [XML](/ja/docs/Web/XML)
-  - : 拡張可能なマークアップ言語で、[ドキュメントオブジェクトモデル](/ja/docs/Web/API/Document_Object_Model)の厳格なシリアライズです。
+- : 拡張可能なマークアップ言語で、[ドキュメントオブジェクトモデル](/ja/docs/Web/API/Document_Object_Model)の厳格なシリアライズです。
 - [XSLT](/ja/docs/Web/XML/XSLT)
-  - : 拡張スタイルシート言語変換は、[XML](/ja/docs/Web/XML/Guides/XML_introduction) 文書を変換するために、特殊な処理ソフトウェアと組み合わせて使用される XML ベースの言語です。
+- : 拡張スタイルシート言語変換は、[XML](/ja/docs/Web/XML/Guides/XML_introduction) 文書を変換するために、特殊な処理ソフトウェアと組み合わせて使用される XML ベースの言語です。
 - [XPath](/ja/docs/Web/XML/XPath)
-  - : XPath は、[XML](/ja/docs/Web/XML/Guides/XML_introduction) 文書内のさまざまな部分へのアドレス指定（ポインター）の柔軟な方法を提供するために、XML 以外の構文を使用しています。また、文書内のアドレス指定されたノードがパターンと一致するかどうかを検査するためにも使用できます。
+- : XPath は、[XML](/ja/docs/Web/XML/Guides/XML_introduction) 文書内のさまざまな部分へのアドレス指定（ポインター）の柔軟な方法を提供するために、XML 以外の構文を使用しています。また、文書内のアドレス指定されたノードがパターンと一致するかどうかを検査するためにも使用できます。
 - [EXSLT](/ja/docs/Web/XML/EXSLT)
-  - : EXSLT は [XSLT](/ja/docs/Web/XML/XSLT) の一連の拡張です。
+- : EXSLT は [XSLT](/ja/docs/Web/XML/XSLT) の一連の拡張です。
 
 ## 開発者ツールの文書
 
 - [Firefox Developer Tools](https://firefox-source-docs.mozilla.org/devtools-user/index.html)（英語）
-  - : Firefox に組み込まれた一連のウェブ開発者ツールのためのドキュメントです。
+- : Firefox に組み込まれた一連のウェブ開発者ツールのためのドキュメントです。
 - [Chrome DevTools](https://developer.chrome.com/docs/devtools/)
-  - : Chrome に組み込まれた一連のウェブ開発者ツールのためのドキュメントです。
+- : Chrome に組み込まれた一連のウェブ開発者ツールのためのドキュメントです。
 - [Safari Web Inspector](https://webkit.org/web-inspector/)（英語）
-  - : Safari に組み込まれた一連のウェブ開発者ツールのためのドキュメントです。
+- : Safari に組み込まれた一連のウェブ開発者ツールのためのドキュメントです。
 - [Edge DevTools](https://learn.microsoft.com/ja-jp/microsoft-edge/devtools/landing/)
-  - : Edge に組み込まれた一連のウェブ開発者ツールのためのドキュメントです。
+- : Edge に組み込まれた一連のウェブ開発者ツールのためのドキュメントです。
 <|translate|><|lang_ko|>
 # 개발자를 위한 웹 기술
 
 <section id="Quick_links">
-  {{ListSubpages("", 1, 0, 1)}}
+{{ListSubpages("", 1, 0, 1)}}
 </section>
 
 웹의 개방성은 개발자들에게 많은 기회를 제공합니다. 하지만 웹 기술을 잘 활용하려면 우선 그 사용 방법을 잘 알아야 합니다. 아래의 링크들을 확인하여 다양한 웹 기술을 배워보세요.
@@ -3751,61 +3544,61 @@ The open Web presents incredible opportunities for developers. To take full adva
 ## 웹 개발자를 위한 문서
 
 - [웹 개발자 안내서](/ko/docs/MDN/Guides)
-  - : 웹 개발자 안내서는 원하는 것과 필요한 것을 웹으로 만들 때 유용한 도움말을 제공합니다.
+- : 웹 개발자 안내서는 원하는 것과 필요한 것을 웹으로 만들 때 유용한 도움말을 제공합니다.
 - [웹 개발자를 위한 자습서](/ko/docs/MDN/Tutorials)
-  - : HTML, CSS, JavaScript, Web API에 대한 단계별 학습을 제공하는 문서 목록입니다.
+- : HTML, CSS, JavaScript, Web API에 대한 단계별 학습을 제공하는 문서 목록입니다.
 - [접근성](/ko/docs/Web/Accessibility)
-  - : 가능한 한 많은 사람들이 웹사이트를 사용할 수 있게 합니다. 비록 이러한 사람들의 능력이 어떤 식으로든 제한되어 있는 경우에도 말이죠.
+- : 가능한 한 많은 사람들이 웹사이트를 사용할 수 있게 합니다. 비록 이러한 사람들의 능력이 어떤 식으로든 제한되어 있는 경우에도 말이죠.
 - [성능](/ko/docs/Web/Performance)
-  - : 가능한 한 빠르게 콘텐츠를 사용 가능하게 하고 가능하면 상호작용이 기능하게 만듭니다.
+- : 가능한 한 빠르게 콘텐츠를 사용 가능하게 하고 가능하면 상호작용이 기능하게 만듭니다.
 - [개인정보](/ko/docs/Web/Privacy)
-  - : 사용자의 개인 데이터를 보호합니다.
+- : 사용자의 개인 데이터를 보호합니다.
 - [보안](/ko/docs/Web/Security)
-  - : 데이터 유출 및 도난, 부채널 공격(side-channel attacks) 및 크로스 사이트 스크립팅, 콘텐츠 주입 및 클릭 재킹과 같은 공격으로부터 사용자를 보호합니다.
+- : 데이터 유출 및 도난, 부채널 공격(side-channel attacks) 및 크로스 사이트 스크립팅, 콘텐츠 주입 및 클릭 재킹과 같은 공격으로부터 사용자를 보호합니다.
 
 ## 웹 기술 참고서
 
 - [웹 API](/ko/docs/Web/API)
-  - : 웹에서 앱을 만들기 위해 사용하는 JavaScript 프로그래밍 API입니다.
+- : 웹에서 앱을 만들기 위해 사용하는 JavaScript 프로그래밍 API입니다.
 - [HTML](/ko/docs/Web/HTML)
-  - : HTML은 웹 문서와 앱을 구조화하는데 필요한 기본적인 구성 요소를 제공합니다.
+- : HTML은 웹 문서와 앱을 구조화하는데 필요한 기본적인 구성 요소를 제공합니다.
 - [CSS](/ko/docs/Web/CSS)
-  - : Cascading Style Sheets는 웹 문서와 앱의 외형을 만드는데 사용됩니다.
+- : Cascading Style Sheets는 웹 문서와 앱의 외형을 만드는데 사용됩니다.
 - [JavaScript](/ko/docs/Web/JavaScript)
-  - : JavaScript는 웹의 기본 프로그래밍 언어입니다.
+- : JavaScript는 웹의 기본 프로그래밍 언어입니다.
 - [WebAssembly](/ko/docs/WebAssembly)
-  - : WebAssembly는 C, C++, Rust, Swift, C#, Go 등으로 작성한 프로그램을 웹에서 구동할 수 있도록 합니다.
+- : WebAssembly는 C, C++, Rust, Swift, C#, Go 등으로 작성한 프로그램을 웹에서 구동할 수 있도록 합니다.
 - [Events](/ko/docs/Web/API/Document_Object_Model/Events)
-  - : 이벤트는 웹 페이지 로드가 완료되거나 사용자가 무언가를 선택하거나 키를 누르거나 창 크기를 조정하거나 양식을 제출하거나 비디오를 일시 중지할 때 여러분이 만든 웹 앱이 반응해야하는 것 입니다.
+- : 이벤트는 웹 페이지 로드가 완료되거나 사용자가 무언가를 선택하거나 키를 누르거나 창 크기를 조정하거나 양식을 제출하거나 비디오를 일시 중지할 때 여러분이 만든 웹 앱이 반응해야하는 것 입니다.
 - [HTTP](/ko/docs/Web/HTTP)
-  - : HTTP는 웹을 통해 문서, 스타일시트, 스크립트, 이미지, 비디오, 글꼴 및 기타 리소스를 가져오고 웹 서버로 다시 보내기 위한 기본적인 인터넷 프로토콜입니다.
+- : HTTP는 웹을 통해 문서, 스타일시트, 스크립트, 이미지, 비디오, 글꼴 및 기타 리소스를 가져오고 웹 서버로 다시 보내기 위한 기본적인 인터넷 프로토콜입니다.
 - [Media](/ko/docs/Web/Media)
-  - : 웹 문서 및 앱에 비디오, 오디오 및 이미지 콘텐츠를 내장하고 스트리밍하기 위한 형식, 코덱, 프로토콜, API 및 기술.
+- : 웹 문서 및 앱에 비디오, 오디오 및 이미지 콘텐츠를 내장하고 스트리밍하기 위한 형식, 코덱, 프로토콜, API 및 기술.
 - [SVG](/ko/docs/Web/SVG)
-  - : Scalable Vector Graphics(SVG)는 어떠한 크기로 확대해도 부드러운 이미지를 만들수 있습니다.
+- : Scalable Vector Graphics(SVG)는 어떠한 크기로 확대해도 부드러운 이미지를 만들수 있습니다.
 - [MathML](/ko/docs/Web/MathML)
-  - : MathML은 복잡한 수학 표기법을 웹에 표시할 수 있습니다.
+- : MathML은 복잡한 수학 표기법을 웹에 표시할 수 있습니다.
 - [웹 컴포넌트](/ko/docs/Web/API/Web_components)
-  - : 웹 컴포넌트는 개발자가 직접 정의하고 재사용할 수 있는 사용자 정의 요소입니다.
+- : 웹 컴포넌트는 개발자가 직접 정의하고 재사용할 수 있는 사용자 정의 요소입니다.
 - [WebDriver](/ko/docs/Web/WebDriver)
-  - : 웹드라이버(WebDriver)는 브라우저를 사용하는 실제 사람의 행위를 모방하여 원격으로 브라우저를 제어하는 브라우저-자동화 메커니즘입니다. 웹 앱의 브라우저간 테스트를 위해 폭넓게 사용합니다.
+- : 웹드라이버(WebDriver)는 브라우저를 사용하는 실제 사람의 행위를 모방하여 원격으로 브라우저를 제어하는 브라우저-자동화 메커니즘입니다. 웹 앱의 브라우저간 테스트를 위해 폭넓게 사용합니다.
 - [Web Extensions](/ko/docs/Mozilla/Add-ons/WebExtensions)
-  - : 웹 확장 기능(Web Extensions)은 브라우저에서 사용자에게 향상된 기능을 제공합니다. 광고 및 기타 컨텐츠 차단, 페이지 모양 사용자 지정 등을 수행할 수 있습니다.
+- : 웹 확장 기능(Web Extensions)은 브라우저에서 사용자에게 향상된 기능을 제공합니다. 광고 및 기타 컨텐츠 차단, 페이지 모양 사용자 지정 등을 수행할 수 있습니다.
 - [Web App Manifests](/ko/docs/Web/Progressive_web_apps/Manifest)
-  - : 웹 앱 매니페스트(Web App Manifest)를 사용하면 사용자가 세로/가로 화면 방향과 디스플레이 모드(예: 전체 화면)를 미리 설정하여 장치의 홈 스크린에 웹 앱을 설치할 수 있습니다.
+- : 웹 앱 매니페스트(Web App Manifest)를 사용하면 사용자가 세로/가로 화면 방향과 디스플레이 모드(예: 전체 화면)를 미리 설정하여 장치의 홈 스크린에 웹 앱을 설치할 수 있습니다.
 - [프로그레시브 웹 앱(PWAs)](/ko/docs/Web/Progressive_web_apps)
-  - : 프로그레시브 웹 앱(Progressive Web App)은 네이티브 모바일 앱과 유사한 사용자 경험을 제공합니다.
+- : 프로그레시브 웹 앱(Progressive Web App)은 네이티브 모바일 앱과 유사한 사용자 경험을 제공합니다.
 
 ## 개발자 도구 문서
 
 - [Firefox Developer Tools](https://firefox-source-docs.mozilla.org/devtools-user/index.html)
-  - : Firefox에 내장된 웹 개발자 도구 집합에 대한 설명서입니다.
+- : Firefox에 내장된 웹 개발자 도구 집합에 대한 설명서입니다.
 - [Chrome DevTools](https://developer.chrome.com/docs/devtools/)
-  - : Chrome에 내장된 웹 개발자 도구 집합에 대한 설명서입니다.
+- : Chrome에 내장된 웹 개발자 도구 집합에 대한 설명서입니다.
 - [Safari Web Inspector](https://webkit.org/web-inspector/)
-  - : Safari에 내장된 웹 개발자 도구 집합에 대한 설명서입니다.
+- : Safari에 내장된 웹 개발자 도구 집합에 대한 설명서입니다.
 - [Edge DevTools](https://docs.microsoft.com/microsoft-edge/devtools-guide-chromium/landing/)
-  - : Edge에 내장된 웹 개발자 도구 집합에 대한 설명서입니다.
+- : Edge에 내장된 웹 개발자 도구 집합에 대한 설명서입니다.
 <|translate|>[ZH]
 # 面向开发者的 Web 技术
 
@@ -3814,73 +3607,73 @@ The open Web presents incredible opportunities for developers. To take full adva
 ## 面向 Web 开发者的文档
 
 - [Web 开发者指南](/zh-CN/docs/MDN/Guides)
-  - : Web 开发者指南提供了实用的操作方法内容，帮助你使用 Web 技术实现你的目标或需求。
+- : Web 开发者指南提供了实用的操作方法内容，帮助你使用 Web 技术实现你的目标或需求。
 - [面向 Web 开发者的教程](/zh-CN/docs/MDN/Tutorials)
-  - : 这些教程会带着你一步一步地学习 HTML、CSS、JavaScript 和 Web API。
+- : 这些教程会带着你一步一步地学习 HTML、CSS、JavaScript 和 Web API。
 - [无障碍](/zh-CN/docs/Web/Accessibility)
-  - : 让更多人能够使用你的网站，即使他们的某些能力受限。
+- : 让更多人能够使用你的网站，即使他们的某些能力受限。
 - [性能](/zh-CN/docs/Web/Performance)
-  - : 让网站上的内容尽可能快地变得可用和可交互。
+- : 让网站上的内容尽可能快地变得可用和可交互。
 - [隐私](/zh-CN/docs/Web/Privacy)
-  - : 保护用户的个人数据。
+- : 保护用户的个人数据。
 - [安全](/zh-CN/docs/Web/Security)
-  - : 保护用户免受数据泄露和数据盗窃、侧信道攻击，以及跨站脚本、内容注入和点击劫持等攻击。
+- : 保护用户免受数据泄露和数据盗窃、侧信道攻击，以及跨站脚本、内容注入和点击劫持等攻击。
 - [术语表](/zh-CN/docs/Glossary)
-  - : Web 相关术语的定义。
+- : Web 相关术语的定义。
 
 ## Web 技术参考
 
 - [Web API](/zh-CN/docs/Web/API)
-  - : 用 JavaScript 编程 API 构建 Web 应用。
+- : 用 JavaScript 编程 API 构建 Web 应用。
 - [HTML](/zh-CN/docs/Web/HTML)
-  - : 用 HTML 的基本构建块创建 Web 文档和应用。
+- : 用 HTML 的基本构建块创建 Web 文档和应用。
 - [CSS](/zh-CN/docs/Web/CSS)
-  - : 用层叠样式表描述 Web 文档和应用的外观。
+- : 用层叠样式表描述 Web 文档和应用的外观。
 - [JavaScript](/zh-CN/docs/Web/JavaScript)
-  - : JavaScript 是 Web 的原生编程语言。
+- : JavaScript 是 Web 的原生编程语言。
 - [WebAssembly](/zh-CN/docs/WebAssembly)
-  - : 用 WebAssembly 在 Web 上运行使用 C、C++、Rust、Swift、C#、Go 等语言编写的程序。
+- : 用 WebAssembly 在 Web 上运行使用 C、C++、Rust、Swift、C#、Go 等语言编写的程序。
 - [事件](/zh-CN/docs/Web/API/Document_Object_Model/Events)
-  - : Web 应用中，可响应的内容称作事件；例如，当一个网页完成加载，或者用户选择什么、按下一个键、调整一个窗口的大小、提交一个表单或暂停一个视频。
+- : Web 应用中，可响应的内容称作事件；例如，当一个网页完成加载，或者用户选择什么、按下一个键、调整一个窗口的大小、提交一个表单或暂停一个视频。
 - [HTTP](/zh-CN/docs/Web/HTTP)
-  - : HTTP 是通过 Web 来获取文档、样式表、脚本、图像、视频、字体和其他资源——并将数据发送回 Web 服务器的基础互联网协议。
+- : HTTP 是通过 Web 来获取文档、样式表、脚本、图像、视频、字体和其他资源——并将数据发送回 Web 服务器的基础互联网协议。
 - [媒体](/zh-CN/docs/Web/Media)
-  - : 用于在 Web 文档和应用中嵌入和流式传输视频、音频和图像内容的格式、编解码器、协议、API 和技术。
+- : 用于在 Web 文档和应用中嵌入和流式传输视频、音频和图像内容的格式、编解码器、协议、API 和技术。
 - [SVG](/zh-CN/docs/Web/SVG)
-  - : 可缩放矢量图形用于创建可平滑地缩放至任意尺寸的图像。
+- : 可缩放矢量图形用于创建可平滑地缩放至任意尺寸的图像。
 - [MathML](/zh-CN/docs/Web/MathML)
-  - : 通过 MathML 能在 Web 上显示复杂的数学符号。
+- : 通过 MathML 能在 Web 上显示复杂的数学符号。
 - [URI](/zh-CN/docs/Web/URI)
-  - : 统一资源标识符被各种技术使用，包括浏览器自身通过地址栏，以各种方式标识资源。
+- : 统一资源标识符被各种技术使用，包括浏览器自身通过地址栏，以各种方式标识资源。
 - [WebDriver](/zh-CN/docs/Web/WebDriver)
-  - : WebDriver 是一种浏览器自动化机制，可通过模拟真人使用浏览器的操作远程控制浏览器。被广泛应用于 Web 应用的跨浏览器测试。
+- : WebDriver 是一种浏览器自动化机制，可通过模拟真人使用浏览器的操作远程控制浏览器。被广泛应用于 Web 应用的跨浏览器测试。
 - [Web 扩展](/zh-CN/docs/Mozilla/Add-ons/WebExtensions)
-  - : Web 扩展是一种在浏览器中为用户提供增强功能的方式——用于阻止广告和其他内容、定制页面的外观以及更多行为。
+- : Web 扩展是一种在浏览器中为用户提供增强功能的方式——用于阻止广告和其他内容、定制页面的外观以及更多行为。
 - [Web 应用清单](/zh-CN/docs/Web/Progressive_web_apps/Manifest)
-  - : Web 应用清单能让用户将 Web 应用安装到其设备主屏幕上，并预先设置好屏幕方向（纵向或横向）和显示模式（如全屏）等内容。
+- : Web 应用清单能让用户将 Web 应用安装到其设备主屏幕上，并预先设置好屏幕方向（纵向或横向）和显示模式（如全屏）等内容。
 - [渐进式 Web 应用（PWA）](/zh-CN/docs/Web/Progressive_web_apps)
-  - : 渐进式 Web 应用能提供类似原生移动应用的用户体验。
+- : 渐进式 Web 应用能提供类似原生移动应用的用户体验。
 - [OpenSearch](/zh-CN/docs/Web/XML/Guides/OpenSearch)
-  - : OpenSearch 允许网站描述自身的搜索引擎，以便浏览器或客户端应用程序能使用该搜索引擎。
+- : OpenSearch 允许网站描述自身的搜索引擎，以便浏览器或客户端应用程序能使用该搜索引擎。
 - [XML](/zh-CN/docs/Web/XML)
-  - : 可扩展标记语言是可由[文档对象模型](/zh-CN/docs/Web/API/Document_Object_Model)严格序列化的一种语言。
+- : 可扩展标记语言是可由[文档对象模型](/zh-CN/docs/Web/API/Document_Object_Model)严格序列化的一种语言。
 - [XSLT](/zh-CN/docs/Web/XML/XSLT)
-  - : 可扩展样式表语言转换是一种基于 [XML](/zh-CN/docs/Web/XML/Guides/XML_introduction) 的语言，和专门的处理软件一起使用，用于 XML 文档转换。
+- : 可扩展样式表语言转换是一种基于 [XML](/zh-CN/docs/Web/XML/Guides/XML_introduction) 的语言，和专门的处理软件一起使用，用于 XML 文档转换。
 - [XPath](/zh-CN/docs/Web/XML/XPath)
-  - : XPath 使用非 XML 语法来提供一种灵活地定位（指向）[XML](/zh-CN/docs/Web/XML/Guides/XML_introduction) 文档的不同部分的方法。它也可以用于检查文档中某个定位节点是否与某个模式匹配。
+- : XPath 使用非 XML 语法来提供一种灵活地定位（指向）[XML](/zh-CN/docs/Web/XML/Guides/XML_introduction) 文档的不同部分的方法。它也可以用于检查文档中某个定位节点是否与某个模式匹配。
 - [EXSLT](/zh-CN/docs/Web/XML/EXSLT)
-  - : EXSLT 是一组 [XSLT](/zh-CN/docs/Web/XML/XSLT) 的扩展。
+- : EXSLT 是一组 [XSLT](/zh-CN/docs/Web/XML/XSLT) 的扩展。
 
 ## 开发者工具文档
 
 - [Firefox 开发者工具](https://firefox-source-docs.mozilla.org/devtools-user/index.html)
-  - : Firefox 内置的 Web 开发者工具的文档。
+- : Firefox 内置的 Web 开发者工具的文档。
 - [Chrome 开发者工具](https://developer.chrome.google.cn/docs/devtools)
-  - : Chrome 内置的 Web 开发者工具的文档。
+- : Chrome 内置的 Web 开发者工具的文档。
 - [Safari Web 监视器](https://webkit.org/web-inspector/)
-  - : Safari 内置的 Web 开发者工具的文档。
+- : Safari 内置的 Web 开发者工具的文档。
 - [Edge 开发者工具](https://learn.microsoft.com/zh-cn/microsoft-edge/devtools-guide-chromium/landing/)
-  - : Edge 内置的 Web 开发者工具的文档。
+- : Edge 内置的 Web 开发者工具的文档。
 <|endoftext|>
 <|lang_en|>
 # Web APIs
@@ -4127,17 +3920,17 @@ You can create a new `AbortController` object using the `AbortController()` cons
 ## Constructor
 
 - `AbortController()`
-  - : Creates a new `AbortController` object instance.
+- : Creates a new `AbortController` object instance.
 
 ## Instance properties
 
-- `AbortController.signal` 
-  - : Returns an `AbortSignal` object instance, which can be used to communicate with, or to abort, an asynchronous operation.
+- `AbortController.signal`
+- : Returns an `AbortSignal` object instance, which can be used to communicate with, or to abort, an asynchronous operation.
 
 ## Instance methods
 
 - `AbortController.abort()`
-  - : Aborts an asynchronous operation before it has completed. This is able to abort [fetch requests](/en-US/docs/Web/API/Window/fetch), consumption of any response bodies, and streams.
+- : Aborts an asynchronous operation before it has completed. This is able to abort [fetch requests](/en-US/docs/Web/API/Window/fetch), consumption of any response bodies, and streams.
 
 ## Examples
 
@@ -4159,17 +3952,17 @@ You can find a [full working example on GitHub](https://github.com/mdn/dom-examp
 ## コンストラクター
 
 - `AbortController()`
-  - : 新しい `AbortController` オブジェクトインスタンスを生成します。
+- : 新しい `AbortController` オブジェクトインスタンスを生成します。
 
 ## インスタンスプロパティ
 
-- `AbortController.signal` 
-  - : `AbortSignal` オブジェクトのインスタンスを返します。 このオブジェクトは、非同期操作の通信や中断に使用します。
+- `AbortController.signal`
+- : `AbortSignal` オブジェクトのインスタンスを返します。 このオブジェクトは、非同期操作の通信や中断に使用します。
 
 ## インスタンスメソッド
 
 - `AbortController.abort()`
-  - : 非同期操作が完了する前に中断します。これは、[フェッチリクエスト](/ja/docs/Web/API/Window/fetch)や、あらゆるレスポンス本体やストリームを中断することができます。
+- : 非同期操作が完了する前に中断します。これは、[フェッチリクエスト](/ja/docs/Web/API/Window/fetch)や、あらゆるレスポンス本体やストリームを中断することができます。
 
 ## 例
 
@@ -4182,8 +3975,7 @@ You can find a [full working example on GitHub](https://github.com/mdn/dom-examp
 
 [フェッチリクエスト](/ja/docs/Web/API/Window/fetch)が行われると、リクエストのオプションオブジェクト（下記 `{signal}` を参照）の内部のオプションとして `AbortSignal` を渡します。これによりシグナルと読み込みリクエストのコントローラーは関連付き、 `AbortController.abort()` を呼び出すことで下記の 2 つ目のイベントリスナーに見られるように中断が許可されます。
 
-`abort()` が呼び出されると、`fetch()` のプロミスは `AbortError` という名前の `DOMException` で拒否されます。
-```js
+`abort()` が呼び出されると、`fetch()` のプロミスは `AbortError` という名前の `DOMException` で拒否されます。```js
 let controller;
 const url = "video.mp4";
 
@@ -4213,8 +4005,7 @@ async function fetchVideo() {
 }
 ```
 
-`fetch()` が履行された後で、レスポンス本体を読み込む前にリクエストが中止された場合、レスポンス本体を読み込もうとすると `AbortError` 例外が発生して拒否されます。
-```js
+`fetch()` が履行された後で、レスポンス本体を読み込む前にリクエストが中止された場合、レスポンス本体を読み込もうとすると `AbortError` 例外が発生して拒否されます。```js
 async function get() {
   const controller = new AbortController();
   const request = new Request("https://example.org/get", {
@@ -4245,17 +4036,17 @@ async function get() {
 ## 생성자
 
 - `AbortController()`
-  - : 새로운 `AbortController` 객체 인터페이스를 생성한다.
+- : 새로운 `AbortController` 객체 인터페이스를 생성한다.
 
 ## 프로퍼티
 
-- `AbortController.signal` 
-  - : DOM 요청과 통신하거나 취소하는데 사용되는 `AbortSignal` 객체 인터페이스를 반환한다.
+- `AbortController.signal`
+- : DOM 요청과 통신하거나 취소하는데 사용되는 `AbortSignal` 객체 인터페이스를 반환한다.
 
 ## 메소드
 
 - `AbortController.abort()`
-  - : DOM 요청이 완료되기 전에 취소한다. 이를 통해 [fetch 요청](/ko/docs/Web/API/Window/fetch), 모든 응답 `Body` 소비, 스트림을 취소할 수 있다.
+- : DOM 요청이 완료되기 전에 취소한다. 이를 통해 [fetch 요청](/ko/docs/Web/API/Window/fetch), 모든 응답 `Body` 소비, 스트림을 취소할 수 있다.
 
 ## 예제
 
@@ -4263,8 +4054,7 @@ async function get() {
 
 먼저 `AbortController()` 생성자를 사용해 컨트롤러를 `AbortController.signal` 프로퍼티를 사용해 `AbortSignal` 객체와 관계된 참조를 얻는다.
 
-[Fetch 요청](/ko/docs/Web/API/Window/fetch)을 시작할 때, 요청의 옵션 객체 내부에 `AbortSignal` 옵션을 전달한다(아래의 `{signal}` 참고). 이것은 신호와 컨트롤러를 fetch 요청과 관계짓고, 아래의 두 번째 이벤트 리스너에서 보여주듯이 `AbortController.abort()`를 호출하여 이를 취소할 수 있게한다.
-```js
+[Fetch 요청](/ko/docs/Web/API/Window/fetch)을 시작할 때, 요청의 옵션 객체 내부에 `AbortSignal` 옵션을 전달한다(아래의 `{signal}` 참고). 이것은 신호와 컨트롤러를 fetch 요청과 관계짓고, 아래의 두 번째 이벤트 리스너에서 보여주듯이 `AbortController.abort()`를 호출하여 이를 취소할 수 있게한다.```js
 var controller = new AbortController();
 var signal = controller.signal;
 
@@ -4307,17 +4097,17 @@ function fetchVideo() {
 ## 构造函数
 
 - `AbortController()`
-  - : 创建一个新的 `AbortController` 对象实例。
+- : 创建一个新的 `AbortController` 对象实例。
 
 ## 实例属性
 
-- `AbortController.signal` 
-  - : 返回一个 `AbortSignal` 对象实例，可以用它来和异步操作进行通信或者中止这个操作。
+- `AbortController.signal`
+- : 返回一个 `AbortSignal` 对象实例，可以用它来和异步操作进行通信或者中止这个操作。
 
 ## 实例方法
 
 - `AbortController.abort()`
-  - : 中止一个尚未完成的异步操作。这能够中止 [fetch 请求](/zh-CN/docs/Web/API/Window/fetch)及任何响应体和流的使用。
+- : 中止一个尚未完成的异步操作。这能够中止 [fetch 请求](/zh-CN/docs/Web/API/Window/fetch)及任何响应体和流的使用。
 
 ## 示例
 
@@ -4328,8 +4118,7 @@ function fetchVideo() {
 
 我们先使用 `AbortController()` 构造函数创建一个控制器，然后使用 `AbortController.signal` 属性获取其关联 `AbortSignal` 对象的引用。
 
-当 [fetch 请求](/zh-CN/docs/Web/API/Window/fetch)初始化时，我们将 `AbortSignal` 作为一个选项传递进入请求的选项对象中（下面的 `{signal}`）。这将 signal 和 controller 与 fetch 请求相关联，并且允许我们通过调用 `AbortController.abort()` 去中止它，如下面的第二个事件监听器。
-```js
+当 [fetch 请求](/zh-CN/docs/Web/API/Window/fetch)初始化时，我们将 `AbortSignal` 作为一个选项传递进入请求的选项对象中（下面的 `{signal}`）。这将 signal 和 controller 与 fetch 请求相关联，并且允许我们通过调用 `AbortController.abort()` 去中止它，如下面的第二个事件监听器。```js
 let controller;
 const url = "video.mp4";
 
@@ -4374,17 +4163,16 @@ function fetchVideo() {
 The **`abort()`** method of the `AbortController` interface aborts an asynchronous operation before it has completed.
 This is able to abort [fetch requests](/en-US/docs/Web/API/Window/fetch), the consumption of any response bodies, or streams.
 
-## Syntax
-```js-nolint
+## Syntax```js-nolint
 abort()
 abort(reason)
 ```
 
 ### Parameters
 
-- `reason` 
-  - : The reason why the operation was aborted, which can be any JavaScript value.
-    If not specified, the reason is set to "AbortError" `DOMException`.
+- `reason`
+- : The reason why the operation was aborted, which can be any JavaScript value.
+If not specified, the reason is set to "AbortError" `DOMException`.
 
 ### Return value
 
@@ -4405,17 +4193,16 @@ You can find a [full working example on GitHub](https://github.com/mdn/dom-examp
 **`abort()`** は `AbortController` インターフェイスのメソッドで、非同期操作を完了前に中止します。
 これは[フェッチリクエスト](/ja/docs/Web/API/Window/fetch)、あらゆるレスポンス本体の消費、ストリームを中止することができます。
 
-## 構文
-```js-nolint
+## 構文```js-nolint
 abort()
 abort(reason)
 ```
 
 ### 引数
 
-- `reason` 
-  - : 処理が中断された理由。JavaScript で任意の値を指定可能。
-    指定しなかった場合、理由は "AbortError" `DOMException` に設定されます。
+- `reason`
+- : 処理が中断された理由。JavaScript で任意の値を指定可能。
+指定しなかった場合、理由は "AbortError" `DOMException` に設定されます。
 
 ### 返値
 
@@ -4427,8 +4214,7 @@ abort(reason)
 
 最初に `AbortController()` コンストラクターを使用してコントローラーを作成し、関連する `AbortSignal` オブジェクトへの参照を `AbortController.signal` プロパティを使用して取り込みます。
 
-[フェッチリクエスト](/ja/docs/Web/API/Window/fetch)が開始されると、 `AbortSignal` をリクエストのオプションオブジェクト（下記の `{signal}`）にオプションとして渡します。これにより、シグナルとコントローラーをそのフェッチリクエストと関連付け、 2 つ目のイベントリスナーで下記のように `AbortController.abort()` を呼び出すことでフェッチを中断できるようになります。
-```js
+[フェッチリクエスト](/ja/docs/Web/API/Window/fetch)が開始されると、 `AbortSignal` をリクエストのオプションオブジェクト（下記の `{signal}`）にオプションとして渡します。これにより、シグナルとコントローラーをそのフェッチリクエストと関連付け、 2 つ目のイベントリスナーで下記のように `AbortController.abort()` を呼び出すことでフェッチを中断できるようになります。```js
 const controller = new AbortController();
 const signal = controller.signal;
 
@@ -4467,8 +4253,7 @@ function fetchVideo() {
 
 `AbortController` 인터페이스의 **`abort()`** 메소드는 DOM 요청(Fetch 요청과 같은)이 완료되기 전에 취소한다. 이를 통해 [fetch 요청](/ko/docs/Web/API/Window/fetch), 모든 응답 `Body` 소비, 스트림을 취소할 수 있다.
 
-## 구문
-```js
+## 구문```js
 controller.abort();
 ```
 
@@ -4486,8 +4271,7 @@ Void.
 
 먼저 `AbortController()` 생성자를 사용해 컨트롤러를 `AbortController.signal` 프로퍼티를 사용해 `AbortSignal` 객체와 관계된 참조를 얻는다.
 
-[Fetch 요청](/ko/docs/Web/API/Window/fetch)을 시작할 때, 요청의 옵션 객체 내부에 `AbortSignal` 옵션을 전달한다(아래의 `{signal}` 참고). 이것은 신호와 컨트롤러를 fetch 요청과 관계짓고, 아래의 두 번째 이벤트 리스너에서 보여주듯이 `AbortController.abort()`를 호출하여 이를 취소할 수 있게한다.
-```js
+[Fetch 요청](/ko/docs/Web/API/Window/fetch)을 시작할 때, 요청의 옵션 객체 내부에 `AbortSignal` 옵션을 전달한다(아래의 `{signal}` 참고). 이것은 신호와 컨트롤러를 fetch 요청과 관계짓고, 아래의 두 번째 이벤트 리스너에서 보여주듯이 `AbortController.abort()`를 호출하여 이를 취소할 수 있게한다.```js
 var controller = new AbortController();
 var signal = controller.signal;
 
@@ -4524,16 +4308,15 @@ function fetchVideo() {
 
 `AbortController` 接口的 **`abort()`** 方法会在一个异步操作完成之前中止它。它能够中止 [fetch 请求](/zh-CN/docs/Web/API/Window/fetch)、各种响应主体或者流的消耗。
 
-## 语法
-```js-nolint
+## 语法```js-nolint
 abort()
 abort(reason)
 ```
 
 ### 参数
 
-- `reason` 
-  - : 操作中止的原因，可以是各种 JavaScript 值。如果没有指定，则将原因设置为“AbortError”`DOMException`。
+- `reason`
+- : 操作中止的原因，可以是各种 JavaScript 值。如果没有指定，则将原因设置为“AbortError”`DOMException`。
 
 ### 返回值
 
@@ -4545,8 +4328,7 @@ abort(reason)
 
 我们首先使用 `AbortController()` 构造函数创建一个 controller，然后使用 `AbortController.signal` 属性获取到它关联的 `AbortSignal` 对象的引用。
 
-当 [fetch 请求](/zh-CN/docs/Web/API/Window/fetch)初始化时，我们将 `AbortSignal` 作为一个选项传递进入请求的选项对象中（下面的 `{signal}`）。这将 signal 和 controller 与 fetch 请求相关联，并且允许我们通过调用 `AbortController.abort()` 去中止它，如下面的第二个事件监听器。
-```js
+当 [fetch 请求](/zh-CN/docs/Web/API/Window/fetch)初始化时，我们将 `AbortSignal` 作为一个选项传递进入请求的选项对象中（下面的 `{signal}`）。这将 signal 和 controller 与 fetch 请求相关联，并且允许我们通过调用 `AbortController.abort()` 去中止它，如下面的第二个事件监听器。```js
 const controller = new AbortController();
 const signal = controller.signal;
 
@@ -4580,14 +4362,14 @@ function fetchVideo() {
 ## 参见
 
 - [Fetch API](/zh-CN/docs/Web/API/Fetch_API)
+```
 <|endoftext|>
 <|lang_en|>
 # AbortController: AbortController() constructor
 
 The **`AbortController()`** constructor creates a new `AbortController` object instance.
 
-## Syntax
-```js-nolint
+## Syntax```js-nolint
 new AbortController()
 ```
 
@@ -4609,8 +4391,7 @@ You can find a [full working example on GitHub](https://github.com/mdn/dom-examp
 
 **`AbortController()`** は、新しい `AbortController` オブジェクトインスタンスを生成します。
 
-## 構文
-```js-nolint
+## 構文```js-nolint
 new AbortController()
 ```
 
@@ -4624,8 +4405,7 @@ new AbortController()
 
 最初に `AbortController()` コンストラクターを使用してコントローラーを作成し、関連する `AbortSignal` オブジェクトへの参照を `AbortController.signal` プロパティを使用して取り込みます。
 
-[フェッチリクエスト](/ja/docs/Web/API/Window/fetch)が開始されると、 `AbortSignal` をリクエストのオプションオブジェクト（下記の `{ signal }`）にオプションとして渡します。これにより、シグナルとコントローラーをそのフェッチリクエストと関連付け、 2 つ目のイベントリスナーで下記のように `AbortController.abort()` を呼び出すことでフェッチを中断できるようになります。
-```js
+[フェッチリクエスト](/ja/docs/Web/API/Window/fetch)が開始されると、 `AbortSignal` をリクエストのオプションオブジェクト（下記の `{ signal }`）にオプションとして渡します。これにより、シグナルとコントローラーをそのフェッチリクエストと関連付け、 2 つ目のイベントリスナーで下記のように `AbortController.abort()` を呼び出すことでフェッチを中断できるようになります。```js
 const controller = new AbortController();
 const signal = controller.signal;
 
@@ -4664,8 +4444,7 @@ function fetchVideo() {
 
 **`AbortController()`** 생성자는 새로운 `AbortController` 객체 인터페이스를 생성한다.
 
-## 구문
-```js
+## 구문```js
 var controller = new AbortController();
 ```
 
@@ -4679,8 +4458,7 @@ var controller = new AbortController();
 
 먼저 `AbortController()` 생성자를 사용해 컨트롤러를 `AbortController.signal` 프로퍼티를 사용해 `AbortSignal` 객체와 관계된 참조를 얻는다.
 
-[Fetch 요청](/ko/docs/Web/API/Window/fetch)을 시작할 때, 요청의 옵션 객체 내부에 `AbortSignal` 옵션을 전달한다(아래의 `{signal}` 참고). 이것은 신호와 컨트롤러를 fetch 요청과 관계짓고, 아래의 두 번째 이벤트 리스너에서 보여주듯이 `AbortController.abort()`를 호출하여 이를 취소할 수 있게한다.
-```js
+[Fetch 요청](/ko/docs/Web/API/Window/fetch)을 시작할 때, 요청의 옵션 객체 내부에 `AbortSignal` 옵션을 전달한다(아래의 `{signal}` 참고). 이것은 신호와 컨트롤러를 fetch 요청과 관계짓고, 아래의 두 번째 이벤트 리스너에서 보여주듯이 `AbortController.abort()`를 호출하여 이를 취소할 수 있게한다.```js
 var controller = new AbortController();
 var signal = controller.signal;
 
@@ -4717,8 +4495,7 @@ function fetchVideo() {
 
 **`AbortController()`** 构造函数创建了一个新的 `AbortController` 实例。
 
-## 语法
-```js-nolint
+## 语法```js-nolint
 new AbortController()
 ```
 
@@ -4732,8 +4509,7 @@ new AbortController()
 
 首先通过 `AbortController()` 构造函数来创建一个 controller 实例，然后通过 `AbortController.signal` 属性获取到它的关联对象 `AbortSignal` 的引用。
 
-当 [fetch 请求](/zh-CN/docs/Web/API/Window/fetch)初始化时，我们将 `AbortSignal` 作为一个选项传递进入请求的选项对象中（下面的 `{signal}`）。这将 signal 和 controller 与 fetch 请求相关联，并且允许我们通过调用 `AbortController.abort()` 去中止它，如下面的第二个事件监听器。
-```js
+当 [fetch 请求](/zh-CN/docs/Web/API/Window/fetch)初始化时，我们将 `AbortSignal` 作为一个选项传递进入请求的选项对象中（下面的 `{signal}`）。这将 signal 和 controller 与 fetch 请求相关联，并且允许我们通过调用 `AbortController.abort()` 去中止它，如下面的第二个事件监听器。```js
 const controller = new AbortController();
 const signal = controller.signal;
 
@@ -4767,6 +4543,7 @@ function fetchVideo() {
 ## 参见
 
 - [Fetch API](/zh-CN/docs/Web/API/Fetch_API)
+```
 <|endoftext|>
 <|lang_en|>
 # AbortController: signal property
@@ -4801,8 +4578,7 @@ You can find a [full working example on GitHub](https://github.com/mdn/dom-examp
 
 最初に `AbortController()` コンストラクターを使用してコントローラーを作成し、関連する `AbortSignal` オブジェクトへの参照を `AbortController.signal` プロパティを使用して取り込みます。
 
-[フェッチリクエスト](/ja/docs/Web/API/Window/fetch)が開始されると、 `AbortSignal` をリクエストのオプションオブジェクト（下記の `{signal}`）にオプションとして渡します。これにより、シグナルとコントローラーをそのフェッチリクエストと関連付け、 2 つ目のイベントリスナーで下記のように `AbortController.abort()` を呼び出すことでフェッチを中断できるようになります。
-```js
+[フェッチリクエスト](/ja/docs/Web/API/Window/fetch)が開始されると、 `AbortSignal` をリクエストのオプションオブジェクト（下記の `{signal}`）にオプションとして渡します。これにより、シグナルとコントローラーをそのフェッチリクエストと関連付け、 2 つ目のイベントリスナーで下記のように `AbortController.abort()` を呼び出すことでフェッチを中断できるようになります。```js
 const controller = new AbortController();
 const signal = controller.signal;
 
@@ -4841,8 +4617,7 @@ function fetchVideo() {
 
 `AbortController` 인터페이스의 **`signal`** 읽기 전용 프로퍼티는 DOM 요청과 통신하거나 취소하는데 사용하는 `AbortSignal` 객체 인터페이스를 반환한다.
 
-## 구문
-```js
+## 구문```js
 var signal = abortController.signal;
 ```
 
@@ -4856,8 +4631,7 @@ var signal = abortController.signal;
 
 먼저 `AbortController()` 생성자를 사용해 컨트롤러를 `AbortController.signal` 프로퍼티를 사용해 `AbortSignal` 객체와 관계된 참조를 얻는다.
 
-[Fetch 요청](/ko/docs/Web/API/Window/fetch)을 시작할 때, 요청의 옵션 객체 내부에 `AbortSignal` 옵션을 전달한다(아래의 `{signal}` 참고). 이것은 신호와 컨트롤러를 fetch 요청과 관계짓고, 아래의 두 번째 이벤트 리스너에서 보여주듯이 `AbortController.abort()`를 호출하여 이를 취소할 수 있게한다.
-```js
+[Fetch 요청](/ko/docs/Web/API/Window/fetch)을 시작할 때, 요청의 옵션 객체 내부에 `AbortSignal` 옵션을 전달한다(아래의 `{signal}` 참고). 이것은 신호와 컨트롤러를 fetch 요청과 관계짓고, 아래의 두 번째 이벤트 리스너에서 보여주듯이 `AbortController.abort()`를 호출하여 이를 취소할 수 있게한다.```js
 var controller = new AbortController();
 var signal = controller.signal;
 
@@ -4904,8 +4678,7 @@ function fetchVideo() {
 
 首先通过 `AbortController()` 构造函数来创建一个 controller 实例，然后通过 `AbortController.signal` 属性获取到它的关联对象 `AbortSignal` 的引用。
 
-当 [fetch 请求](/zh-CN/docs/Web/API/Window/fetch)初始化时，我们将 `AbortSignal` 作为一个选项传递进入请求的选项对象中（下面的 `{signal}`）。这将 signal 和 controller 与 fetch 请求相关联，并且允许我们通过调用 `AbortController.abort()` 去中止它，如下面的第二个事件监听器。
-```js
+当 [fetch 请求](/zh-CN/docs/Web/API/Window/fetch)初始化时，我们将 `AbortSignal` 作为一个选项传递进入请求的选项对象中（下面的 `{signal}`）。这将 signal 和 controller 与 fetch 请求相关联，并且允许我们通过调用 `AbortController.abort()` 去中止它，如下面的第二个事件监听器。```js
 const controller = new AbortController();
 const signal = controller.signal;
 
@@ -4949,28 +4722,28 @@ The **`AbortSignal`** interface represents a signal object that allows you to co
 
 _Also inherits properties from its parent interface, `EventTarget`._
 
-- `AbortSignal.aborted` 
-  - : A Boolean that indicates whether the request(s) the signal is communicating with is/are aborted (`true`) or not (`false`).
-- `AbortSignal.reason` 
-  - : A JavaScript value providing the abort reason, once the signal has aborted.
+- `AbortSignal.aborted`
+- : A Boolean that indicates whether the request(s) the signal is communicating with is/are aborted (`true`) or not (`false`).
+- `AbortSignal.reason`
+- : A JavaScript value providing the abort reason, once the signal has aborted.
 
 ## Static methods
 
 _Also inherits methods from its parent interface, `EventTarget`._
 
 - `AbortSignal.abort()`
-  - : Returns an `AbortSignal` instance that is already set as aborted.
+- : Returns an `AbortSignal` instance that is already set as aborted.
 - `AbortSignal.any()`
-  - : Returns an `AbortSignal` that aborts when any of the given abort signals abort.
+- : Returns an `AbortSignal` that aborts when any of the given abort signals abort.
 - `AbortSignal.timeout()`
-  - : Returns an `AbortSignal` instance that will automatically abort after a specified time.
+- : Returns an `AbortSignal` instance that will automatically abort after a specified time.
 
 ## Instance methods
 
 _Also inherits methods from its parent interface, `EventTarget`._
 
 - `AbortSignal.throwIfAborted()`
-  - : Throws the signal's abort `reason` if the signal has been aborted; otherwise it does nothing.
+- : Throws the signal's abort `reason` if the signal has been aborted; otherwise it does nothing.
 
 ## Events
 
@@ -4979,8 +4752,8 @@ _Also inherits events from its parent interface, `EventTarget`._
 Listen to this event using `addEventListener()` or by assigning an event listener to the `oneventname` property of this interface.
 
 - `abort`
-  - : Invoked when the asynchronous operations the signal is communicating with is/are aborted.
-    Also available via the `onabort` property.
+- : Invoked when the asynchronous operations the signal is communicating with is/are aborted.
+Also available via the `onabort` property.
 
 ## Examples
 
@@ -4997,8 +4770,7 @@ Before each [fetch request](/en-US/docs/Web/API/Window/fetch) we create a new co
 
 When the [fetch request](/en-US/docs/Web/API/Window/fetch) is initiated, we pass in the `AbortSignal` as an option inside the request's options object (the `{ signal }` below). This associates the signal and controller with the fetch request and allows us to abort it by calling `AbortController.abort()`, as seen below in the second event listener.
 
-When `abort()` is called, the `fetch()` promise rejects with a `DOMException` named `AbortError`.
-```js
+When `abort()` is called, the `fetch()` promise rejects with a `DOMException` named `AbortError`.```js
 let controller;
 const url = "video.mp4";
 
@@ -5028,8 +4800,7 @@ async function fetchVideo() {
 }
 ```
 
-If the request is aborted after the `fetch()` call has been fulfilled but before the response body has been read, then attempting to read the response body will reject with an `AbortError` exception.
-```js
+If the request is aborted after the `fetch()` call has been fulfilled but before the response body has been read, then attempting to read the response body will reject with an `AbortError` exception.```js
 async function get() {
   const controller = new AbortController();
   const request = new Request("https://example.org/get", {
@@ -5053,8 +4824,7 @@ This returns an `AbortSignal` that will automatically timeout after a certain nu
 
 The code snippet below shows how you would either succeed in downloading a file, or handle a timeout error after 5 seconds.
 Note that when there is a timeout the `fetch()` promise rejects with a `TimeoutError` `DOMException`.
-This allows code to differentiate between timeouts (for which user notification is probably required), and user aborts.
-```js
+This allows code to differentiate between timeouts (for which user notification is probably required), and user aborts.```js
 const url = "video.mp4";
 
 try {
@@ -5077,8 +4847,7 @@ try {
 
 ### Aborting a fetch with timeout or explicit abort
 
-If you want to abort from multiple signals, you can use `AbortSignal.any()` to combine them into a single signal. The following example shows this using `fetch`:
-```js
+If you want to abort from multiple signals, you can use `AbortSignal.any()` to combine them into a single signal. The following example shows this using `fetch`:```js
 try {
   const controller = new AbortController();
   const timeoutSignal = AbortSignal.timeout(5000);
@@ -5109,8 +4878,7 @@ Signals created by `AbortController`s are garbage collectible as soon as both th
 - A non-aborted signal returned by `AbortSignal.any()` is kept alive while it still has source signals and either attached `abort` listeners or internal abort steps registered by an API.
 - A signal returned by `AbortSignal.timeout()` is kept alive while its timeout is pending and it has attached `abort` listeners.
 
-The following function combines application-wide cancellation with a signal supplied by the caller for an individual operation. It adds a listener to log cancellation, but relies on `{ once: true }` to remove it:
-```js example-bad
+The following function combines application-wide cancellation with a signal supplied by the caller for an individual operation. It adds a listener to log cancellation, but relies on `{ once: true }` to remove it:```js example-bad
 const globalController = new AbortController();
 
 async function doOperation(url, localSignal) {
@@ -5126,8 +4894,7 @@ async function doOperation(url, localSignal) {
 
 `{ once: true }` only removes the listener when the event fires. If neither input signal aborts, the listener remains even after the response body has been read. Repeated calls can therefore retain combined signals and their listeners for as long as the global signal remains reachable and the combined signals remain non-aborted. Discarding the combined signal does not remove the listener, and `fetch()` does not clean up listeners added by your code.
 
-Instead, remove the listener when the operation finishes, whether it succeeds or fails. Use a named listener so you can remove it in a `finally` block:
-```js
+Instead, remove the listener when the operation finishes, whether it succeeds or fails. Use a named listener so you can remove it in a `finally` block:```js
 async function doOperation(url, localSignal) {
   const signal = AbortSignal.any([globalController.signal, localSignal]);
   const onAbort = () => console.log(`Aborted: ${url}`);
@@ -5153,8 +4920,7 @@ For example, consider the following `myCoolPromiseAPI`, which takes a signal and
 The promise is rejected immediately if the signal is already aborted, or if the abort event is detected.
 Otherwise it completes normally after a delay and resolves the promise.
 
-Remove the `abort` listener when the operation completes normally, so a long-lived signal does not retain the listener and the values it references. Again, `{ once: true }` only removes the listener if the signal actually aborts.
-```js
+Remove the `abort` listener when the operation completes normally, so a long-lived signal does not retain the listener and the values it references. Again, `{ once: true }` only removes the listener if the signal actually aborts.```js
 function myCoolPromiseAPI(/* …, */ { signal }) {
   return new Promise((resolve, reject) => {
     // If the signal is already aborted, immediately throw in order to reject the promise.
@@ -5178,8 +4944,7 @@ function myCoolPromiseAPI(/* …, */ { signal }) {
 ```
 
 The API might then be used as shown.
-Note that `AbortController.abort()` is called to abort the operation.
-```js
+Note that `AbortController.abort()` is called to abort the operation.```js
 const controller = new AbortController();
 const signal = controller.signal;
 
@@ -5212,28 +4977,28 @@ In some cases it may make sense to absorb the signal.
 
 _親インターフェイスである `EventTarget` から継承しているプロパティもあります。_
 
-- `AbortSignal.aborted` 
-  - : 論理値で、このシグナルが通信しているリクエスト（または複数のリクエスト）が中止されているか (`true`)、中止されていないか (`false`) を表します。
-- `AbortSignal.reason` 
-  - : シグナルが中止されたとき、中止の理由を提供する JavaScript の値です。
+- `AbortSignal.aborted`
+- : 論理値で、このシグナルが通信しているリクエスト（または複数のリクエスト）が中止されているか (`true`)、中止されていないか (`false`) を表します。
+- `AbortSignal.reason`
+- : シグナルが中止されたとき、中止の理由を提供する JavaScript の値です。
 
 ## 静的メソッド
 
 _親インターフェイスである `EventTarget` から継承しているメソッドもあります。_
 
 - `AbortSignal.abort()`
-  - : 既に中止と設定された `AbortSignal` を返します。
+- : 既に中止と設定された `AbortSignal` を返します。
 - `AbortSignal.any()`
-  - : 指定された中止シグナルのいずれかが中止された時中止となる `AbortSignal` を返します。
+- : 指定された中止シグナルのいずれかが中止された時中止となる `AbortSignal` を返します。
 - `AbortSignal.timeout()`
-  - : 指定された時間の後で自動的に中止となる `AbortSignal` インターフェイスを返します。
+- : 指定された時間の後で自動的に中止となる `AbortSignal` インターフェイスを返します。
 
 ## インスタンスメソッド
 
 _親インターフェイスである `EventTarget` から継承しているメソッドもあります。_
 
 - `AbortSignal.throwIfAborted()`
-  - : シグナルが中止された場合、シグナルの中止理由 (`reason`) で例外を発生させ、それ以外の場合は何もしません。
+- : シグナルが中止された場合、シグナルの中止理由 (`reason`) で例外を発生させ、それ以外の場合は何もしません。
 
 ## イベント
 
@@ -5242,8 +5007,8 @@ _親インターフェイスである `EventTarget` から継承しているイ�
 `addEventListener()` を使うか、このインターフェイスの `onイベント名` プロパティにイベントリスナーを割り当てるかして、このイベントを待ち受けしてください。
 
 - `abort`
-  - : このシグナルが通信している DOM リクエストが中断されたとき、呼び出されます。
-    `onabort` プロパティを介しても利用可能です。
+- : このシグナルが通信している DOM リクエストが中断されたとき、呼び出されます。
+`onabort` プロパティを介しても利用可能です。
 
 ## 例
 
@@ -5260,8 +5025,7 @@ _親インターフェイスである `EventTarget` から継承しているイ�
 
 [フェッチリクエスト](/ja/docs/Web/API/Window/fetch)が行われると、 `AbortSignal` をリクエストのオプションオブジェクト（下記 `{ signal }` を参照）の内部のオプションとして渡します。これにより、シグナルと読み込みリクエストのコントローラーが関連付けられ、`AbortController.abort()` を呼び出すことで、下記の 2 つ目のイベントリスナーに見られるように中断が許可されます。
 
-`abort()` が呼び出されると、`fetch()` のプロミスは `AbortError` という名前の `DOMException` で拒否されます。
-```js
+`abort()` が呼び出されると、`fetch()` のプロミスは `AbortError` という名前の `DOMException` で拒否されます。```js
 let controller;
 const url = "video.mp4";
 
@@ -5291,8 +5055,7 @@ async function fetchVideo() {
 }
 ```
 
-`fetch()` が履行された後で、レスポンス本体を読み込む前にリクエストが中止された場合、レスポンス本体を読み込もうとすると `AbortError` 例外が発生して拒否されます。
-```js
+`fetch()` が履行された後で、レスポンス本体を読み込む前にリクエストが中止された場合、レスポンス本体を読み込もうとすると `AbortError` 例外が発生して拒否されます。```js
 async function get() {
   const controller = new AbortController();
   const request = new Request("https://example.org/get", {
@@ -5316,8 +5079,7 @@ async function get() {
 
 下記のコードでは、ファイルのダウンロードに成功するか、 5 秒後にタイムアウトエラーが発生した場合にどのように処理するかを示しています。
 タイムアウトが発生した場合、`fetch()` のプロミスは `TimeoutError` `DOMException` で拒否されることに注意してください。
-これにより、タイムアウト(おそらくユーザーへの通知が必要)とユーザーによる中止をコードで区別することができます。
-```js
+これにより、タイムアウト(おそらくユーザーへの通知が必要)とユーザーによる中止をコードで区別することができます。```js
 const url = "video.mp4";
 
 try {
@@ -5340,8 +5102,7 @@ try {
 
 ### タイムアウトまたは明示的な中止を伴うフェッチの中止
 
-複数のシグナルから中止したい場合は、`AbortSignal.any()`を使用して単一のシグナルに結合することができます。次の例では、 `fetch` を使用してこの例を示しています。
-```js
+複数のシグナルから中止したい場合は、`AbortSignal.any()`を使用して単一のシグナルに結合することができます。次の例では、 `fetch` を使用してこの例を示しています。```js
 try {
   const controller = new AbortController();
   const timeoutSignal = AbortSignal.timeout(5000);
@@ -5372,8 +5133,7 @@ try {
 `Promise` ベースの API は、`AbortSignal` の中止 `reason` で未確定のプロミスを拒否することで、中止シグナルに応答する必要があります。
 例えば、次の `myCoolPromiseAPI` はシグナルを受け取ってプロミスを返します。
 シグナルが既に中止されている場合、または中止イベントが検出された場合、プロミスは直ちに拒否されます。
-そうでない場合は完全に完了し、プロミスを解決します。
-```js
+そうでない場合は完全に完了し、プロミスを解決します。```js
 function myCoolPromiseAPI(/* …, */ { signal }) {
   return new Promise((resolve, reject) => {
     // シグナルがすでに中止されている場合は、プロミスを拒否するために直ちに例外を発生
@@ -5398,8 +5158,7 @@ function myCoolPromiseAPI(/* …, */ { signal }) {
 ```
 
 この API は、次のように使用します。
-処理を中止するために `AbortController.abort()` が呼び出されていることに注意しましょう。
-```js
+処理を中止するために `AbortController.abort()` が呼び出されていることに注意しましょう。```js
 const controller = new AbortController();
 const signal = controller.signal;
 
@@ -5432,15 +5191,15 @@ controller.abort();
 
 _AbortSignal 인터페이스는 또한 부모 인터페이스 `EventTarget`으로부터 프로퍼티를 상속받습니다._
 
-- `AbortSignal.aborted` 
-  - : 신호가 통신하는 요청이 취소되었는지(`true`) 그렇지 않은지(`false`)를 나타내는 `Boolean`입니다.
+- `AbortSignal.aborted`
+- : 신호가 통신하는 요청이 취소되었는지(`true`) 그렇지 않은지(`false`)를 나타내는 `Boolean`입니다.
 
 ## 이벤트
 
 [`addEventListener()`](/ko/docs/Web/API/EventTarget/addEventListener)를 사용하거나 이 인터페이스의 `oneventname` 프로퍼티로 이벤트 리스너를 할당하여 이벤트를 리슨합니다.
 
 - [`abort`](/ko/docs/Web/API/AbortSignal/abort_event)
-  - : 신호가 통신하는 요청이 취소되었을 때 호출됩니다. [`onabort`](/ko/docs/Web/API/AbortSignal/abort_event) 프로퍼티를 통해서도 사용이 가능합니다.
+- : 신호가 통신하는 요청이 취소되었을 때 호출됩니다. [`onabort`](/ko/docs/Web/API/AbortSignal/abort_event) 프로퍼티를 통해서도 사용이 가능합니다.
 
 ## 메소드
 
@@ -5452,8 +5211,7 @@ _AbortSignal 인터페이스는 부모인 `EventTarget`로부터 메소드를 �
 
 먼저 `AbortController()` 생성자를 사용해 컨트롤러를 `AbortController.signal` 프로퍼티를 사용해 `AbortSignal` 객체와 관계된 참조를 얻습니다.
 
-[Fetch 요청](/ko/docs/Web/API/Window/fetch)을 시작할 때, 요청의 옵션 객체 내부에 `AbortSignal` 옵션을 전달합니다(아래의 `{signal}` 참고). 이것은 신호와 컨트롤러를 fetch 요청과 관계짓고, 아래의 두 번째 이벤트 리스너에서 보여주듯이 `AbortController.abort()`를 호출하여 이를 취소할 수 있게 합니다.
-```js
+[Fetch 요청](/ko/docs/Web/API/Window/fetch)을 시작할 때, 요청의 옵션 객체 내부에 `AbortSignal` 옵션을 전달합니다(아래의 `{signal}` 참고). 이것은 신호와 컨트롤러를 fetch 요청과 관계짓고, 아래의 두 번째 이벤트 리스너에서 보여주듯이 `AbortController.abort()`를 호출하여 이를 취소할 수 있게 합니다.```js
 var controller = new AbortController();
 var signal = controller.signal;
 
@@ -5498,28 +5256,28 @@ function fetchVideo() {
 
 _也继承了其父接口 `EventTarget` 的属性。_
 
-- `AbortSignal.aborted` 
-  - : 一个 `Boolean`，表示与之通信的请求是否被中止（`true`）或未中止（`false`）。
-- `AbortSignal.reason` 
-  - : 一旦信号被中止，提供一个使用 JavaScript 值表示的中止原因。
+- `AbortSignal.aborted`
+- : 一个 `Boolean`，表示与之通信的请求是否被中止（`true`）或未中止（`false`）。
+- `AbortSignal.reason`
+- : 一旦信号被中止，提供一个使用 JavaScript 值表示的中止原因。
 
 ## 静态方法
 
 _也继承其父接口 `EventTarget` 的方法。_
 
 - `AbortSignal.abort()`
-  - : 返回一个已经被设置为中止的 `AbortSignal` 实例。
+- : 返回一个已经被设置为中止的 `AbortSignal` 实例。
 - `AbortSignal.any()`
-  - : 返回一个在任意给定的中止信号时中止时中止的 `AbortSignal` 实例。
+- : 返回一个在任意给定的中止信号时中止时中止的 `AbortSignal` 实例。
 - `AbortSignal.timeout()`
-  - : 返回一个在指定时间后自动中止的 `AbortSignal` 实例。
+- : 返回一个在指定时间后自动中止的 `AbortSignal` 实例。
 
 ## 实例方法
 
 _也继承其父接口 `EventTarget` 的方法。_
 
 - `AbortSignal.throwIfAborted()`
-  - : 如果信号已经被中止，则抛出信号中止的 `reason`；否则什么也不做。
+- : 如果信号已经被中止，则抛出信号中止的 `reason`；否则什么也不做。
 
 ## 事件
 
@@ -5528,7 +5286,7 @@ _也继承其父接口 `EventTarget` 的事件。_
 使用 `addEventListener()` 或将事件监听器分配给该接口的 `oneventname` 属性。
 
 - `abort`
-  - : 当与信号通信的异步操作中止时调用。也可以通过 `onabort` 属性调用。
+- : 当与信号通信的异步操作中止时调用。也可以通过 `onabort` 属性调用。
 
 ## 示例
 
@@ -5540,8 +5298,7 @@ _也继承其父接口 `EventTarget` 的事件。_
 
 当 [fetch 请求](/zh-CN/docs/Web/API/Window/fetch)开始时，我们将 `AbortSignal` 作为一个选项传递进请求的 option 对象中（见下面的 `{signal}`）。这个将信号和控制器与 fetch 请求相关联，并且允许我们通过调用 `AbortController.abort()` 中止它。你可以看见当中止按钮（`abortBtn`）被点击时，第二个事件监听器触发，使 fetch 操作被中止。
 
-当 `abort()` 被调用时，`fetch()` promise 将以名为 `AbortError` 的 `DOMException` 拒绝。
-```js
+当 `abort()` 被调用时，`fetch()` promise 将以名为 `AbortError` 的 `DOMException` 拒绝。```js
 let controller;
 const url = "video.mp4";
 
@@ -5571,8 +5328,7 @@ async function fetchVideo() {
 }
 ```
 
-如果在 `fetch()` 调用兑现后但在读取响应体之前中止了请求，那么尝试读取响应体时将出现 `AbortError` 异常。
-```js
+如果在 `fetch()` 调用兑现后但在读取响应体之前中止了请求，那么尝试读取响应体时将出现 `AbortError` 异常。```js
 async function get() {
   const controller = new AbortController();
   const request = new Request("https://example.org/get", {
@@ -5593,8 +5349,7 @@ async function get() {
 
 如果你需要中止一个超时的操作，你可以使用 `AbortSignal.timeout()` 静态方法。该方法返回一个在指定的毫秒时间后后自动超时的 `AbortSignal`。
 
-以下代码片段展示了如何成功地下载一个文件或者在五秒钟后处理一个超时的错误。注意，当出现超时时，`fetch()` promise 会以 `TimeoutError` `DOMException` 拒绝。这允许代码区分超时（可能需要通知用户）和用户手动中止操作。
-```js
+以下代码片段展示了如何成功地下载一个文件或者在五秒钟后处理一个超时的错误。注意，当出现超时时，`fetch()` promise 会以 `TimeoutError` `DOMException` 拒绝。这允许代码区分超时（可能需要通知用户）和用户手动中止操作。```js
 const url = "video.mp4";
 
 try {
@@ -5615,8 +5370,7 @@ try {
 
 ### 超时或显式中止 fetch
 
-如果要从多个信号中中止，可以使用 `AbortSignal.any()` 将它们合并为一个信号。下面的示例使用 `fetch` 进行了演示：
-```js
+如果要从多个信号中中止，可以使用 `AbortSignal.any()` 将它们合并为一个信号。下面的示例使用 `fetch` 进行了演示：```js
 try {
   const controller = new AbortController();
   const timeoutSignal = AbortSignal.timeout(5000);
@@ -5644,8 +5398,7 @@ try {
 
 需要支持中止的 API 可以接受一个 `AbortSignal` 对象，并在需要时使用其状态来触发中止信号处理。
 
-基于 `Promise` 的 API 应对中止信号做出响应，拒绝任何未确定的承诺，并使用 `AbortSignal` 中止 `reason`。例如，请看下面的 `myCoolPromiseAPI`，它接收一个信号并返回一个 promise。如果信号已被中止，或检测到中止事件，则会立即拒绝该 promise。否则，它将正常完成，然后兑现 promise。
-```js
+基于 `Promise` 的 API 应对中止信号做出响应，拒绝任何未确定的承诺，并使用 `AbortSignal` 中止 `reason`。例如，请看下面的 `myCoolPromiseAPI`，它接收一个信号并返回一个 promise。如果信号已被中止，或检测到中止事件，则会立即拒绝该 promise。否则，它将正常完成，然后兑现 promise。```js
 function myCoolPromiseAPI(/* …, */ { signal }) {
   return new Promise((resolve, reject) => {
     // 如果信号已经被中止，立即抛出错误，以拒绝 promise
@@ -5666,8 +5419,7 @@ function myCoolPromiseAPI(/* …, */ { signal }) {
 }
 ```
 
-API 可能的用法如下。请注意在中止操作时调用了 `AbortController.abort()`。
-```js
+API 可能的用法如下。请注意在中止操作时调用了 `AbortController.abort()`。```js
 const controller = new AbortController();
 const signal = controller.signal;
 
@@ -5690,6 +5442,7 @@ controller.abort();
 
 - [Fetch API](/zh-CN/docs/Web/API/Fetch_API)
 - [可中止的 Fetch](https://developer.chrome.google.cn/blog/abortable-fetch/)，来自 Jake Archibald
+```
 <|endoftext|>
 <|lang_en|>
 # AbortSignal: abort event
@@ -5698,13 +5451,11 @@ The **`abort`** event of the `AbortSignal` is fired when the associated request 
 
 ## Syntax
 
-Use the event name in `addEventListener()`:
-```js-nolint
+Use the event name in `addEventListener()`:```js-nolint
 addEventListener("abort", (event) => { })
 ```
 
-Alternatively, assign to the [event handler property](/en-US/docs/Web/API/Document_Object_Model/Events#using_onevent_properties) of the interface:
-```js-nolint
+Alternatively, assign to the [event handler property](/en-US/docs/Web/API/Document_Object_Model/Events#using_onevent_properties) of the interface:```js-nolint
 onabort = (event) => { }
 ```
 
@@ -5716,8 +5467,7 @@ A generic `Event` with no added properties.
 
 In the following snippets, we create a new `AbortController` object, and get its `AbortSignal` (available using the `signal` property). Later on we check whether or not the signal has been aborted using an event handler property,
 
-You can detect the `abort` event using an [`addEventListener`](/en-US/docs/Web/API/EventTarget/addEventListener) method:
-```js
+You can detect the `abort` event using an [`addEventListener`](/en-US/docs/Web/API/EventTarget/addEventListener) method:```js
 const controller = new AbortController();
 const signal = controller.signal;
 
@@ -5726,24 +5476,21 @@ signal.addEventListener("abort", () => {
 });
 ```
 
-Or use the `onabort` event handler property (but note that this replaces other event listeners added using `onabort`, if any):
-```js
+Or use the `onabort` event handler property (but note that this replaces other event listeners added using `onabort`, if any):```js
 const controller = new AbortController();
 const signal = controller.signal;
 
 signal.onabort = () => {
   console.log("Request aborted");
 };
-```
-<|translate|><|lang_ja|>
+```<|translate|><|lang_ja|>
 # AbortSignal: abort イベント
 
 **`abort`** は `AbortSignal` のイベントで、関連するリクエストが中止されたとき、つまり `AbortController.abort()` を使用して中止されたときに発行されます。
 
 ## 構文
 
-このイベント名を `addEventListener()` などのメソッドで使用するか、イベントハンドラープロパティを設定するかしてください。
-```js-nolint
+このイベント名を `addEventListener()` などのメソッドで使用するか、イベントハンドラープロパティを設定するかしてください。```js-nolint
 addEventListener("abort", (event) => { })
 
 onabort = (event) => { }
@@ -5757,8 +5504,7 @@ onabort = (event) => { }
 
 以下のスニペットでは、新しい `AbortController` オブジェクトを作成し、その `AbortSignal` （`signal` プロパティを使用して利用できます）を取得します。次に、イベントハンドラープロパティを使用して、シグナルが中止されたかどうかを調べます。
 
-`abort` イベントを [`addEventListener`](/ja/docs/Web/API/EventTarget/addEventListener) メソッドで検出することができます。
-```js
+`abort` イベントを [`addEventListener`](/ja/docs/Web/API/EventTarget/addEventListener) メソッドで検出することができます。```js
 const controller = new AbortController();
 const signal = controller.signal;
 
@@ -5767,24 +5513,21 @@ signal.addEventListener("abort", () => {
 });
 ```
 
-または、 `onabort` イベントハンドラープロパティを使用してください。
-```js
+または、 `onabort` イベントハンドラープロパティを使用してください。```js
 const controller = new AbortController();
 const signal = controller.signal;
 
 signal.onabort = () => {
   console.log("Request aborted");
 };
-```
-<|translate|>[ZH]
+```<|translate|>[ZH]
 # AbortSignal.onabort
 
 当事件关联的请求被中止时，触发 `AbortSignal` 接口的 **`abort`** 事件，例如，调用 `AbortController.abort()`。
 
 ## 语法
 
-在 `addEventListener()` 等方法中使用事件名称，或者设置一个事件处理器属性。
-```js
+在 `addEventListener()` 等方法中使用事件名称，或者设置一个事件处理器属性。```js
 addEventListener("abort", (event) => {});
 onabort = (event) => {};
 ```
@@ -5797,8 +5540,7 @@ onabort = (event) => {};
 
 在下面例子中，我们将创建一个新的 `AbortController` 对象，并获取它的 `AbortSignal`（在 `signal` 属性中可用）。稍后，我们使用事件处理器属性检查信号是否被中止。
 
-你可以使用 [`addEventListener`](/zh-CN/docs/Web/API/EventTarget/addEventListener) 方法来检测 `abort` 事件：
-```js
+你可以使用 [`addEventListener`](/zh-CN/docs/Web/API/EventTarget/addEventListener) 方法来检测 `abort` 事件：```js
 const controller = new AbortController();
 const signal = controller.signal;
 
@@ -5807,8 +5549,7 @@ signal.addEventListener("abort", () => {
 });
 ```
 
-或者使用 `onabort` 事件处理器属性：
-```js
+或者使用 `onabort` 事件处理器属性：```js
 const controller = new AbortController();
 const signal = controller.signal;
 signal.onabort = () => {
@@ -5821,8 +5562,7 @@ signal.onabort = () => {
 
 The **`AbortSignal.abort()`** static method returns an `AbortSignal` that is already set as aborted (and which does not trigger an `abort` event).
 
-This is shorthand for the following code:
-```js
+This is shorthand for the following code:```js
 const controller = new AbortController();
 controller.abort();
 return controller.signal;
@@ -5833,8 +5573,7 @@ This could, for example, be passed to a fetch method in order to run its abort l
 > [!NOTE]
 > The method is similar in purpose to `Promise.reject`.
 
-## Syntax
-```js-nolint
+## Syntax```js-nolint
 AbortSignal.abort()
 AbortSignal.abort(reason)
 ```
@@ -5842,8 +5581,8 @@ AbortSignal.abort(reason)
 ### Parameters
 
 - `reason`
-  - : The reason why the operation was aborted, which can be any JavaScript value.
-    If not specified, the reason is set to "AbortError" `DOMException`.
+- : The reason why the operation was aborted, which can be any JavaScript value.
+If not specified, the reason is set to "AbortError" `DOMException`.
 
 ### Return value
 
@@ -5853,8 +5592,7 @@ An `AbortSignal` instance with the `AbortSignal.aborted` property set to `true`,
 
 **`AbortSignal.abort()`** は静的メソッドで、既に中止と設定されている（かつ `abort` イベントが発生していない） `AbortSignal` を返します。
 
-これは、以下のコードの一連で行うものです。
-```js
+これは、以下のコードの一連で行うものです。```js
 const controller = new AbortController();
 controller.abort();
 return controller.signal;
@@ -5865,8 +5603,7 @@ return controller.signal;
 > [!NOTE]
 > このメソッドは `Promise.reject` と同じような目的を持っています。
 
-## 構文
-```js-nolint
+## 構文```js-nolint
 AbortSignal.abort()
 AbortSignal.abort(reason)
 ```
@@ -5874,8 +5611,8 @@ AbortSignal.abort(reason)
 ### 引数
 
 - `reason`
-  - : 処理が中断された理由。任意の JavaScript の値を指定可能です。
-    指定しない場合、理由は "AbortError" `DOMException` に設定されます。
+- : 処理が中断された理由。任意の JavaScript の値を指定可能です。
+指定しない場合、理由は "AbortError" `DOMException` に設定されます。
 
 ### 返値
 
@@ -5885,8 +5622,7 @@ AbortSignal.abort(reason)
 
 静态方法 **`AbortSignal.abort()`** 返回一个已经设置为中止的 `AbortSignal`（并且不会触发 `abort` 事件）。
 
-它是以下片段的简写：
-```js
+它是以下片段的简写：```js
 const controller = new AbortController();
 controller.abort();
 return controller.signal;
@@ -5897,8 +5633,7 @@ return controller.signal;
 > [!NOTE]
 > 该方法的作用类似于 `Promise.reject`。
 
-## 语法
-```js-nolint
+## 语法```js-nolint
 AbortSignal.abort()
 AbortSignal.abort(reason)
 ```
@@ -5906,7 +5641,7 @@ AbortSignal.abort(reason)
 ### 参数
 
 - `reason`
-  - : 操作被中止的原因，可以是任意的 JavaScript 值。如果没有指定原因，则默认设置为“AbortError” `DOMException`。
+- : 操作被中止的原因，可以是任意的 JavaScript 值。如果没有指定原因，则默认设置为“AbortError” `DOMException`。
 
 ### 返回值
 
@@ -5926,8 +5661,7 @@ The **`aborted`** read-only property returns a value that indicates whether the 
 ## Examples
 
 In the following snippet, we create a new `AbortController` object, and get its `AbortSignal` (available using the `signal` property).
-Later on, using the `aborted` property, we check whether or not the signal has been aborted, and send an appropriate log to the console.
-```js
+Later on, using the `aborted` property, we check whether or not the signal has been aborted, and send an appropriate log to the console.```js
 const controller = new AbortController();
 const signal = controller.signal;
 
@@ -5955,8 +5689,7 @@ if (signal.aborted) {
 ## 例
 
 以下のスニペットでは、新しい `AbortController` オブジェクトを作成し、その `AbortSignal` （`signal` プロパティを使用して利用できます）を取得します。
-その後、`aborted` プロパティを使用して、シグナルが中止されたかどうかを調べ、コンソールに適切なログを出力しています。
-```js
+その後、`aborted` プロパティを使用して、シグナルが中止されたかどうかを調べ、コンソールに適切なログを出力しています。```js
 const controller = new AbortController();
 const signal = controller.signal;
 
@@ -5977,8 +5710,7 @@ if (signal.aborted) {
 
 **`aborted`** 읽기 전용 프로퍼티는 신호가 통신하는 DOM 요청이 취소되었는지(`true`) 그렇지 않은지(`false`)를 나타내는 `Boolean`을 반환한다.
 
-## 구문
-```js
+## 구문```js
 var isAborted = abortSignal.aborted;
 ```
 
@@ -5988,8 +5720,7 @@ var isAborted = abortSignal.aborted;
 
 ## 예제
 
-다음 스니펫에서는 새로운 `AbortController` 객체를 생성하고 `AbortSignal`를 얻는다(`signal` 프로퍼티에서 가능). 그 다음 `aborted` 프로퍼티를 사용해 신호가 취소되었는지 확인하고 콘솔로 적절한 로그를 전송한다.
-```js
+다음 스니펫에서는 새로운 `AbortController` 객체를 생성하고 `AbortSignal`를 얻는다(`signal` 프로퍼티에서 가능). 그 다음 `aborted` 프로퍼티를 사용해 신호가 취소되었는지 확인하고 콘솔로 적절한 로그를 전송한다.```js
 var controller = new AbortController();
 var signal = controller.signal;
 
@@ -6014,8 +5745,7 @@ signal.aborted
 
 ## 示例
 
-在下面的代码段中，我们创建了一个新的 `AbortController` 对象，并获取它的 `AbortSignal`（位于 `signal` 属性中）。然后我们用 `aborted` 属性检查这个信号是否已被中止，并把相应的日志发送给控制台。
-```js
+在下面的代码段中，我们创建了一个新的 `AbortController` 对象，并获取它的 `AbortSignal`（位于 `signal` 属性中）。然后我们用 `aborted` 属性检查这个信号是否已被中止，并把相应的日志发送给控制台。```js
 const controller = new AbortController();
 const signal = controller.signal;
 
@@ -6033,21 +5763,21 @@ if (signal.aborted) {
 ## 参见
 
 - [Fetch API](/zh-CN/docs/Web/API/Fetch_API)
+```
 <|endoftext|>
 <|lang_en|>
 # AbortSignal: any() static method
 
 The **`AbortSignal.any()`** static method takes an iterable of abort signals and returns an `AbortSignal`. The returned abort signal is aborted when any of the input iterable abort signals are aborted. The `abort reason` will be set to the reason of the first signal that is aborted. If any of the given abort signals are already aborted then so will be the returned `AbortSignal`.
 
-## Syntax
-```js-nolint
+## Syntax```js-nolint
 AbortSignal.any(iterable)
 ```
 
 ### Parameters
 
 - `iterable`
-  - : An [iterable](/en-US/docs/Web/JavaScript/Reference/Iteration_protocols#the_iterable_protocol) (such as an `Array`) of abort signals.
+- : An [iterable](/en-US/docs/Web/JavaScript/Reference/Iteration_protocols#the_iterable_protocol) (such as an `Array`) of abort signals.
 
 ### Return value
 
@@ -6068,8 +5798,7 @@ If your code adds `abort` listeners to the combined signal, [remove them when th
 
 ### Using `AbortSignal.any()`
 
-This example demonstrates combining both a signal from an `AbortController`, and a timeout signal from `AbortSignal.timeout`.
-```js
+This example demonstrates combining both a signal from an `AbortController`, and a timeout signal from `AbortSignal.timeout`.```js
 const cancelDownloadButton = document.getElementById("cancelDownloadButton");
 
 const userCancelController = new AbortController();
@@ -6105,21 +5834,19 @@ try {
     // Other error, e.g. network error
   }
 }
-```
-<|translate|><|lang_ja|>
+```<|translate|><|lang_ja|>
 # AbortSignal: any() 静的メソッド
 
 **`AbortSignal.any()`** は静的メソッドで、中止シグナルが入った反復可能オブジェクトを受け取り、`AbortSignal` を返します。返される中止シグナルは、渡された反復可能オブジェクト内の中止シグナルのいずれかが中止された時中止されます。`中止の理由`は、中止された最初のシグナルの理由に設定されます。渡された中止シグナルのいずれかが既に中止されている場合は、既に中止と設定されている `AbortSignal` を返します。
 
-## 構文
-```js-nolint
+## 構文```js-nolint
 AbortSignal.any(iterable)
 ```
 
 ### 引数
 
 - `iterable`
-  - : 中止シグナルが入った[反復可能オブジェクト](/ja/docs/Web/JavaScript/Reference/Iteration_protocols#the_iterable_protocol) (`Array` など) です。
+- : 中止シグナルが入った[反復可能オブジェクト](/ja/docs/Web/JavaScript/Reference/Iteration_protocols#the_iterable_protocol) (`Array` など) です。
 
 ### 返値
 
@@ -6132,8 +5859,7 @@ AbortSignal.any(iterable)
 
 ### `AbortSignal.any()` の使用
 
-この例では、`AbortController` 由来のシグナルと、`AbortSignal.timeout` 由来のタイムアウトシグナルの両方を組み合わせるデモを行います。
-```js
+この例では、`AbortController` 由来のシグナルと、`AbortSignal.timeout` 由来のタイムアウトシグナルの両方を組み合わせるデモを行います。```js
 const cancelDownloadButton = document.getElementById("cancelDownloadButton");
 
 const userCancelController = new AbortController();
@@ -6169,21 +5895,19 @@ try {
     // その他のエラー (ネットワークエラーなど)
   }
 }
-```
-<|translate|>[ZH]
+```<|translate|>[ZH]
 # AbortSignal：any() 静态方法
 
 **`AbortSignal.any()`** 静态方法接收一个中止信号的可迭代对象，并返回一个 `AbortSignal`。当输入的可迭代对象中的任何一个中止信号被中止时，返回的中止信号也会被中止。`中止原因`将被设置为第一个被中止的信号的中止原因。如果给定的中止信号中有任何一个已经被中止，那么返回的 `AbortSignal` 也将是已中止状态。
 
-## 语法
-```js-nolint
+## 语法```js-nolint
 AbortSignal.any(iterable)
 ```
 
 ### 参数
 
 - `iterable`
-  - : 中止信号的[可迭代对象](/zh-CN/docs/Web/JavaScript/Reference/Iteration_protocols#可迭代协议)（例如 `Array`）。
+- : 中止信号的[可迭代对象](/zh-CN/docs/Web/JavaScript/Reference/Iteration_protocols#可迭代协议)（例如 `Array`）。
 
 ### 返回值
 
@@ -6196,8 +5920,7 @@ AbortSignal.any(iterable)
 
 ### 使用 `AbortSignal.any()`
 
-此示例演示了如何将来自 `AbortController` 的信号与来自 `AbortSignal.timeout` 的超时信号组合在一起。
-```js
+此示例演示了如何将来自 `AbortController` 的信号与来自 `AbortSignal.timeout` 的超时信号组合在一起。```js
 const cancelDownloadButton = document.getElementById("cancelDownloadButton");
 
 const userCancelController = new AbortController();
