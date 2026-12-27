@@ -166,26 +166,7 @@ We encourage you to watch this tutorial video on this math problem:
 
 ## Next similar math problems:
 
-• Diagonal
-Determine the dimensions of the cuboid, if diagonal long 53 dm has an angle with one edge 42° and with another edge 64°.
-• Cuboidal room
-Length of cuboidal room is 2m breadth of cuboidal room is 3m and height is 6m find the length of the longest rod that can be fitted in the room
-• Ratio of edges
-The dimensions of the cuboid are in a ratio 3: 1: 2. The body diagonal has a length of 28 cm. Find the volume of a cuboid.
-• Four sided prism
-Calculate the volume and surface area of a regular quadrangular prism whose height is 28.6cm and the body diagonal forms a 50-degree angle with the base plane.
-• Cuboid diagonals
-The cuboid has dimensions of 15, 20 and 40 cm. Calculate its volume and surface, the length of the body diagonal and the lengths of all three wall diagonals.
-• Space diagonal angles
-Calculate the angle between the body diagonal and the side edge c of the block with dimensions: a = 28cm, b = 45cm and c = 73cm. Then, find the angle between the body diagonal and the plane of the base ABCD.
-• The room
-The room has a cuboid shape with dimensions: length 50m and width 60dm and height 300cm. Calculate how much this room will cost paint (floor is not painted) if the window and door area is 15% of the total area and 1m2 cost 15 euro.
-• Jared's room painting
-Jared wants to paint his room. The dimensions of the room are 12 feet by 15 feet, and the walls are 9 feet high. There are two windows that measure 6 feet by 5 feet each. There are two doors, whose dimensions are 30 inches by 6 feet each. If a gallon of p
-• Solid cuboid
-A solid cuboid has a volume of 40 cm3. The cuboid has a total surface area of 100 cm squared. One edge of the cuboid has a length of 2 cm. Find the length of a diagonal of the cuboid. Give your answer correct to 3 sig. Fig.
-• Find diagonal
-Find the length of the diagonal of a cuboid with length=20m width=25m height=150m
+• Diagonal Determine the dimensions of the cuboid, if diagonal long 53 dm has an angle with one edge 42° and with another edge 64°. • Cuboidal room Length of cuboidal room is 2m breadth of cuboidal room is 3m and height is 6m find the length of the longest rod that can be fitted in the room • Ratio of edges The dimensions of the cuboid are in a ratio 3: 1: 2. The body diagonal has a length of 28 cm. Find the volume of a cuboid. • Four sided prism Calculate the volume and surface area of a regular quadrangular prism whose height is 28.6cm and the body diagonal forms a 50-degree angle with the base plane. • Cuboid diagonals The cuboid has dimensions of 15, 20 and 40 cm. Calculate its volume and surface, the length of the body diagonal and the lengths of all three wall diagonals. • Space diagonal angles Calculate the angle between the body diagonal and the side edge c of the block with dimensions: a = 28cm, b = 45cm and c = 73cm. Then, find the angle between the body diagonal and the plane of the base ABCD. • The room The room has a cuboid shape with dimensions: length 50m and width 60dm and height 300cm. Calculate how much this room will cost paint (floor is not painted) if the window and door area is 15% of the total area and 1m2 cost 15 euro. • Jared's room painting Jared wants to paint his room. The dimensions of the room are 12 feet by 15 feet, and the walls are 9 feet high. There are two windows that measure 6 feet by 5 feet each. There are two doors, whose dimensions are 30 inches by 6 feet each. If a gallon of p • Solid cuboid A solid cuboid has a volume of 40 cm3. The cuboid has a total surface area of 100 cm squared. One edge of the cuboid has a length of 2 cm. Find the length of a diagonal of the cuboid. Give your answer correct to 3 sig. Fig. • Find diagonal Find the length of the diagonal of a cuboid with length=20m width=25m height=150m
 <|endoftext|>
 [OK] Privacy Policy  -  Terms & Conditions  -  See DetailsWe use cookies to personalise content and ads, to provide social media features and to analyse our traffic. We also share information about your use of our site with our social media, advertising and analytics partners who may combine it with other information you've provided to them or they've collected from your use of their services.
 
@@ -327,9 +308,7 @@ The rate constant of a reaction at 32°C is 0.055/s. If the frequency factor is 
 
 Let us draw the graph of the equation using the coordinates of $$x$$ and $$y$$-intercepts.
 
-The graph can be obtained by plotting the $$x$$ and $$y$$-intercepts and then drawing a line joining these points.
-Example:
-Draw the graph of the equation $$4y-3x = 6$$ using the $$x$$ and $$y$$-intercepts.
+The graph can be obtained by plotting the $$x$$ and $$y$$-intercepts and then drawing a line joining these points. Example: Draw the graph of the equation $$4y-3x = 6$$ using the $$x$$ and $$y$$-intercepts.
 
 Solution:
 
@@ -431,17 +410,7 @@ Recommended PDF’s for:
 
 #### Most important PDF’s for Bank, SSC, Railway and Other Government Exam : Download PDF Now
 
-AATMA-NIRBHAR Series- Static GK/Awareness Practice Ebook PDF Get PDF here
-The Banking Awareness 500 MCQs E-book| Bilingual (Hindi + English) Get PDF here
-AATMA-NIRBHAR Series- Banking Awareness Practice Ebook PDF Get PDF here
-Computer Awareness Capsule 2.O Get PDF here
-AATMA-NIRBHAR Series Quantitative Aptitude Topic-Wise PDF Get PDF here
-AATMA-NIRBHAR Series Reasoning Topic-Wise PDF Get PDF Here
-Memory Based Puzzle E-book | 2016-19 Exams Covered Get PDF here
-Caselet Data Interpretation 200 Questions Get PDF here
-Puzzle & Seating Arrangement E-Book for BANK PO MAINS (Vol-1) Get PDF here
-ARITHMETIC DATA INTERPRETATION 2.O E-book Get PDF here
-3
+AATMA-NIRBHAR Series- Static GK/Awareness Practice Ebook PDF Get PDF here The Banking Awareness 500 MCQs E-book| Bilingual (Hindi + English) Get PDF here AATMA-NIRBHAR Series- Banking Awareness Practice Ebook PDF Get PDF here Computer Awareness Capsule 2.O Get PDF here AATMA-NIRBHAR Series Quantitative Aptitude Topic-Wise PDF Get PDF here AATMA-NIRBHAR Series Reasoning Topic-Wise PDF Get PDF Here Memory Based Puzzle E-book | 2016-19 Exams Covered Get PDF here Caselet Data Interpretation 200 Questions Get PDF here Puzzle & Seating Arrangement E-Book for BANK PO MAINS (Vol-1) Get PDF here ARITHMETIC DATA INTERPRETATION 2.O E-book Get PDF here 3
 <|endoftext|>
 Search 75,714 tutors
 0 0
@@ -470,9 +439,7 @@ f(g(x)) = 4/(4x2 - 12x + 9)
 
 Send the link below via email or IM
 
-• Invited audience members will follow you as you navigate and present
-• People invited to a presentation do not need a Prezi account
-• This link expires 10 minutes after you close the presentation
+• Invited audience members will follow you as you navigate and present • People invited to a presentation do not need a Prezi account • This link expires 10 minutes after you close the presentation
 
 Do you really want to delete this prezi?
 
@@ -491,19 +458,7 @@ Report abuse
 
 #### Transcript of Maths Revision: Ratios and Rates
 
-Ratios Ratios and Rates A comparison between 2/more quantities of the same kind Ratios can be shown as... 1:1 Ratio Form
-1 to 1 Word Form
-1/1 Fraction Form
-1:n/m:1 Unit Ratio Please do not copy! Equivalent Ratios Ratios with the same meaning Simplify
-e.g.
-2:4 1:2 1/2 2/4 Prime Factorization Unit Ratio Ratios with a denominator to 1
-(Simplify) A:B/A 1:B/A 1:n
-A:B/B 1:B/A m:1 Conversion of A and B Comparing Ratios Change order to unit ratio e.g.
-Which class has the highest BOYS:GIRLS ratio?
-Class 1 Class 2 Class 3
-2:3 3:4 1:5 1. Compare your question to ratio given If same order, m:1
-e.g. Highest B:G If not, 1:n
-e.g. Lowest G:B 2. Convert
+Ratios Ratios and Rates A comparison between 2/more quantities of the same kind Ratios can be shown as... 1:1 Ratio Form 1 to 1 Word Form 1/1 Fraction Form 1:n/m:1 Unit Ratio Please do not copy! Equivalent Ratios Ratios with the same meaning Simplify e.g. 2:4 1:2 1/2 2/4 Prime Factorization Unit Ratio Ratios with a denominator to 1 (Simplify) A:B/A 1:B/A 1:n A:B/B 1:B/A m:1 Conversion of A and B Comparing Ratios Change order to unit ratio e.g. Which class has the highest BOYS:GIRLS ratio? Class 1 Class 2 Class 3 2:3 3:4 1:5 1. Compare your question to ratio given If same order, m:1 e.g. Highest B:G If not, 1:n e.g. Lowest G:B 2. Convert
 
 3. Order Use m:1 Class 1 Class 2 Class 3
 2/3:1= 0.6: 1 3/4:1=0.75:1 1/5:1=0.2:1 Class 2 Class 1 Class 3 4. Choose your answer Highest B:G Ratio Multiply Method 1: Find the Unknown
@@ -529,8 +484,7 @@ B:C=7:5 4 : 3
 
 Quant Quiz to improve your Quantitative Aptitude for SBI Po & SBI clerk exam IBPS PO Reasoning , IBPS Clerk Reasoning , IBPS RRB Reasoning, LIC AAO ,LIC Assistant  and other competitive exam.
 
-Direction (1 -5): The Pie-chart given below shows the percentage distribution of the monthly income of Rakesh.
-Note:
+Direction (1 -5): The Pie-chart given below shows the percentage distribution of the monthly income of Rakesh. Note:
 (i) Total monthly income of Rakesh = expenditure on (Rent + Education + Electricity) + Monthly saving of Rakesh
 (ii) Monthly saving of Rakesh = Rs. 4000
 
@@ -616,22 +570,11 @@ Recommended PDF’s for 2021:
 
 #### Most important PDF’s for Bank, SSC, Railway and Other Government Exam : Download PDF Now
 
-AATMA-NIRBHAR Series- Static GK/Awareness Practice Ebook PDF Get PDF here
-The Banking Awareness 500 MCQs E-book| Bilingual (Hindi + English) Get PDF here
-AATMA-NIRBHAR Series- Banking Awareness Practice Ebook PDF Get PDF here
-Computer Awareness Capsule 2.O Get PDF here
-AATMA-NIRBHAR Series Quantitative Aptitude Topic-Wise PDF 2020 Get PDF here
-Memory Based Puzzle E-book | 2016-19 Exams Covered Get PDF here
-Caselet Data Interpretation 200 Questions Get PDF here
-Puzzle & Seating Arrangement E-Book for BANK PO MAINS (Vol-1) Get PDF here
-ARITHMETIC DATA INTERPRETATION 2.O E-book Get PDF here
-3
+AATMA-NIRBHAR Series- Static GK/Awareness Practice Ebook PDF Get PDF here The Banking Awareness 500 MCQs E-book| Bilingual (Hindi + English) Get PDF here AATMA-NIRBHAR Series- Banking Awareness Practice Ebook PDF Get PDF here Computer Awareness Capsule 2.O Get PDF here AATMA-NIRBHAR Series Quantitative Aptitude Topic-Wise PDF 2020 Get PDF here Memory Based Puzzle E-book | 2016-19 Exams Covered Get PDF here Caselet Data Interpretation 200 Questions Get PDF here Puzzle & Seating Arrangement E-Book for BANK PO MAINS (Vol-1) Get PDF here ARITHMETIC DATA INTERPRETATION 2.O E-book Get PDF here 3
 <|endoftext|>
 # Is 0/4 undefined?
 
-$\frac{0}{4} = 0$ is defined. $\frac{4}{0}$ is not.
-If $\frac{4}{0} = k$ for some $k \in \mathbb{R}$, then we would have $0 \cdot k = 4$,
-but $0 \cdot$anything$= 0 \ne 4$, so there is no such $k$.
+$\frac{0}{4} = 0$ is defined. $\frac{4}{0}$ is not. If $\frac{4}{0} = k$ for some $k \in \mathbb{R}$, then we would have $0 \cdot k = 4$, but $0 \cdot$anything$= 0 \ne 4$, so there is no such $k$.
 <|endoftext|>
 # Equation solver with square root
 
@@ -1452,7 +1395,7 @@ Access this online resource for additional instruction and practice with arithme
 
 ## Key Equations
 
- recursive formula for nth term of an arithmetic sequence $$a_n=a_{n−1}+d$$ $$n≥2$$ explicit formula for nth term of an arithmetic sequence $$a_n=a_1+d(n−1)$$
+recursive formula for nth term of an arithmetic sequence $$a_n=a_{n−1}+d$$ $$n≥2$$ explicit formula for nth term of an arithmetic sequence $$a_n=a_1+d(n−1)$$
 
 ## Key Concepts
 
@@ -1477,18 +1420,13 @@ This page titled 11.2: Arithmetic Sequences is shared under a CC BY 4.0 license 
 I try, without success, to create an algorithm that can compute the average greatest common divisor of a series of integers.
 For example, I have the following numbers:
 
-  399, 710, 105, 891, 402, 102, 397, ...
+399, 710, 105, 891, 402, 102, 397, ...
 
 As you can see, the average gcd is approximately 100, but how to compute it ?
 
 more details:
 
-I try to find the carrier signal length of a HF signal. This signal is an alternation of high levels and low levels.
-eg. ----__------____------__-- ...
-I have the duration of each level, but this time is not accurate.
-My aim is to find as quick as possible the base time of the signal.
-My first idea was to compute the gcd of the first times I get, to find the carrier of the signal. But I cannot use the classical gcd because the values are not very accurate.
-With a perfect signal I would have gcd(400, 700, 100, 900, 400, 100, 400) = 100
+I try to find the carrier signal length of a HF signal. This signal is an alternation of high levels and low levels. eg. ----__------____------__-- ... I have the duration of each level, but this time is not accurate. My aim is to find as quick as possible the base time of the signal. My first idea was to compute the gcd of the first times I get, to find the carrier of the signal. But I cannot use the classical gcd because the values are not very accurate. With a perfect signal I would have gcd(400, 700, 100, 900, 400, 100, 400) = 100
 
 • What is the average gcd? 397 is a prime, so its gcd with any of the other numbers in the series is 1. Jun 21, 2016 at 13:24
 • Does computing all gcds then taking the average not work..? Jun 21, 2016 at 13:25
@@ -1504,10 +1442,7 @@ How to find the approximate basic frequency or GCD of a list of numbers?
 
 In summary, I came with this
 
-• being $v$ the list $\{v_1, v_2, \ldots, v_n\}$,
-• $\operatorname{mean}_{\sin}(v, x)$ $= \frac{1}{n}\sum_{i=1}^n\sin(2\pi v_i/x)$
-• $\operatorname{mean}_{\cos}(v, x)$ $= \frac{1}{n}\sum_{i=1}^n\cos(2\pi v_i/x)$
-• $\operatorname{gcd}_{appeal}(v, x)$ = $1 - \frac{1}{2}\sqrt{\operatorname{mean}_{\sin}(v, x)^2 + (\operatorname{mean}_{\cos}(v, x) - 1)^2}$
+• being $v$ the list $\{v_1, v_2, \ldots, v_n\}$, • $\operatorname{mean}_{\sin}(v, x)$ $= \frac{1}{n}\sum_{i=1}^n\sin(2\pi v_i/x)$ • $\operatorname{mean}_{\cos}(v, x)$ $= \frac{1}{n}\sum_{i=1}^n\cos(2\pi v_i/x)$ • $\operatorname{gcd}_{appeal}(v, x)$ = $1 - \frac{1}{2}\sqrt{\operatorname{mean}_{\sin}(v, x)^2 + (\operatorname{mean}_{\cos}(v, x) - 1)^2}$
 
 And the goal is to find the $x$ which maximizes the $\operatorname{gcd}_{appeal}$. Using the formulas and code described there, using CoCalc/Sage you can experiment with them and, in the case of your example, find that the optimum GCD is ~100.18867794375123:
 
@@ -1546,8 +1481,7 @@ MEDIUM
 
 ### PROBLEM:
 
-Find the number of ordered pairs (b,c) such that it satisfies the following equation:
-a+(b×c)=a×b+a×c
+Find the number of ordered pairs (b,c) such that it satisfies the following equation: a+(b×c)=a×b+a×c
 
 ### QUICK EXPLANATION:
 
@@ -1611,7 +1545,7 @@ In order to figure out how to solve differential equation, you firstly have to d
 
 ## Solving differential equations video lesson
 
- Ian Roberts Engineer San Francisco, USA "If you're at school or you just deal with mathematics, you need to use Studygeek.org. This thing is really helpful." Lisa Jordan Math Teacher New-York, USA "I will recommend Studygeek to students, who have some chalenges in mathematics. This Site has bunch of great lessons and examples. " John Maloney Student, Designer Philadelphia, USA " I'm a geek, and I love this website. It really helped me during my math classes. Check it out) " Steve Karpesky Bookkeeper Vancuver, Canada "I use Studygeek.org a lot on a daily basis, helping my son with his geometry classes. Also, it has very cool math solver, which makes study process pretty fun"
+Ian Roberts Engineer San Francisco, USA "If you're at school or you just deal with mathematics, you need to use Studygeek.org. This thing is really helpful." Lisa Jordan Math Teacher New-York, USA "I will recommend Studygeek to students, who have some chalenges in mathematics. This Site has bunch of great lessons and examples. " John Maloney Student, Designer Philadelphia, USA " I'm a geek, and I love this website. It really helped me during my math classes. Check it out) " Steve Karpesky Bookkeeper Vancuver, Canada "I use Studygeek.org a lot on a daily basis, helping my son with his geometry classes. Also, it has very cool math solver, which makes study process pretty fun"
 <|endoftext|>
 # Radius Calculator: Compute Dimensions of a Circle
 
@@ -1632,9 +1566,7 @@ Conveniently, it is half as long as the diameter of a circle. A diameter is just
 
 For a circle, three lengths most commonly are applied:
 
-• The radius – defined above
-• The diameter – the distance from edge to edge of a circle passing through its origin or center. Twice the length of a circle's radius
-• The circumference – the length of the outside boundaries of the circle
+• The radius – defined above • The diameter – the distance from edge to edge of a circle passing through its origin or center. Twice the length of a circle's radius • The circumference – the length of the outside boundaries of the circle
 
 If you know the radius, it is straightforward to compute the other two.
 
@@ -1687,105 +1619,23 @@ Q 3. Root (2025-x)/25 =16
 
 ## Reasoning Questions Asked in IBPS SO Pre Exam 31 Dec 2017
 
-Directions (1 – 5): Answer the questions on the basis of the information given below.
-Eight friends A, B, C, D, E, F, G and H are seating around a circular table. Some of them are facing inside & others are facing outside. Opposite direction means if one is facing inside the centre, second one face outside the centre, and vice versa.
-Three people are seating between F and D and both face opposite direction to each other. E is seating second to right of both D and F, and face opposite direction as F faces. C is seating third to right of E, who is not opposite to B. G is neighbour of both E and D, and seating second to right of B, who is not a neighbour of E. G is third to left of A, who is third to right of both H and G. B face towards the centre and is seating second to left of C.
-1. If all the friends are seating according to alphabetical order in anti clock wise direction, starting from A, how many friends remain at same position (excluding A)?
-A) One
-B) Two
-C) Three
-D) Four
-E) None
-2. If D interchanged his position with H and, F interchanged his position with G, who sits immediately right of H in new arrangement?
-A)  F
-B)  G
-C)  E
-D)  A
-E) None
+Directions (1 – 5): Answer the questions on the basis of the information given below. Eight friends A, B, C, D, E, F, G and H are seating around a circular table. Some of them are facing inside & others are facing outside. Opposite direction means if one is facing inside the centre, second one face outside the centre, and vice versa. Three people are seating between F and D and both face opposite direction to each other. E is seating second to right of both D and F, and face opposite direction as F faces. C is seating third to right of E, who is not opposite to B. G is neighbour of both E and D, and seating second to right of B, who is not a neighbour of E. G is third to left of A, who is third to right of both H and G. B face towards the centre and is seating second to left of C.
+1. If all the friends are seating according to alphabetical order in anti clock wise direction, starting from A, how many friends remain at same position (excluding A)? A) One B) Two C) Three D) Four E) None
+2. If D interchanged his position with H and, F interchanged his position with G, who sits immediately right of H in new arrangement? A)  F B)  G C)  E D)  A E) None
 3. Who is seating third to left of B?
-A)  H
-B) C
-C) A
-D) F
-E) None
-4. How many persons are facing away from the centre?
-A) Three
-B) Four
-C) Five
-D) Two
-E) None
-5. Who among the following pairs are facing same direction and seating opposite to each other ?
-A) H, B
-B) C, G
-C) F,  D
-D) E, A
-E) None
-Directions (6 – 10): Answer the questions on the basis of the information given below.
-Ten friends are sitting on twelve seats in two parallel rows containing five people each, in such a way that there is an equal distance between adjacent persons. In Row 1: A, B, C, D and E are seated and all of them are facing south, and in Row 2: P, Q, R, S and T are sitting and all of them are facing north. One seat is vacant in each row. Therefore, in the given seating arrangement each member seated in a row faces another member of the other row.
-All of them like different colors – Red, Green, Black, Yellow, White, Blue, Brown, Purple, Pink and Grey, but not necessarily in the same order.
-There are two seats between Q and the vacant seat. Q does not like White, Red and Purple. E is not an immediate neighbor of C. B likes Grey. Vacant seat of row 1 is not opposite to S and is also not at any of the extreme ends of Row-1.The one who likes Black sits opposite to the one, who sits third to the right of the seat, which is opposite to S. C is not an immediate neighbor of D. T, who likes neither White nor Blue, does not face vacant seat. D faces R. The vacant seats are not opposite to each other. Two seats are there between C and B, who sits third right of the seat, on which the person who likes Brown is sitting. S sits third to the right of seat on which R sits and likes Yellow. The one who likes Pink faces the one who likes Yellow. The persons who like Red and Purple are adjacent to each other. The vacant seat in row 1 is not adjacent to D.Q sits at one of the extreme ends. E neither likes Pink nor faces the seat which is adjacent to the one who likes Blue. The one who likes White is not to the immediate right of the one who likes Yellow. The person who likes Green doesn’t face the person who likes Purple.
-6. How many persons are sitting between T and the one who likes yellow color?
-A) None
-B) One
-C) Two
-D) Three
-E) None of these
-7. Which of the following faces the vacant seat of Row – 2?
-A) The one who like white color
-B) A
-C) D
-D) The one who likes grey color
-E) Cannot be determined
-8. Who is sitting at the immediate left of person who likes purple color?
-A) E
-B) D
-C) The one who likes black color
-D) The one who likes green color
-E) The one who likes grey color
-9. Who amongst the following sits at the extreme end of the row?
-A) R, Q
-B) E, S
-C) T, C
-D) C, D
-E) None of these
-10. If Q is made to sit on vacant seat of his row, then how many persons are there between the persons who sit opposite to Q now and who sat opposite to Q previously?
-A) Two
-B) Three
-C) Four
-D) None
-E) One
-Directions (Q. 11–15): Study the following arrangement of series carefully and answer the questions given below:
-C # E N 4 \$ F 3 I L 8 @ G © P O V 5 2 A X % J 9 * W K 6 Z 7&2 S
-11. How many such symbols are there in the above arrangement each of which is either immediately preceded by a letter or immediately followed by a letter but not both?
-A) None
-B) Three
-C) One
-D) More than three
-E) Two
-12. If all the symbols in the above arrangement are dropped which of the following will be twelfth from the left end?
-A) 8
-B) 2
-C) A
-D) Other than given options
-E) O
-13. How many such numbers are there in the above arrangements each of which is immediately followed by a consonant but not immediately preceded by a letter?
-A) None
-B) Two
-C) One
-D) Three
-E) More than three
-14. Four of the following five are alike in a certain way based on their positions in the above arrangement and so form a group. Which is the one that does not belong to this group?
-A) 6 &*
-B) 5 X O
-C) F L 4
-D) G O 8
-E) 9 K %
-15. Which of the following is the seventh to the right of the eighteenth from the right end of the above arrangement?
-A) I
-B) Other than given options
-C) 8
-D) J
-E) *
+A)  H B) C C) A D) F E) None
+4. How many persons are facing away from the centre? A) Three B) Four C) Five D) Two E) None
+5. Who among the following pairs are facing same direction and seating opposite to each other ? A) H, B B) C, G C) F,  D D) E, A E) None Directions (6 – 10): Answer the questions on the basis of the information given below. Ten friends are sitting on twelve seats in two parallel rows containing five people each, in such a way that there is an equal distance between adjacent persons. In Row 1: A, B, C, D and E are seated and all of them are facing south, and in Row 2: P, Q, R, S and T are sitting and all of them are facing north. One seat is vacant in each row. Therefore, in the given seating arrangement each member seated in a row faces another member of the other row. All of them like different colors – Red, Green, Black, Yellow, White, Blue, Brown, Purple, Pink and Grey, but not necessarily in the same order. There are two seats between Q and the vacant seat. Q does not like White, Red and Purple. E is not an immediate neighbor of C. B likes Grey. Vacant seat of row 1 is not opposite to S and is also not at any of the extreme ends of Row-1.The one who likes Black sits opposite to the one, who sits third to the right of the seat, which is opposite to S. C is not an immediate neighbor of D. T, who likes neither White nor Blue, does not face vacant seat. D faces R. The vacant seats are not opposite to each other. Two seats are there between C and B, who sits third right of the seat, on which the person who likes Brown is sitting. S sits third to the right of seat on which R sits and likes Yellow. The one who likes Pink faces the one who likes Yellow. The persons who like Red and Purple are adjacent to each other. The vacant seat in row 1 is not adjacent to D.Q sits at one of the extreme ends. E neither likes Pink nor faces the seat which is adjacent to the one who likes Blue. The one who likes White is not to the immediate right of the one who likes Yellow. The person who likes Green doesn’t face the person who likes Purple.
+6. How many persons are sitting between T and the one who likes yellow color? A) None B) One C) Two D) Three E) None of these
+7. Which of the following faces the vacant seat of Row – 2? A) The one who like white color B) A C) D D) The one who likes grey color E) Cannot be determined
+8. Who is sitting at the immediate left of person who likes purple color? A) E B) D C) The one who likes black color D) The one who likes green color E) The one who likes grey color
+9. Who amongst the following sits at the extreme end of the row? A) R, Q B) E, S C) T, C D) C, D E) None of these
+10. If Q is made to sit on vacant seat of his row, then how many persons are there between the persons who sit opposite to Q now and who sat opposite to Q previously? A) Two B) Three C) Four D) None E) One Directions (Q. 11–15): Study the following arrangement of series carefully and answer the questions given below: C # E N 4 \$ F 3 I L 8 @ G © P O V 5 2 A X % J 9 * W K 6 Z 7&2 S
+11. How many such symbols are there in the above arrangement each of which is either immediately preceded by a letter or immediately followed by a letter but not both? A) None B) Three C) One D) More than three E) Two
+12. If all the symbols in the above arrangement are dropped which of the following will be twelfth from the left end? A) 8 B) 2 C) A D) Other than given options E) O
+13. How many such numbers are there in the above arrangements each of which is immediately followed by a consonant but not immediately preceded by a letter? A) None B) Two C) One D) Three E) More than three
+14. Four of the following five are alike in a certain way based on their positions in the above arrangement and so form a group. Which is the one that does not belong to this group? A) 6 &* B) 5 X O C) F L 4 D) G O 8 E) 9 K %
+15. Which of the following is the seventh to the right of the eighteenth from the right end of the above arrangement? A) I B) Other than given options C) 8 D) J E) *
 
 1. B
 2. A
@@ -1805,14 +1655,9 @@ E) *
 
 ## English Questions Asked in IBPS SO Pre Exam 31 Dec 2017
 
-1. Reading Comprehension – 2 Sets, 10 Qs (each consisting of 5 Qs)
-– 1 Passage was based on “Scope on Economy”
-– Other passage was based on “Steps that should be taken to stop the corruption”
-– Meaning of “Narrowing” was asked. Also antonym of “Dearer” was asked in exam.
-2. Error Spotting 10 Qs – Asked in a different way.
-A sentence was divided into 5 parts. It was given that the last part of the sentence is error free. You have to find error free part of the sentence among the 4 parts.
-3. Fill in the blanks – 5 Qs – Vocab Based.
-2 Sentences were given in which you had to choose a word which correctly fits in both the sentences.
+1. Reading Comprehension – 2 Sets, 10 Qs (each consisting of 5 Qs) – 1 Passage was based on “Scope on Economy” – Other passage was based on “Steps that should be taken to stop the corruption” – Meaning of “Narrowing” was asked. Also antonym of “Dearer” was asked in exam.
+2. Error Spotting 10 Qs – Asked in a different way. A sentence was divided into 5 parts. It was given that the last part of the sentence is error free. You have to find error free part of the sentence among the 4 parts.
+3. Fill in the blanks – 5 Qs – Vocab Based. 2 Sentences were given in which you had to choose a word which correctly fits in both the sentences.
 
 Eg.  i) He is _______ at playing the piano.
 ii) Exercise is _______ for health.
@@ -1947,9 +1792,7 @@ S =√2 t3/2 /3/2  limit o to 10
 
 =40√5/3
 
-Please feel free to post as many doubts on our discussion forum as you can.
-If you find any question Difficult to understand - post it here and we will get you
-the answer and detailed  solution very  quickly.
+Please feel free to post as many doubts on our discussion forum as you can. If you find any question Difficult to understand - post it here and we will get you the answer and detailed  solution very  quickly.
 
 We are all IITians and here to help you in your IIT JEE preparation.
 
@@ -1979,8 +1822,7 @@ The monopolist’s average revenue, price received per unit sold, is the market 
 Average and Marginal Revenue
 1 2 3 \$ per unit of output 4 5 6 7 Marginal Revenue Average Revenue (Demand) Output 1 2 3 4 5 6 7
 
-We can also see algebraically that Q. maximizes profit
-We can also see algebraically that Q* maximizes profit. Profit π is the difference between revenue and cost, both of which depend on Q: As Q is increased from zero, profit will increase until it reaches a maximum and then begin to decrease. Thus the profit-maximizing Q is such that the incremental profit resulting from a small increase in Q is just zero (i.e., Δπ /ΔQ = 0). Then But ΔR/ΔQ is marginal revenue and ΔC/ΔQ is marginal cost. Thus the profit-maximizing condition is that , or
+We can also see algebraically that Q. maximizes profit We can also see algebraically that Q* maximizes profit. Profit π is the difference between revenue and cost, both of which depend on Q: As Q is increased from zero, profit will increase until it reaches a maximum and then begin to decrease. Thus the profit-maximizing Q is such that the incremental profit resulting from a small increase in Q is just zero (i.e., Δπ /ΔQ = 0). Then But ΔR/ΔQ is marginal revenue and ΔC/ΔQ is marginal cost. Thus the profit-maximizing condition is that , or
 
 Monopolist’s Output Decision
 \$ per unit of output D = AR MR MC AC P1 Q1 P* Q* P2 Q2 Lost profit Lost profit Quantity
@@ -2008,8 +1850,7 @@ A Rule of Thumb for Pricing
 
 A Rule of Thumb for Pricing
 
-Monopoly Monopoly pricing compared to perfect competition pricing:
-P > MC Price is larger than MC by an amount that depends inversely on the elasticity of demand Perfect Competition P = MC Demand is perfectly elastic so P=MC
+Monopoly Monopoly pricing compared to perfect competition pricing: P > MC Price is larger than MC by an amount that depends inversely on the elasticity of demand Perfect Competition P = MC Demand is perfectly elastic so P=MC
 
 Shifts in Demand In perfect competition, the market supply curve is determined by marginal cost. For a monopoly, output is determined by marginal cost and the shape of the demand curve. There is no supply curve for monopolistic market Shifts in demand do not trace out price and quantity changes corresponding to a supply curve Shifts in demand lead to Changes in price with no change in output Changes in output with no change in price Changes in both price and quantity
 
@@ -2027,14 +1868,12 @@ The Multi-plant Firm Firm should increase output from each plant until the addit
 Deadweight Loss from Monopoly Power
 \$/Q Because of the higher price, consumers lose A+B and producer gains A-C. Lost Consumer Surplus MC Deadweight Loss B A QC PC C C Qm Quantity
 
-Monopsony A monopsony is a market in which there is a single buyer.
-An oligopsony is a market with only a few buyers. Monopsony power is the ability of the buyer to affect the price of the good and pay less than the price that would exist in a competitive market. Typically choose to buy until the benefit from last unit equals that unit’s cost Marginal value is the additional benefit derived from purchasing one more unit of a good Demand curve – downward sloping Marginal expenditure is the additional cost of buying one more unit of a good Depends on buying power
+Monopsony A monopsony is a market in which there is a single buyer. An oligopsony is a market with only a few buyers. Monopsony power is the ability of the buyer to affect the price of the good and pay less than the price that would exist in a competitive market. Typically choose to buy until the benefit from last unit equals that unit’s cost Marginal value is the additional benefit derived from purchasing one more unit of a good Demand curve – downward sloping Marginal expenditure is the additional cost of buying one more unit of a good Depends on buying power
 
 Monopsony Competitive Buyer Price taker
 P = Marginal expenditure = Average expenditure D = Marginal value Graphically can compare competitive buyer to competitive seller
 
-Monopsonist Buyer ME S = AE PC P*m D = MV Q*m QC \$/Q Monopsony
-ME above S Quantity where ME = MV: Qm Price from Supply curve: Pm ME D = MV S = AE Q*m P*m Competitive P = PC Q = Q+C PC QC Quantity
+Monopsonist Buyer ME S = AE PC P*m D = MV Q*m QC \$/Q Monopsony ME above S Quantity where ME = MV: Qm Price from Supply curve: Pm ME D = MV S = AE Q*m P*m Competitive P = PC Q = Q+C PC QC Quantity
 
 Monopoly and Monopsony
 Monopsony is easier to understand if we compare to monopoly We can see this graphically Monopolist Can charge price above MC because faces downward sloping demand (average revenue) MR < AR MR=MC gives quantity less than competitive market and price that is higher
@@ -2057,22 +1896,10 @@ Similar presentations
 
 ## 物理代写
 
-8.2 Reduction of the Basis
-Let us try to formalize this measurement theory. Suppose we are looking at a single particle, and we have a complete set of the eigenfunctions of some hermitian operator with real eigenvalues at our disposal
-$$F \psi_{f}(x)=f \psi_{f}(x) \quad ; \text { eigenfunctions }$$
-Order the eigenvalues $f_{0} \leq f_{1} \leq f_{2} \cdots$, and expand the wave function $\Psi(x, t)$ in this complete set of eigenfuctions
-$$\Psi(x, t)=\sum_{f} c_{f}(t) \psi_{f}(x) \quad ; \text { complete set }$$
-The state is normalized, so that
-$$\sum_{f}\left|c_{f}(t)\right|^{2}=1$$
-Measurement theory then assumes the following:
+8.2 Reduction of the Basis Let us try to formalize this measurement theory. Suppose we are looking at a single particle, and we have a complete set of the eigenfunctions of some hermitian operator with real eigenvalues at our disposal $$F \psi_{f}(x)=f \psi_{f}(x) \quad ; \text { eigenfunctions }$$ Order the eigenvalues $f_{0} \leq f_{1} \leq f_{2} \cdots$, and expand the wave function $\Psi(x, t)$ in this complete set of eigenfuctions $$\Psi(x, t)=\sum_{f} c_{f}(t) \psi_{f}(x) \quad ; \text { complete set }$$ The state is normalized, so that $$\sum_{f}\left|c_{f}(t)\right|^{2}=1$$ Measurement theory then assumes the following:
 (1) If we make a precise measurement of the quantity $F$, we will observe one of the eigenvalues $f$;
-(2) If we perform a pure pass measurement at a time $t_{0}$ that lets the eigenvalue $f$ through, then the wave function is reduced to $^{4}$
-\begin{aligned} \Psi(x, t) &=c_{f}(t) \psi_{f}(x) \quad ; t \geq t_{0} \ \left|c_{f}(t)\right|^{2} &=1 \end{aligned}
-The measurement is reproducible and the basis is reduced.
-(3) If the measurement simply lets the eigenvalues in the set $f_{1} \leq f \leq f_{2}$ through, then the basis is reduced to
-\begin{aligned} \Psi(x, t) &=\sum_{f}^{\prime} c_{f}(t) \psi_{f}(x) & & ; t \geq t_{0} \ \sum_{f}^{\prime}\left|c_{f}(t)\right|^{2} &=1 & & \end{aligned}
-where the sum $\sum_{f}^{\prime}$ goes over $f_{1} \leq f \leq f_{2}$.
-${ }^{4}$ Note that the coefficient $c_{f}(t)$ must be rescaled to achieve this norm (see Prob. 10.2).
+(2) If we perform a pure pass measurement at a time $t_{0}$ that lets the eigenvalue $f$ through, then the wave function is reduced to $^{4}$ \begin{aligned} \Psi(x, t) &=c_{f}(t) \psi_{f}(x) \quad ; t \geq t_{0} \ \left|c_{f}(t)\right|^{2} &=1 \end{aligned} The measurement is reproducible and the basis is reduced.
+(3) If the measurement simply lets the eigenvalues in the set $f_{1} \leq f \leq f_{2}$ through, then the basis is reduced to \begin{aligned} \Psi(x, t) &=\sum_{f}^{\prime} c_{f}(t) \psi_{f}(x) & & ; t \geq t_{0} \ \sum_{f}^{\prime}\left|c_{f}(t)\right|^{2} &=1 & & \end{aligned} where the sum $\sum_{f}^{\prime}$ goes over $f_{1} \leq f \leq f_{2}$. ${ }^{4}$ Note that the coefficient $c_{f}(t)$ must be rescaled to achieve this norm (see Prob. 10.2).
 
 ## 物理代考
 
@@ -2085,11 +1912,9 @@ $$\Psi(x, t)=\sum_{f} c_{f}(t) \psi_{f}(x) \quad ; \text { 完整集 }$$
 $$\sum_{f}\left|c_{f}(t)\right|^{2}=1$$
 
 (1) 如果我们对数量 $F$ 进行精确测量，我们将观察到一个特征值 $f$；
-(2) 如果我们在时间 $t_{0}$ 执行纯通过测量，让特征值 $f$ 通过，那么波函数将简化为 $^{4}$
-$$\开始{对齐} \Psi(x, t) &=c_{f}(t) \psi_{f}(x) \quad ; t \geq t_{0} \ \left|c_{f}(t)\right|^{2} &=1 \end{对齐}$$
+(2) 如果我们在时间 $t_{0}$ 执行纯通过测量，让特征值 $f$ 通过，那么波函数将简化为 $^{4}$ $$\开始{对齐} \Psi(x, t) &=c_{f}(t) \psi_{f}(x) \quad ; t \geq t_{0} \ \left|c_{f}(t)\right|^{2} &=1 \end{对齐}$$
 
-(3) 如果测量只是让集合 $f_{1} \leq f \leq f_{2}$ 中的特征值通过，则基简化为
-$$\开始{对齐} \Psi(x, t) &=\sum_{f}^{\prime} c_{f}(t) \psi_{f}(x) & & ; t \geq t_{0} \ \sum_{f}^{\prime}\left|c_{f}(t)\right|^{2} &=1 & & \end{对齐}$$
+(3) 如果测量只是让集合 $f_{1} \leq f \leq f_{2}$ 中的特征值通过，则基简化为 $$\开始{对齐} \Psi(x, t) &=\sum_{f}^{\prime} c_{f}(t) \psi_{f}(x) & & ; t \geq t_{0} \ \sum_{f}^{\prime}\left|c_{f}(t)\right|^{2} &=1 & & \end{对齐}$$
 
 ${ }^{4}$ 注意，必须重新调整系数 $c_{f}(t)$ 才能达到这个标准（见 Prob. 10.2）。
 
@@ -2219,13 +2044,11 @@ Ans. Refraction and reflection of plane waves have numerous practical applicatio
 
 ### Up next
 
- Explore Courses for NEET exam
+Explore Courses for NEET exam
 
 ### Top Courses for NEET
 
-Signup to see your scores go up within 7 days! Learn & Practice with 1000+ FREE Notes, Videos & Tests.
-10M+ students study on EduRev
-Related Searches
+Signup to see your scores go up within 7 days! Learn & Practice with 1000+ FREE Notes, Videos & Tests. 10M+ students study on EduRev Related Searches
 
 ,
 
@@ -2316,8 +2139,7 @@ Thanks.
 
 One more question (silly one).
 
-Mass is something concrete, we can see it, touch it, feel it etc.
-Speed is something abstract, we can't see it, touch it etc. apart from mass. It doesnt seem to have independent existence.
+Mass is something concrete, we can see it, touch it, feel it etc. Speed is something abstract, we can't see it, touch it etc. apart from mass. It doesnt seem to have independent existence.
 
 Then, how on earth can we multiply a concrete entity with an abstract one??
 
@@ -2328,8 +2150,7 @@ Then, how on earth can we multiply a concrete entity with an abstract one??
 Staff Emeritus
 1 m doesn't depend on time, but this d is defined by d=ct. If it's not, then we're no longer talking about velocity c. So d "depends on" t in the sense that the number represented by the variable d can be calculated if you know the number represented by the variable t.
 
-When d=1 m, then t is (1 m)/(299792458 m/s), so what we get is
-$$E=(1~\mathrm{kg}) \frac{(1~\mathrm{m})^2}{\left(\frac{1~\mathrm{m}}{(299792458~\mathrm{m/s}}\right)^2} = (1~\mathrm{kg}) (299792458~\mathrm{m/s})^2 =(299792458)^2~\mathrm{kgm^2/s^2} =(299792458)^2~\mathrm{J}.$$
+When d=1 m, then t is (1 m)/(299792458 m/s), so what we get is $$E=(1~\mathrm{kg}) \frac{(1~\mathrm{m})^2}{\left(\frac{1~\mathrm{m}}{(299792458~\mathrm{m/s}}\right)^2} = (1~\mathrm{kg}) (299792458~\mathrm{m/s})^2 =(299792458)^2~\mathrm{kgm^2/s^2} =(299792458)^2~\mathrm{J}.$$
 
 7. May 28, 2015
 
@@ -2432,8 +2253,7 @@ Here the math c=x/t you said x =1 then t=1/c.Now we found t.Its a number but you
 
 ### Staff: Mentor
 
-You are mistaken. C is just a universal constant, that happens to be the speed of light.
-You stated the distance was 1m, which just makes time the new constant in the equation. No matter how you change the distance, the time must change in the opposite way in order that d/t always equals C. That's why plugging-in C=d/t is just an unnecessary complication: C is always going to be the same, so there is no point in calculating it every time you do the problem.
+You are mistaken. C is just a universal constant, that happens to be the speed of light. You stated the distance was 1m, which just makes time the new constant in the equation. No matter how you change the distance, the time must change in the opposite way in order that d/t always equals C. That's why plugging-in C=d/t is just an unnecessary complication: C is always going to be the same, so there is no point in calculating it every time you do the problem.
 
 You really need to stop trying to break the equation. If you get to a point where you think you have, all it means is that you've confused yourself.
 
@@ -2472,8 +2292,7 @@ In non-relativistic classical mechanics, the total energy of a free particle of 
 
 Actually i was expecting the meaning of this equation as follows..
 
-Matter will change into energy when................(some relation to the speed of light)
-Cant you elaborate this equation in this way?
+Matter will change into energy when................(some relation to the speed of light) Cant you elaborate this equation in this way?
 
 Also plz explain the meaning of 'square' of c?
 
@@ -2490,8 +2309,7 @@ If they are same, then do they look different to the 'observer' only or are they
 
 ### Staff: Mentor
 
-No, that isn't what it means. I can't really elaborate on something that isn't true.
-C^2 is the conversion factor to equate matter and energy.
+No, that isn't what it means. I can't really elaborate on something that isn't true. C^2 is the conversion factor to equate matter and energy.
 <|endoftext|>
 # Sine Function sin x
 
@@ -2499,10 +2317,7 @@ C^2 is the conversion factor to equate matter and energy.
 
 We first consider angle ? with initial side on the positive x axis (in standard position) and terminal side OM as shown below.
 
-The sine function is defined as
-$\sin(\theta) = \dfrac{y}{r}$
-where $r \$ is the distance from the origin O to any point M on the terminal side of the angle and is given by
-$r = \sqrt{x^2+y^2}$
+The sine function is defined as $\sin(\theta) = \dfrac{y}{r}$ where $r \$ is the distance from the origin O to any point M on the terminal side of the angle and is given by $r = \sqrt{x^2+y^2}$
 
 If point M on the terminal side of angle ? is such that OM = r = 1, we may use a circle with radius equal to 1 called unit circle to evaluate the sine function as follows:
 $sin(\theta) = y / r = y / 1 = y$ : $\sin(\theta)$ is equal to the y coordinate of a point on the terminal side of an angle in standard position and also on a unit circle.
@@ -2514,7 +2329,7 @@ and so on.
 
 Let us now put the values of the quadrantal angles angles $0, \dfrac{\pi}{2}, \pi, \dfrac{3\pi}{2} , 2\pi$ and the values of their sine on a table as shown below.
 
- $\theta$ $\sin(\theta)$ $0$ $0$ $\dfrac{\pi}{2}$ $1$ $\pi$ $0$ $\dfrac{3\pi}{2}$ $-1$ $2\pi$ $0$
+$\theta$ $\sin(\theta)$ $0$ $0$ $\dfrac{\pi}{2}$ $1$ $\pi$ $0$ $\dfrac{3\pi}{2}$ $-1$ $2\pi$ $0$
 
 We now use a system of rectangular axes $(x,y)$ to plot the points in the above table and approximate the graph of the sine function as shown below.
 
@@ -2662,13 +2477,13 @@ The reduction of coil span can be expressed as: $$\frac{Q_s}{p} - \mbox{coil spa
 
 Single-layer integer-slot windings have always a coil span that is equal to full pitch, ie. the reduction of coil span gets zero. For example, the 2-pole 6-slot winding in Fig. 1 has a coil span of 3, a full pitch of $\frac{Q_s}{p} = \frac{6}{2} = 3$, and consequently a reduction of coil span of 0:
 
- A c B a C b
+A c B a C b
 
 Fig. 1 Single-layer 2-pole 6-slot integer-slot winding with a winding factor of 1.0.
 
 In order to reduce the coil span, which has the advantage of reducing the length of the end-turns in your winding, a two-layer winding becomes necessary, see Fig. 2. In this case, the 2-pole 6-slot winding has a coil span of only 2, an unchanged full pitch of $\frac{Q_s}{p} = \frac{6}{2} = 3$, and consequently a reduction of coil span of 1 slot pitch:
 
- A c B a C b b A c B a C
+A c B a C b b A c B a C
 
 Fig. 2 Double-layer 2-pole 6-slot integer-slot winding with reduced coil span and a winding factor of 0.866.
 
@@ -2763,8 +2578,7 @@ UBS Interview Question: What is the sum of 1-40?... | Glassdoor
 Interview Candidate on Feb 11, 2010
 2
 
-We can have the sum by using the following formula
-N * (N + 1) / 2
+We can have the sum by using the following formula N * (N + 1) / 2
 
 So we have:
 40 * (40 + 1) / 2 = 820
@@ -2930,13 +2744,7 @@ None of the two students gave the same number of correct answers. Can you find o
 
 Difficulty Popularity
 
-A man desired to get into his work building, however he had forgotten his code.
-However, he did recollect five pieces of information
--> Sum of 5th number and 3rd number is 14.
--> Difference of 4th and 2nd number is 1.
--> The 1st number is one less than twice the 2nd number.
-->The 2nd number and the 3rd number equals 10.
-->The sum of all digits is 30.
+A man desired to get into his work building, however he had forgotten his code. However, he did recollect five pieces of information -> Sum of 5th number and 3rd number is 14. -> Difference of 4th and 2nd number is 1. -> The 1st number is one less than twice the 2nd number. ->The 2nd number and the 3rd number equals 10. ->The sum of all digits is 30.
 
 Crack the code ?
 
@@ -3003,11 +2811,7 @@ There's not really a clear-cut way to use AM-GM on this problem. I've been think
 
 Applying the AM-GM $$LHS - \bigl(\frac{e}{a}\bigr)^4 = \bigl(\frac{a}{b}\bigr)^4 + \bigl(\frac{b}{c}\bigr)^4 + \bigl(\frac{c}{d}\bigr)^4 + \bigl(\frac{d}{e}\bigr)^4 \ge4 \cdot \frac{a}{b} \cdot \frac{b}{c} \cdot \frac{c}{d} \cdot\frac{d}{e} = 4\cdot\frac{a}{e}$$ Do the same thing for these 4 others terms, and make the sum $$5 LHS - LHS \ge 4 RHS$$ $$\Longleftrightarrow LHS \ge RHS$$ The equality occurs when $$a=b=c=d=e$$
 
-• I think in the end you should have $5LHS-LHS\geq 4RHS$, since you repeat the procedure 5 times, not 4. Then everything works. :) Commented Dec 5, 2022 at 9:33
-• @Freshman'sDream You're right, I just corrected this typo. Thanks!
-– NN2
-Commented Dec 5, 2022 at 9:34
-• ohhhhh ok thanks! Commented Dec 9, 2022 at 23:08
+• I think in the end you should have $5LHS-LHS\geq 4RHS$, since you repeat the procedure 5 times, not 4. Then everything works. :) Commented Dec 5, 2022 at 9:33 • @Freshman'sDream You're right, I just corrected this typo. Thanks! – NN2 Commented Dec 5, 2022 at 9:34 • ohhhhh ok thanks! Commented Dec 9, 2022 at 23:08
 
 NN2 gave a simple and very elegamt proof. I tried another way.
 
@@ -3023,14 +2827,7 @@ Having been in Java world for around 5 years, I believe Bubble Sort is the prob
 To sort the entire array, the array is traversed n-1 time (array having n elements). These are called passes. In the first pass the largest element moves to the last position (sorting in ascending order). So if the original (unsorted) array is:
 55           33           99           77           44
 
-During the first iteration, adjacent elements will be compared, and swapped if larger element is on left side), as shown below:
-After first iteration, the largest element is at the last position.
-33          55        77          44         99
-Now, in the 2nd pass, we will consider the first (n-1) elements only (because last position already has largest element). After 2nd pass the array will be
-33           55           44           77           99
-i.e., 77 will be moved to the (n-1)th position.
-After (n-1) iterations, (n-1) elements will be moved to their proper positions, the last element has to be the smallest. So the array will be sorted after n-1 passes.
-Algorithm:
+During the first iteration, adjacent elements will be compared, and swapped if larger element is on left side), as shown below: After first iteration, the largest element is at the last position. 33          55        77          44         99 Now, in the 2nd pass, we will consider the first (n-1) elements only (because last position already has largest element). After 2nd pass the array will be 33           55           44           77           99 i.e., 77 will be moved to the (n-1)th position. After (n-1) iterations, (n-1) elements will be moved to their proper positions, the last element has to be the smallest. So the array will be sorted after n-1 passes. Algorithm:
 
 void bubbleSort(int array[], int n) {
 for (int i = 0; i < n; i++) {
@@ -3081,13 +2878,13 @@ For average case also, the performance will see an improvement. Whereas the orig
 
 The quadratic formula calculator is an online calculator to solve a standard quadratic equation using the Quadratic Formula, which is -
 
- Roots(x1, x2) = −b ± √   b2 − 4ac 2a
+Roots(x1, x2) = −b ± √   b2 − 4ac 2a
 
 After solving the quadratic equation using a quadratic formula calculator, we get two values:
 
- x1 = −b + √   b2 − 4ac 2a
+x1 = −b + √   b2 − 4ac 2a
 
- x2 = −b - √   b2 − 4ac 2a
+x2 = −b - √   b2 − 4ac 2a
 
 These two values of x, x1 and x2, which are calculated from Quadratic Formula Calculator, are also known as roots of quadratic equation.
 
@@ -3119,15 +2916,15 @@ c = 20
 
 Step 3 - Once we have derived the value of coefficients a, b and c, then all we need is to insert these values in the quadratic formula, which is
 
- Roots(x1, x2) = −b ± √   b2 − 4ac 2a
+Roots(x1, x2) = −b ± √   b2 − 4ac 2a
 
- x1 = −b + √   b2 − 4ac 2a
+x1 = −b + √   b2 − 4ac 2a
 
- = −(-9) + √   (-9)2 − 4(1)(20) = 5 2(1)
+= −(-9) + √   (-9)2 − 4(1)(20) = 5 2(1)
 
- x2 = −b - √   b2 − 4ac 2a
+x2 = −b - √   b2 − 4ac 2a
 
- = −(-9) - √   (-9)2 − 4(1)(20) = 4 2(1)
+= −(-9) - √   (-9)2 − 4(1)(20) = 4 2(1)
 <|endoftext|>
 # What is the volume of a sphere whose TSA is 616cm
 
@@ -3178,11 +2975,11 @@ Below is the implementation of the above approach:
 
 ## C++
 
- `#include ``using` `namespace` `std;` `bool` `isPossibleToReduce(``int` `A, ``int` `B, ``int` `k)``{``    ``    ``    ``int` `mn = min(A, B);``    ``int` `mx = max(A, B);` `    ``    ``    ``    ``if` `(mn * (1 + k) < mx) {``        ``return` `false``;``    ``}` `    ``    ``return` `true``;``}` `int` `main()``{``    ``int` `A = 2, B = 7;``    ``int` `K = 3;` `    ``if` `(isPossibleToReduce(A, B, K))``        ``cout << ``"YES"``;``    ``else``        ``cout << ``"NO"``;` `    ``return` `0;``}`
+`#include ``using` `namespace` `std;` `bool` `isPossibleToReduce(``int` `A, ``int` `B, ``int` `k)``{``    ``    ``    ``int` `mn = min(A, B);``    ``int` `mx = max(A, B);` `    ``    ``    ``    ``if` `(mn * (1 + k) < mx) {``        ``return` `false``;``    ``}` `    ``    ``return` `true``;``}` `int` `main()``{``    ``int` `A = 2, B = 7;``    ``int` `K = 3;` `    ``if` `(isPossibleToReduce(A, B, K))``        ``cout << ``"YES"``;``    ``else``        ``cout << ``"NO"``;` `    ``return` `0;``}`
 
 ## Python3
 
- `def` `isPossibleToReduce(A, B, k):` `    ``    ``    ``mn ``=` `min``(A, B)``    ``mx ``=` `max``(A, B)` `    ``    ``    ``    ``if` `(mn ``*` `(``1` `+` `k) < mx):``        ``return` `False` `    ``    ``return` `True` `if` `__name__ ``=``=` `"__main__"``:` `    ``A ``=` `2``    ``B ``=` `7``    ``K ``=` `3` `    ``if` `(isPossibleToReduce(A, B, K)):``        ``print``(``"YES"``)` `    ``else``:``        ``print``(``"NO"``)` `    `
+`def` `isPossibleToReduce(A, B, k):` `    ``    ``    ``mn ``=` `min``(A, B)``    ``mx ``=` `max``(A, B)` `    ``    ``    ``    ``if` `(mn ``*` `(``1` `+` `k) < mx):``        ``return` `False` `    ``    ``return` `True` `if` `__name__ ``=``=` `"__main__"``:` `    ``A ``=` `2``    ``B ``=` `7``    ``K ``=` `3` `    ``if` `(isPossibleToReduce(A, B, K)):``        ``print``(``"YES"``)` `    ``else``:``        ``print``(``"NO"``)` `    `
 
 Time Complexity: O(1)
 Auxiliary Space: O(1)
@@ -3254,13 +3051,7 @@ D: $$FV of Growing Annuity = R3 \cdot \left(\frac{((1 + i / 12)^{b * 12} - (1 + 
  1583 Every high school in the city of Euclid sent a team of $3$ students to a math contest. Each participant in the contest received a different score. Andrea's score was the median among all students, and hers was the highest score on her team. Andrea's teammates Beth and Carla placed $37$th and $64$th, respectively. How many schools are in the city? $\textbf{(A)}\ 22 \qquad \textbf{(B)}\ 23 \qquad \textbf{(C)}\ 24 \qquad \textbf{(D)}\ 25 \qquad \textbf{(E)}\ 26$ This problem is copyrighted by the American Mathematics Competitions.
 Note: you aren't logged in. If you log in, we'll keep a record of which problems you've solved.
 
-• Reduce fractions to lowest terms and enter in the form 7/9.
-• Numbers involving pi should be written as 7pi or 7pi/3 as appropriate.
-• Square roots should be written as sqrt(3), 5sqrt(5), sqrt(3)/2, or 7sqrt(2)/3 as appropriate.
-• Exponents should be entered in the form 10^10.
-• If the problem is multiple choice, enter the appropriate (capital) letter.
-• Enter points with parentheses, like so: (4,5)
-• Complex numbers should be entered in rectangular form unless otherwise specified, like so: 3+4i. If there is no real component, enter only the imaginary component (i.e. 2i, NOT 0+2i).
+• Reduce fractions to lowest terms and enter in the form 7/9. • Numbers involving pi should be written as 7pi or 7pi/3 as appropriate. • Square roots should be written as sqrt(3), 5sqrt(5), sqrt(3)/2, or 7sqrt(2)/3 as appropriate. • Exponents should be entered in the form 10^10. • If the problem is multiple choice, enter the appropriate (capital) letter. • Enter points with parentheses, like so: (4,5) • Complex numbers should be entered in rectangular form unless otherwise specified, like so: 3+4i. If there is no real component, enter only the imaginary component (i.e. 2i, NOT 0+2i).
 <|endoftext|>
 ## Algebra 1: Common Core (15th Edition)
 
@@ -3379,8 +3170,7 @@ Now list all pairs of factors of -90:
 45, -2
 90, -1
 
-Now which of these pairs add to 1? The 10 and -9, of course. So 1 = 10 - 9:
-$6x^2 + x - 15 = 0$
+Now which of these pairs add to 1? The 10 and -9, of course. So 1 = 10 - 9: $6x^2 + x - 15 = 0$
 
 $6x^2 + (10 - 9)x - 15 = 0$
 
@@ -3431,13 +3221,11 @@ To change the game, choose a new Got It target or a new range of numbers to add 
 
 Test out the strategy you found earlier. Does it need adapting?
 
-Can you work out a winning strategy for any target?
-Can you work out a winning strategy for any range of numbers?
+Can you work out a winning strategy for any target? Can you work out a winning strategy for any range of numbers?
 
 Is it best to start the game? Always?
 
-Away from the computer, challenge your friends:
-One of you names the target and range and lets the other player start.
+Away from the computer, challenge your friends: One of you names the target and range and lets the other player start.
 
 Extensions:
 
@@ -3463,19 +3251,11 @@ Demonstrate how you can vary the game by choosing different targets and differen
 
 ### Key questions
 
-How can I work out the 'stepping stones' that I must 'hit' on my way to the target?
-Is there an efficient way of finding the first 'stepping stone'?
-When is it better to go first and when is it better to let the computer go first?
-If the computer says $1$, I say...?
-If the computer says $2$, I say...?
-If the computer says $3$, I say...?
-...
+How can I work out the 'stepping stones' that I must 'hit' on my way to the target? Is there an efficient way of finding the first 'stepping stone'? When is it better to go first and when is it better to let the computer go first? If the computer says $1$, I say...? If the computer says $2$, I say...? If the computer says $3$, I say...? ...
 
 ### Possible extension
 
-Two more demanding games, requiring similar strategic thinking, are
-Got a Strategy for Last Biscuit?
-Nim-interactive
+Two more demanding games, requiring similar strategic thinking, are Got a Strategy for Last Biscuit? Nim-interactive
 
 ### Possible support
 
@@ -3709,10 +3489,7 @@ Step 2 : Analyze all payments
 
 One-by-one look at each automatic payment and ask:
 
-• Do I need this service / subscription or whatever it is?
-• Do I need all the features I pay for? Can I downgrade at all or pay for less?
-• If it is a store card, do you need the extra’s such as insurance, magazine, etc?
-• If it is a debt repayment, how much interest am I paying? What must I do to pay it off?
+• Do I need this service / subscription or whatever it is? • Do I need all the features I pay for? Can I downgrade at all or pay for less? • If it is a store card, do you need the extra’s such as insurance, magazine, etc? • If it is a debt repayment, how much interest am I paying? What must I do to pay it off?
 
 Step 3 : Insurance
 
@@ -3800,8 +3577,7 @@ For this example I will assume 2 years of the loan are already complete, and tha
 
 This may all sound complicated, but the end result is simple to see.  If I pay R600 p.m. extra into my bond until my bond is paid off I will:
 
-• Save a total of R236,000 (rounded to nearest thousand)
-• Pay the loan off 22 months earlier
+• Save a total of R236,000 (rounded to nearest thousand) • Pay the loan off 22 months earlier
 
 That’s pretty amazing don’t you think?  Considering that I am making this extra saving by cutting down on my weekly coffee/food expenses at my office.  In fact, it was quite easy to find the extra R150 per week.  Imagine if I actually analyze my expenses properly and relook at my insurance policies, health care, mobile phone contract, bank charges, etc.  Imagine the savings I can make then!
 
@@ -3809,10 +3585,9 @@ What if you don’t have a home loan?
 
 That’s really not a problem.  If you invest this money in either a unit trust or interest bearing account for the next 15 – 20 years you will have quite a large lump sum.  We’ll look at how to use the Future Value formula in Excel to calculate this.
 <|endoftext|>
-If c and d are positive, is d an integer ? : GMAT Data Sufficiency (DS)
-Check GMAT Club Decision Tracker for the Latest School Decision Releases http://gmatclub.com/AppTrack
+If c and d are positive, is d an integer ? : GMAT Data Sufficiency (DS) Check GMAT Club Decision Tracker for the Latest School Decision Releases http://gmatclub.com/AppTrack
 
- It is currently 19 Jan 2017, 22:01
+It is currently 19 Jan 2017, 22:01
 
 ### GMAT Club Daily Prep
 
@@ -3897,9 +3672,7 @@ If c & d are positive, is d an integer ?
 i) c=d^3
 ii) d=\sqrt{c}
 
-My answer is C and below is the explanation.
-i) c=d^3 -> c & d can have multiple fraction values to satisfy this equation. Hence Insuff.
-ii) d=\sqrt{c} -> Here as well, c & d can have multiple fraction values to satisfy this equation. Hence Insuff.
+My answer is C and below is the explanation. i) c=d^3 -> c & d can have multiple fraction values to satisfy this equation. Hence Insuff. ii) d=\sqrt{c} -> Here as well, c & d can have multiple fraction values to satisfy this equation. Hence Insuff.
 
 Putting together -> d = square_root (d^3) and this equation can have only one value, which is d =1. Hence C is the answer.
 
@@ -3948,17 +3721,7 @@ Hello from the GMAT Club BumpBot!
 
 Thanks to another GMAT Club member, I have just discovered this valuable topic, yet it had no discussion for over a year. I am now bumping it up - doing my job. I think you may find it valuable (esp those replies with Kudos).
 
-Want to see all other topics I dig out? Follow me (click follow button on profile). You will receive a summary of all topics I bump in your profile area as well as via email.
-Re: If c and d are positive, is d an integer ?   [#permalink] 09 Nov 2015, 22:06
-Similar topics Replies Last post
-Similar
-Topics:
-7 If a, b, c and d are positive integers, is d odd? 7 26 Sep 2016, 02:19
-if c and d are positives integers, d>=2 and cd is the square 3 27 Feb 2016, 07:49
-9 If a, b, c, d, and e are positive integers such that 6 19 Jun 2015, 01:07
-15 A, B, C and D are positive integers such that A/B = C/D. Is C divisibl 7 16 Apr 2015, 03:46
-18 If N, C, and D are positive integers, what is the remainder 14 06 Nov 2012, 17:35
-Display posts from previous: Sort by
+Want to see all other topics I dig out? Follow me (click follow button on profile). You will receive a summary of all topics I bump in your profile area as well as via email. Re: If c and d are positive, is d an integer ?   [#permalink] 09 Nov 2015, 22:06 Similar topics Replies Last post Similar Topics: 7 If a, b, c and d are positive integers, is d odd? 7 26 Sep 2016, 02:19 if c and d are positives integers, d>=2 and cd is the square 3 27 Feb 2016, 07:49 9 If a, b, c, d, and e are positive integers such that 6 19 Jun 2015, 01:07 15 A, B, C and D are positive integers such that A/B = C/D. Is C divisibl 7 16 Apr 2015, 03:46 18 If N, C, and D are positive integers, what is the remainder 14 06 Nov 2012, 17:35 Display posts from previous: Sort by
 <|endoftext|>
 RD Sharma Solutions Class 12 Area Bounded Regions Exercise 21.4
 
@@ -4276,16 +4039,7 @@ The pressure of a gas varies directly as its temperature. IF the pressure of a g
 
 • Math-Algebra -
 
-The pressure of a gas varies directly as its temperature:
-P = kT
-Note that the temperature must be absolute (in Kelvin units). To convert, just add 273 to the degree Celsius.
-Substituting the given,
-200 lb/in^2 = k (65.5 + 273)
-k = 200 / 338.5
-k = 0.5908
-Now that we know the k, we can use this to solve for the pressure in the second condition. Note that the temperature is in degree F. To convert, T,K = (5/9)*(T,F + 459.7).
-P = 0.5908 * (5/9) * (250 + 459.7)
-P = 232.94 lb/in^2
+The pressure of a gas varies directly as its temperature: P = kT Note that the temperature must be absolute (in Kelvin units). To convert, just add 273 to the degree Celsius. Substituting the given, 200 lb/in^2 = k (65.5 + 273) k = 200 / 338.5 k = 0.5908 Now that we know the k, we can use this to solve for the pressure in the second condition. Note that the temperature is in degree F. To convert, T,K = (5/9)*(T,F + 459.7). P = 0.5908 * (5/9) * (250 + 459.7) P = 232.94 lb/in^2
 
 Hope this helps :3
 
@@ -4362,8 +4116,7 @@ For now we’ll stick with simple shapes and show you how to keep track of your 
 
 ### Talking points
 
-• What do you think are the benefits of a table when using the method of composite bodies?
-• Under what the circumstances, if any, would you not use a table?
+• What do you think are the benefits of a table when using the method of composite bodies? • Under what the circumstances, if any, would you not use a table?
 <|endoftext|>
 Upcoming SlideShare
 ×
@@ -4428,12 +4181,12 @@ No notes for slide
 20. 20. Midsegment Midsegment of a triangle – a segment that joins the midpoints of two sides of the triangle. Every triangle has three midsegments, forming a midsegment triangle. Triangle Midsegment Theorem – A midsegment of a triangle is parallel to a side of the triangle, and its length is half the length of that side.
 21. 21. Midsegment Ex 1. f  BC Ex 2. d  AC Ex 3. e  BA They are all midsegments and are parallel to the lines written beside them.
 22. 22. Relationships In any triangle, the longest side is always opposite to the largest angle. Small side = small angle.
-23. 23. Ex 3. <a is the smalles angle, so its opposite angle is also the smallest. Side b is the largest side so its opposite angle is the largest. Ex 2. <c is the largest angle so its opposite side is also the largest. Side a is the smallest side so its opposite angle is also the smallest. Ex. 1 <a is the largest angle so therefore side a, its opposite side, must be the largest side. <c has the smallest angle so this means that side c is the smallest side in the triangle. 
+23. 23. Ex 3. <a is the smalles angle, so its opposite angle is also the smallest. Side b is the largest side so its opposite angle is the largest. Ex 2. <c is the largest angle so its opposite side is also the largest. Side a is the smallest side so its opposite angle is also the smallest. Ex. 1 <a is the largest angle so therefore side a, its opposite side, must be the largest side. <c has the smallest angle so this means that side c is the smallest side in the triangle.
 24. 24. Inequality Exterior Angle Inequality – The exterior angle of a triangle is larger than either of the non-adjacent angles.
 25. 25. Ex 1. m<e is larger than all non adjacent angles such as b and y. Ex 2. m<c is greater than all non adjacent angles such as a and y. Ex 3. m<o is greater than all non adjacent angles such as a and b.
 26. 26. Inequality Triangle Inequality Theorem – The two smaller sides of a triangle must add up to MORE than the length of the 3 rd side.
 27. 27. Ex 1. 2.08 + 1.71 is less than 5.86 so it doesn’t form a triangle. Ex 2. 3.02 + 2.98 = 6 But it doesn’t form a triangle, it forms a line/segment. Ex 2. 1.41 + 1.41 is greater than 2 so therefore, it does form a triangle.
-28. 28. Indirect Proofs Steps for indirect proofs: Assume the opposite of the conclusion is true Get the contradiction Prove it is true 
+28. 28. Indirect Proofs Steps for indirect proofs: Assume the opposite of the conclusion is true Get the contradiction Prove it is true
 29. 29. Ex 1. Ex 2. Prove: a supplement of an acute angle cannot be another acute angle Contradiction Prove: a scalene triangle cannot have two congruent midsegments. Ex 3. Prove: an isosceles triangle cannot have a base angle that is a right angle Angle addition postulate 89 + 89 does not equal 180 Definition of acute angles Acute angles are less than 90 degrees Definition of supplementary angles Two angles add up to form 180 degrees Given Assuming that the supplement of an acute angle is another acute angle. Definition of a scalene triangle. a scalene triangle doesn’t have congruent sides definition of a midsegment. A midsegment can be congruent if there are congruent sides. Definition of a midsegment A midsegment is half the length of the line it is parallel to Given Assuming that a scalene triangle has two congruent midsegments. Substitution 90 + m<b + 90 have to equal 180. m<b must equal 0 Triangle sum theorem M<a + m<b + m<c have to equal 180 Definition of right angles M<a and m<c are both 90 Isosceles triangle theorem. Angle c is congruent to angle a, so angle c is also a right angle. Given Assuming that triangle abc has a base angle that is a right angle. let angle a be the right angle. Triangle abc is an isosceles triangle.
 30. 30. Prove: triangle abc cannot have a base angle that is a right triangle Given: triangle abc is an isosceles triangle with base ac. Assuming that triangle abc has a base angle that is a right angle. let angle a be the right angle By the isosceles triangle theorem, angle c is congruent to angle a, so angle c is also a right angle. By the difinitio of right angle m<a = 90 and m<r = 90. By the triangle sum theorem m<a + m<b + m<c =180. By substitution, 90 + m<b + 90 = 180 so m<b = 0.
 31. 31. HINGE The Hinge Theorem – if two triangles have 2 sides congruent, but the third side is not congruent, then the triangle with the larger included angle has the longer 3 rd side. Converse – if two triangles have 2 congruent sides, but the third side is not congruent, then the triangle with the larger 3 rd side has the longer 3 rd angle.
@@ -4455,11 +4208,7 @@ Ask students to give examples of how they used math recently. If students need h
 
 Write the class's examples on the blackboard.
 
-Ask students to write a few paragraphs explaining how they used math recently. They can use the list on the board to remind them of how math is used in everyday life. They should include:
-• Why they needed math
-• How they did the math
-• The results they achieved
-Ask for a few volunteers to share their writing with the whole group.
+Ask students to write a few paragraphs explaining how they used math recently. They can use the list on the board to remind them of how math is used in everyday life. They should include: • Why they needed math • How they did the math • The results they achieved Ask for a few volunteers to share their writing with the whole group.
 
 Tell the class that they should listen for the ways in which math was used.
 
@@ -4494,10 +4243,7 @@ Ask students if they can think of any other areas in life where math is importan
 
 Break the class into small groups based on students' interests.
 
-Pick a facilitator, a recorder, and a speaker in each group.
-• The facilitator leads the discussion, making sure everyone gets a chance to talk.
-• The recorder takes notes.
-• The presenter presents the ideas to the whole class. (Presenters should review the recorders' notes before presenting.)
+Pick a facilitator, a recorder, and a speaker in each group. • The facilitator leads the discussion, making sure everyone gets a chance to talk. • The recorder takes notes. • The presenter presents the ideas to the whole class. (Presenters should review the recorders' notes before presenting.)
 
 Allow groups 15 minutes to discuss how math is used in their interest area.
 
@@ -4849,9 +4595,7 @@ Thanks
 
 Hello, aonin!
 
-Three engineers and nine coucillors have a meeting around a circular table.
-If three coucillors are between each engineer,
-. . find the number of possible seating arrangments.
+Three engineers and nine coucillors have a meeting around a circular table. If three coucillors are between each engineer, . . find the number of possible seating arrangments.
 
 The answer is: . $2! \times 9!$
 
@@ -4859,10 +4603,7 @@ The basic arrangement looks like this (not including rotations):
 
 . . $\begin{array}{c} E \\ C \;\;C \\ C\;\;\;\;\;\;C \\ C \;\;\;\;\;\;\;\;\;\;C \\ E \;\;C\;\;C\;\;C\;\;E \end{array}$
 
-The first engineer can sit in any chair (it doesn't matter).
-The second engineer has a choice of either of the other two E-chairs.
-The third engineer has only one choice: the remaining E-chair.
-. . Hence, the engineers can be seated in $2!$ ways.
+The first engineer can sit in any chair (it doesn't matter). The second engineer has a choice of either of the other two E-chairs. The third engineer has only one choice: the remaining E-chair. . . Hence, the engineers can be seated in $2!$ ways.
 
 Then the nine "coucillors" can be seated in $9!$ ways.
 
@@ -4892,11 +4633,7 @@ Then it becomes 3!. How come 2! ?
 
 7. ## Re: Permutations in a circle
 
-Originally Posted by arangu1508
-Then it becomes 3!. How come 2! ?
-Consider an empty table. Put three chairs there.
-Now seat the three engineers. Using circular permutations* that can be done in $(3-1)!=2!$ ways.
-At this point the table is ordered. Place three chairs between each of the engineers. Now there $9!$ ways to seat the councilors.
+Originally Posted by arangu1508 Then it becomes 3!. How come 2! ? Consider an empty table. Put three chairs there. Now seat the three engineers. Using circular permutations* that can be done in $(3-1)!=2!$ ways. At this point the table is ordered. Place three chairs between each of the engineers. Now there $9!$ ways to seat the councilors.
 
 *circular permutations: there are $(n-1)!$ ways to arrange n different objects in a circle.
 
@@ -4906,25 +4643,13 @@ thank you. Understood the concept now.
 
 9. ## Re: Permutations in a circle
 
-Originally Posted by Plato
-Consider an empty table. Put three chairs there.
-Now seat the three engineers. Using circular permutations* that can be done in $(3-1)!=2!$ ways.
-At this point the table is ordered. Place three chairs between each of the engineers. Now there $9!$ ways to seat the councilors.
+Originally Posted by Plato Consider an empty table. Put three chairs there. Now seat the three engineers. Using circular permutations* that can be done in $(3-1)!=2!$ ways. At this point the table is ordered. Place three chairs between each of the engineers. Now there $9!$ ways to seat the councilors.
 
-*circular permutations: there are $(n-1)!$ ways to arrange n different objects in a circle.
-this might be counterintuitive, but what happens if you decide to seat the councillors first? then the engineers?
+*circular permutations: there are $(n-1)!$ ways to arrange n different objects in a circle. this might be counterintuitive, but what happens if you decide to seat the councillors first? then the engineers?
 
 10. ## Re: Permutations in a circle
 
-Originally Posted by aonin
-this might be counterintuitive, but what happens if you decide to seat the councillors first? then the engineers?
-One could do that. But it makes the explanation more difficult.
-$2(9!)=9(2(8!))=3((3!)8!)$
-With three at the table, there is only one way to add nine more chairs in the required way.
-But with nine already at the table how ways are there to add three more chairs in the required way?
-Each engineer is between two councilors in the first way,
-But the same cannot be said of the councilors.
-We look for the least complicated way of modeling.
+Originally Posted by aonin this might be counterintuitive, but what happens if you decide to seat the councillors first? then the engineers? One could do that. But it makes the explanation more difficult. $2(9!)=9(2(8!))=3((3!)8!)$ With three at the table, there is only one way to add nine more chairs in the required way. But with nine already at the table how ways are there to add three more chairs in the required way? Each engineer is between two councilors in the first way, But the same cannot be said of the councilors. We look for the least complicated way of modeling.
 <|endoftext|>
 # One mole of sugar has a greater mass than one mole of water, how come?
 
@@ -5009,8 +4734,7 @@ If home work, show what you have done so far
 Commented:
 Without making some assumption about the meaning of very rare, you can not give a quantitative answer.
 
-False positives will dominate until the disease prevalence exceeds 1% of the population.
-0
+False positives will dominate until the disease prevalence exceeds 1% of the population. 0
 
 Commented:
 As clear an explanation as possible.
@@ -5080,8 +4804,7 @@ BGP speakers that support 4-byte AS numbers advertise this via BGP capability ne
 
 Cisco routers support the asplain and asdot representations. The configuration is pretty straightforward and I’ll show you two scenarios:
 
-• Two routers that both have 4-byte AS support.
-• Two routers where one router only has 2-byte AS support.
+• Two routers that both have 4-byte AS support. • Two routers where one router only has 2-byte AS support.
 
 ### 4-byte AS support
 
@@ -5106,8 +4829,7 @@ You can see the asplain AS numbers in all bgp show commands:
 BGP router identifier 192.168.12.1, local AS number 12000012
 BGP table version is 1, main routing table version 1
 
-Neighbor        V           AS MsgRcvd MsgSent   TblVer  InQ OutQ Up/Down  State/PfxRcd
-192.168.12.2    4     12000012       5       5        1    0    0 00:01:02        0``````
+Neighbor        V           AS MsgRcvd MsgSent   TblVer  InQ OutQ Up/Down  State/PfxRcd 192.168.12.2    4     12000012       5       5        1    0    0 00:01:02        0``````
 
 If you want, you can change the representation to the asdot format:
 
@@ -5124,8 +4846,7 @@ You will now see the asdot format in all show commands:
 BGP router identifier 192.168.12.1, local AS number 183.6924
 BGP table version is 1, main routing table version 1
 
-Neighbor        V           AS MsgRcvd MsgSent   TblVer  InQ OutQ Up/Down  State/PfxRcd
-192.168.12.2    4     183.6924       6       6        1    0    0 00:02:38        0``````
+Neighbor        V           AS MsgRcvd MsgSent   TblVer  InQ OutQ Up/Down  State/PfxRcd 192.168.12.2    4     183.6924       6       6        1    0    0 00:02:38        0``````
 
 AS 12000012 now shows up as AS 183.6924.
 
@@ -5170,9 +4891,7 @@ R1 has no clue what an AS number above 65535 is:
 
 If you like to keep on reading, Become a Member Now! Here is why:
 
-• Learn any CCNA, CCNP and CCIE R&S Topic. Explained As Simple As Possible.
-• Try for Just \$1. The Best Dollar You’ve Ever Spent on Your Cisco Career!
-• Content created by Rene Molenaar (CCIE #41726)
+• Learn any CCNA, CCNP and CCIE R&S Topic. Explained As Simple As Possible. • Try for Just \$1. The Best Dollar You’ve Ever Spent on Your Cisco Career! • Content created by Rene Molenaar (CCIE #41726)
 
 100% Satisfaction Guaranteed!
 You may cancel your monthly membership at any time.
@@ -5344,15 +5063,14 @@ How tall is a telephone pole?
 <|endoftext|>
 This site is supported by donations to The OEIS Foundation.
 
- Please make a donation to keep the OEIS running. We are now in our 55th year. In the past year we added 12000 new sequences and reached 8000 citations (which often say "discovered thanks to the OEIS"). We need to raise money to hire someone to manage submissions, which would reduce the load on our editors and speed up editing. Other ways to donate
+Please make a donation to keep the OEIS running. We are now in our 55th year. In the past year we added 12000 new sequences and reached 8000 citations (which often say "discovered thanks to the OEIS"). We need to raise money to hire someone to manage submissions, which would reduce the load on our editors and speed up editing. Other ways to donate
 
  Hints (Greetings from The On-Line Encyclopedia of Integer Sequences!)
  A223078 Positive integers with the property that if the base-4 representation is reversed the result is three times the original number. 2
  75, 315, 1275, 5115, 19275, 20475, 76875, 81915, 307275, 322875, 327675, 1228875, 1290555, 1310715, 4915275, 4934475, 5161275, 5223675, 5242875, 19660875, 19741515, 20644155, 20890875, 20971515, 78643275, 78720075, 78969675, 82575675, 82652475, 83559675 (list; graph; refs; listen; history; text; internal format)
  OFFSET 1,1 COMMENTS From Robert Israel, Apr 23 2019: (Start) All terms are divisible by 15. If x is a term and x < 4^k, then x*(4^k+1) is a term.  In particular the sequence is infinite. (End) LINKS Robert Israel, Table of n, a(n) for n = 1..985 MAPLE rev4:= proc(n) local L, i;   L:= convert(n, base, 4);   add(L[-i]*4^(i-1), i=1..nops(L)) end proc: Res:= NULL: for d from 2 to 15 do   d1:= ceil(d/2); d2:= d-d1;   for a from 4^(d1-1) to 4^d1/3 do      b:= rev4(a)/3 mod 4^d2;      x:= 4^d2*a+b;      if rev4(x) = 3*x then Res:= Res, x; fi od od: Res; # Robert Israel, Apr 23 2019 MATHEMATICA Select[Range[84*10^6], 3#==FromDigits[Reverse[IntegerDigits[#, 4]], 4]&] (* Harvey P. Dale, Mar 03 2018 *) CROSSREFS Cf. A173951, A223077, A223079, A214927. Sequence in context: A292313 A158765 A226741 * A055561 A193252 A223452 Adjacent sequences:  A223075 A223076 A223077 * A223079 A223080 A223081 KEYWORD nonn,base AUTHOR N. J. A. Sloane, Mar 14 2013 EXTENSIONS More terms from Alois P. Heinz, Mar 14 2013 STATUS approved
 
-Contribute new seq. or comment | Format | Style Sheet | Transforms | Superseeker | Recent
-The OEIS Community | Maintained by The OEIS Foundation Inc.
+Contribute new seq. or comment | Format | Style Sheet | Transforms | Superseeker | Recent The OEIS Community | Maintained by The OEIS Foundation Inc.
 
 Last modified December 15 00:30 EST 2019. Contains 329988 sequences. (Running on oeis4.)
 <|endoftext|>
@@ -5809,7 +5527,7 @@ Undefined function or variable 'myscript'.
 
 And this happens because the script we are trying to run is neither in MATLAB’s working directory, nor in any of MATLAB’s search paths. Therefore, MATLAB gives an error, as it cannot find the requested file.
 <|endoftext|>
-APPLICATIONS OF ANTIDERIVATIVES; DIFFERENTIAL EQUATIONS - Antidifferentiation - Calculus AB and Calculus BC 
+APPLICATIONS OF ANTIDERIVATIVES; DIFFERENTIAL EQUATIONS - Antidifferentiation - Calculus AB and Calculus BC
 
 CHAPTER 5 Antidifferentiation
 
@@ -5885,18 +5603,7 @@ The better in shape you get and the closer you get to your weight goal I would a
 
 Lets say we have two females, each are 68 in tall.  One weighs 120 lbs and has a body fat of 30% and the other is 125 lbs and has a body fat of 20%.  Doing the math we will find that the first has about 36 lbs of fat and lean mass of 84 lbs.  The second person although heavier has only 25 lbs of fat and lean mass of 100 lbs.  The second person  believe it or not will be smaller and fit into smaller clothes because they are more dense and compact and toned and tight.
 
-The example given above is great and BMI is a great tool for those who are overweight and looking to lose weight and be healthier.  However once you get in good shape I would encourage you to start to go more toward body fat testing once you are in a healthy range in your BMI.
-• The body mass index (BMI) calculation is the easiest way to get an idea of a healthy weight for your height.  The calculation is:
-[weight in pounds ÷ inches squared] × 703 = BMI
-A healthy BMI score is between 19 and 24.9.
-We can reverse the calculation in order to calculate a healthy weight range:
-o First square your height in inches.  Then multiply be 0.027 (this number comes from a BMI of 19 divided by 703).  This is the lower end of your healthy weight range.
-o Then take your height in inches squared and multiply by 0.0354 (calculated using a BMI of 24.9 divided by 703).  This will give you the high end of your healthy weight range.
-Example for a 5’6” person (66 inches):
-66 x 66 = 4356.
-4356 x 0.027 = 117.7
-4356 x 0.0354 = 154.2
-o The healthy weight range for this person is 117.7 – 154.2 pounds.
+The example given above is great and BMI is a great tool for those who are overweight and looking to lose weight and be healthier.  However once you get in good shape I would encourage you to start to go more toward body fat testing once you are in a healthy range in your BMI. • The body mass index (BMI) calculation is the easiest way to get an idea of a healthy weight for your height.  The calculation is: [weight in pounds ÷ inches squared] × 703 = BMI A healthy BMI score is between 19 and 24.9. We can reverse the calculation in order to calculate a healthy weight range: o First square your height in inches.  Then multiply be 0.027 (this number comes from a BMI of 19 divided by 703).  This is the lower end of your healthy weight range. o Then take your height in inches squared and multiply by 0.0354 (calculated using a BMI of 24.9 divided by 703).  This will give you the high end of your healthy weight range. Example for a 5’6” person (66 inches): 66 x 66 = 4356. 4356 x 0.027 = 117.7 4356 x 0.0354 = 154.2 o The healthy weight range for this person is 117.7 – 154.2 pounds.
 <|endoftext|>
 # trigonometry
 
@@ -5986,13 +5693,13 @@ A percent is a proportion of a number come 100. Every cent way “per 100,” or
 
 Notice the 12 that the 100 squares in the grid below have to be shaded green. This to represent 12 percent (12 per 100).
 
- 12% = 12 percent = 12 parts out the 100 =
+12% = 12 percent = 12 parts out the 100 =
 
 How countless of the squares in the grid over are unshaded? due to the fact that 12 space shaded and there room a full of 100 squares, 88 space unshaded. The unshaded section of the totality grid is 88 components out of 100, or 88% of the grid. Notice that the shaded and also unshaded portions together make 100% of the network (100 out of 100 squares).
 
- Example Problem What percent of the network is shaded? The net is separated into 100 smaller sized squares, v 10 squares in each row. 23 squares out of 100 squares room shaded. Answer 23% of the network is shaded.
+Example Problem What percent of the network is shaded? The net is separated into 100 smaller sized squares, v 10 squares in each row. 23 squares out of 100 squares room shaded. Answer 23% of the network is shaded.
 
- Example Problem What percent of the big square is shaded? The net is divided into 10 rectangles. For percents, you need to look at 100 equal-sized parts of the whole. You can divide each of the 10 rectangles right into 10 pieces, providing 100 parts. 30 tiny squares out of 100 space shaded. Answer 30% of the huge square is shaded.
+Example Problem What percent of the big square is shaded? The net is divided into 10 rectangles. For percents, you need to look at 100 equal-sized parts of the whole. You can divide each of the 10 rectangles right into 10 pieces, providing 100 parts. 30 tiny squares out of 100 space shaded. Answer 30% of the huge square is shaded.
 
 What percent that this network is shaded?
 
@@ -6026,7 +5733,7 @@ It is often helpful to readjust the layout of a number. Because that example, gi
 
 Percents can be composed as fractions and also decimals in very few steps.
 
- Example Problem Write 25% as a simplified portion and as a decimal. Write together a fraction. 25% = Since % method “out the 100,” 25% way 25 the end of 100. You create this together a fraction, utilizing 100 together the denominator. Simplify the portion by separating the numerator and denominator through the usual factor 25. Write together a decimal. 25% =  = 0.25 You can also just move the decimal suggest in the whole number 25 two locations to the left to acquire 0.25. Answer 25% =  = 0.25
+Example Problem Write 25% as a simplified portion and as a decimal. Write together a fraction. 25% = Since % method “out the 100,” 25% way 25 the end of 100. You create this together a fraction, utilizing 100 together the denominator. Simplify the portion by separating the numerator and denominator through the usual factor 25. Write together a decimal. 25% =  = 0.25 You can also just move the decimal suggest in the whole number 25 two locations to the left to acquire 0.25. Answer 25% =  = 0.25
 
 Notice in the diagram listed below that 25% that a network is additionally  of the grid, as you found in the example.
 
@@ -6036,21 +5743,21 @@ Notice that in the vault example, rewriting a percent together a decimal takes j
 
 In the same way, rewriting a decimal together a percent (or as a fraction) requires few steps.
 
- Example Problem Write 0.6 together a percent and also as a streamlined fraction. Write as a percent. 0.6 = 0.60 = 60% Write 0.6 as 0.60, i beg your pardon is 60 hundredths. 60 hundredths is 60 percent. You can additionally move the decimal point two places to the appropriate to discover the percent equivalent. Write as a fraction. 0.6 = To compose 0.6 together a fraction, you read the decimal, 6 tenths, and write 6 tenths in fraction form. Simplify the portion by splitting the numerator and also denominator by 2, a usual factor. Answer 0.6 = 60% =
+Example Problem Write 0.6 together a percent and also as a streamlined fraction. Write as a percent. 0.6 = 0.60 = 60% Write 0.6 as 0.60, i beg your pardon is 60 hundredths. 60 hundredths is 60 percent. You can additionally move the decimal point two places to the appropriate to discover the percent equivalent. Write as a fraction. 0.6 = To compose 0.6 together a fraction, you read the decimal, 6 tenths, and write 6 tenths in fraction form. Simplify the portion by splitting the numerator and also denominator by 2, a usual factor. Answer 0.6 = 60% =
 
 In this example, the percent is not a entirety number. You can handle this in the exact same way, yet it’s usually less complicated to convert the percent come a decimal and also then transform the decimal to a fraction.
 
- Example Problem Write 5.6% as a decimal and also as a streamlined fraction. Write as a decimal. 5.6% = 0.056 Move the decimal point two locations to the left. In this case, insert a 0 in front of the 5 (05.6) in bespeak to be able to move the decimal come the left two places. Write as a fraction. 0.056 = Write the portion as friend would check out the decimal. The last digit is in the thousandths place, therefore the denominator is 1,000. Simplify the portion by separating the numerator and also denominator through 8, a usual factor. Answer 5.6% =  = 0.056
+Example Problem Write 5.6% as a decimal and also as a streamlined fraction. Write as a decimal. 5.6% = 0.056 Move the decimal point two locations to the left. In this case, insert a 0 in front of the 5 (05.6) in bespeak to be able to move the decimal come the left two places. Write as a fraction. 0.056 = Write the portion as friend would check out the decimal. The last digit is in the thousandths place, therefore the denominator is 1,000. Simplify the portion by separating the numerator and also denominator through 8, a usual factor. Answer 5.6% =  = 0.056
 
- Write 0.645 together a percent and as a simplified fraction. A) 64.5% and B) 0.645% and also C) 645% and also D) 64.5% and also Show/Hide Answer A) 64.5% and Correct. 0.645 = 64.5% = . B) 0.645% and also Incorrect. 0.645 = 64.5%, not 0.645%. Psychic that when you convert a decimal to a percent you have to move the decimal suggest two locations to the right. The correct answer is 64.5% and . C) 645% and Incorrect. 0.645 = 64.5%, not 645%. Remember that when you convert a decimal to a percent you need to move the decimal point two areas to the right. The correct answer is 64.5% and . D) 64.5% and also Incorrect. To create 0.645 as a percent, move the decimal ar two locations to the right: 64.5%. To create 0.645 together a fraction, usage 645 as the numerator. The place value that the critical digit (the 5) is thousandths, for this reason the denominator is 1,000. The fraction is . The greatest common factor the 645 and also 1,000 is 5, therefore you deserve to divide the numerator and denominator by 5 to gain . The exactly answer is 64.5% and also .
+Write 0.645 together a percent and as a simplified fraction. A) 64.5% and B) 0.645% and also C) 645% and also D) 64.5% and also Show/Hide Answer A) 64.5% and Correct. 0.645 = 64.5% = . B) 0.645% and also Incorrect. 0.645 = 64.5%, not 0.645%. Psychic that when you convert a decimal to a percent you have to move the decimal suggest two locations to the right. The correct answer is 64.5% and . C) 645% and Incorrect. 0.645 = 64.5%, not 645%. Remember that when you convert a decimal to a percent you need to move the decimal point two areas to the right. The correct answer is 64.5% and . D) 64.5% and also Incorrect. To create 0.645 as a percent, move the decimal ar two locations to the right: 64.5%. To create 0.645 together a fraction, usage 645 as the numerator. The place value that the critical digit (the 5) is thousandths, for this reason the denominator is 1,000. The fraction is . The greatest common factor the 645 and also 1,000 is 5, therefore you deserve to divide the numerator and denominator by 5 to gain . The exactly answer is 64.5% and also .
 
 In stimulate to create a portion as a decimal or a percent, you have the right to write the fraction as an equivalent fraction with a denominator that 10 (or any kind of other strength of 10 such as 100 or 1,000), which deserve to be then converted to a decimal and then a percent.
 
- Example Problem Write  as a decimal and as a percent. Write together a decimal. Find one equivalent portion with 10, 100, 1,000, or various other power that 10 in the denominator. Due to the fact that 100 is a lot of of 4, you deserve to multiply 4 through 25 to obtain 100. Multiply both the numerator and also the denominator by 25. = 0.75 Write the fraction as a decimal through the 5 in the percentage percent place. Write as a percent. 0.75 = 75% To create the decimal together a percent, move the decimal suggest two locations to the right. Answer = 0.75 = 75%
+Example Problem Write  as a decimal and as a percent. Write together a decimal. Find one equivalent portion with 10, 100, 1,000, or various other power that 10 in the denominator. Due to the fact that 100 is a lot of of 4, you deserve to multiply 4 through 25 to obtain 100. Multiply both the numerator and also the denominator by 25. = 0.75 Write the fraction as a decimal through the 5 in the percentage percent place. Write as a percent. 0.75 = 75% To create the decimal together a percent, move the decimal suggest two locations to the right. Answer = 0.75 = 75%
 
 If that is complicated to find an equivalent portion with a denominator of 10, 100, 1,000, and so on, friend can constantly divide the molecule by the denominator to discover the decimal equivalent.
 
- Example Problem Write  as a decimal and also as a percent. Write as a decimal. Divide the molecule by the denominator. 3 ÷ 8 = 0.375. Write as a percent. 0.375 = 37.5% To create the decimal together a percent, relocate the decimal allude two areas to the right. Answer = 0.375 = 37.5%
+Example Problem Write  as a decimal and also as a percent. Write as a decimal. Divide the molecule by the denominator. 3 ÷ 8 = 0.375. Write as a percent. 0.375 = 37.5% To create the decimal together a percent, relocate the decimal allude two areas to the right. Answer = 0.375 = 37.5%
 
 Write  as a decimal and also as a percent.
 
@@ -6093,11 +5800,11 @@ Expressed as a decimal, the percent 115% is 1.15; together a fraction, that is
 
 Numbers better than one that incorporate a fractional component can be composed as the sum of a totality number and also the fractional part. For instance, the mixed number  is the amount of the entirety number 3 and the portion .  = 3 + .
 
- Example Problem Write  as a decimal and as a percent. Write the mixed fraction as 2 wholes to add the spring part. Write together a decimal. Write the fractional component as a decimal by splitting the numerator by the denominator. 7 ÷ 8 = 0.875. Add 2 come the decimal. Write together a percent. 2.875 = 287.5% Now you can move the decimal allude two areas to the right to create the decimal as a percent. Answer = 2.875 = 287.5%
+Example Problem Write  as a decimal and as a percent. Write the mixed fraction as 2 wholes to add the spring part. Write together a decimal. Write the fractional component as a decimal by splitting the numerator by the denominator. 7 ÷ 8 = 0.875. Add 2 come the decimal. Write together a percent. 2.875 = 287.5% Now you can move the decimal allude two areas to the right to create the decimal as a percent. Answer = 2.875 = 287.5%
 
 Note that a totality number can be created as a percent. 100% means one whole; so 2 wholes would certainly be 200%.
 
- Example Problem Write 375% as a decimal and also as a streamlined fraction. Write together a decimal. 375% = 3.75 Move the decimal allude two areas to the left. Keep in mind that over there is a entirety number together with the decimal together the percent is more than 100%. Write as a fraction. 3.75 = 3 + 0.75 Write the decimal as a amount of the totality number and also the fractional part. 0.75 = Write the decimal part as a fraction. Simplify the portion by splitting the numerator and also denominator by a usual factor that 25. 3 +  = Add the totality number component to the fraction. Answer 375% = 3.75=
+Example Problem Write 375% as a decimal and also as a streamlined fraction. Write together a decimal. 375% = 3.75 Move the decimal allude two areas to the left. Keep in mind that over there is a entirety number together with the decimal together the percent is more than 100%. Write as a fraction. 3.75 = 3 + 0.75 Write the decimal as a amount of the totality number and also the fractional part. 0.75 = Write the decimal part as a fraction. Simplify the portion by splitting the numerator and also denominator by a usual factor that 25. 3 +  = Add the totality number component to the fraction. Answer 375% = 3.75=
 <|endoftext|>
 Press J to jump to the feed. Press question mark to learn the rest of the keyboard shortcuts
 Sort by
@@ -6605,7 +6312,7 @@ Although there are various similarities between algorithm and pseudocode, there 
 
 ### Key Differences Between Algorithm and Pseudocode
 
- Algorithm Pseudocode It is a step-by-step description of the solution. It is an easy way of writing algorithms for users to understand. It is always a real algorithm and not fake codes. These are fake codes. They are a sequence of solutions to a problem. They are representations of algorithms. It is a systematically written code. These are simpler ways of writing codes. They are an unambiguous way of writing codes. They are a method of describing codes written in an algorithm. They can be considered pseudocode. They can not be considered algorithms There are no rules to writing algorithms. Certain rules to writing pseudocode are there.
+Algorithm Pseudocode It is a step-by-step description of the solution. It is an easy way of writing algorithms for users to understand. It is always a real algorithm and not fake codes. These are fake codes. They are a sequence of solutions to a problem. They are representations of algorithms. It is a systematically written code. These are simpler ways of writing codes. They are an unambiguous way of writing codes. They are a method of describing codes written in an algorithm. They can be considered pseudocode. They can not be considered algorithms There are no rules to writing algorithms. Certain rules to writing pseudocode are there.
 
 The Difference Between Algorithm, Pseudocode, and Program to know more about these topics.
 
@@ -6654,11 +6361,7 @@ I have attempted to solve it but arrive at either no solution or a solution much
 
 I plugged in a + bi for z and attempted to simplify.
 
-If If $\displaystyle w=\frac{z + 1}{z - 1}$ then $\displaystyle w(z-1) = z+1.$ Solve that for z to get $\displaystyle z = \frac{w+1}{w-1}.$ If $\displaystyle |z|=1$ it follows that $\displaystyle |w+1| = |w-1|.$ Thus w is equidistant from 1 and –1, and so Re(w) = 0.
-• Jan 3rd 2012, 02:04 PM
-FernandoRevilla
-Re: A few complex number problems
-Or (using $\displaystyle z\bar{z}=1$) :
+If If $\displaystyle w=\frac{z + 1}{z - 1}$ then $\displaystyle w(z-1) = z+1.$ Solve that for z to get $\displaystyle z = \frac{w+1}{w-1}.$ If $\displaystyle |z|=1$ it follows that $\displaystyle |w+1| = |w-1|.$ Thus w is equidistant from 1 and –1, and so Re(w) = 0. • Jan 3rd 2012, 02:04 PM FernandoRevilla Re: A few complex number problems Or (using $\displaystyle z\bar{z}=1$) :
 
 $\displaystyle \textrm{Re}(w)=\frac{1}{2}(w+\bar{w})=\frac{1}{2} \left(\frac{z+1}{z-1}+\frac{\bar{z}+1}{\bar{z}-1} \right)=\frac{1}{2}\dfrac {0}{(z-1)(\bar{z}-1)}=0$
 <|endoftext|>
@@ -6674,12 +6377,7 @@ How can you represent Brianna’s cat and dog books? How many books about cats o
 
 Brianna has _________ cat or dog books.
 
-Read the following: Brianna has 12 books about cats. She has 11 books about dogs. How many books about cats or dogs does she have?
-Given that,
-The total number of books about cats near Brianna is 12
-The total number of books about dogs near Brianna is 11
-Therefore 12 + 11 = 23
-There are 23 books she has.
+Read the following: Brianna has 12 books about cats. She has 11 books about dogs. How many books about cats or dogs does she have? Given that, The total number of books about cats near Brianna is 12 The total number of books about dogs near Brianna is 11 Therefore 12 + 11 = 23 There are 23 books she has.
 
 Build Understanding
 
@@ -6696,17 +6394,14 @@ Kurt has 92 cents.
 
 B. Are there 10 ones to regroup?
 Yes, there are 10 ones to regroup.
-Adding 57 + 35 in this case you need to regroup the numbers.
-when you add the ones place digits 7 + 5, you get 12 which means 1 ten and 2 ones.
-Know to regroup the tens into the tens place and leave the ones. Then 57 + 35 = 92.
+Adding 57 + 35 in this case you need to regroup the numbers. when you add the ones place digits 7 + 5, you get 12 which means 1 ten and 2 ones. Know to regroup the tens into the tens place and leave the ones. Then 57 + 35 = 92.
 
 C. Regroup 10 ones as 1 ten. Write a 1 in the tens column to show the regrouped ten.
 
 D. How many ones are left after regrouping? Write the number of ones left over in the ones place.
 After regrouping the number of ones left over in the one place is 2.
 
-E. How many tens are there in all? Write the number of tens ¡n the tens place.
-The number of tens in the tens place is 9.
+E. How many tens are there in all? Write the number of tens ¡n the tens place. The number of tens in the tens place is 9.
 
 F. How much money does Kurt have now?
 ________ ¢
@@ -6721,11 +6416,7 @@ Mateo and his friends make a list of two-digit numbers. He chooses two of the nu
 
 A. How can you draw quick pictures to help you find the sum of 26 and 46?
 
-B. How can you add the ones? Regroup if you need to. Show your work in the chart.
-26 + 46 = 72
-Adding 26 + 46 in this case you need to regroup the numbers.
-when you add the ones place digits 6 + 6, you get 12 which means 1 ten and 2 ones.
-Know to regroup the tens into the tens place and leave the ones. Then 26 + 46 = 72.
+B. How can you add the ones? Regroup if you need to. Show your work in the chart. 26 + 46 = 72 Adding 26 + 46 in this case you need to regroup the numbers. when you add the ones place digits 6 + 6, you get 12 which means 1 ten and 2 ones. Know to regroup the tens into the tens place and leave the ones. Then 26 + 46 = 72.
 
 C. How can you odd the tens? Show your work in the chart.
 
@@ -6733,9 +6424,7 @@ D. What is the sum?
 26 + 46 = 72
 Adding 26 with 46 then we get 72.
 
-Turn and Talk Are there two numbers from that Mateo could add without regrouping?
-52, 11, 25 and 74
-Any two numbers can add without regrouping. Because the addition of one’s place digit is less than the 10.
+Turn and Talk Are there two numbers from that Mateo could add without regrouping? 52, 11, 25 and 74 Any two numbers can add without regrouping. Because the addition of one’s place digit is less than the 10.
 
 Step It Out
 
@@ -6744,15 +6433,11 @@ Add 47 and 37.
 
 A. Find How many ones in all. Regroup if you need to. Write a I in the tens column to show the regrouped ten.
 
-Adding 47 + 37 in this case you need to regroup the numbers.
-when you add the ones place digits 7 + 7, you get 14 which means 1 ten and 4 ones.
-Know to regroup the tens into the tens place and leave the ones. Then 47 + 37 = 84.
+Adding 47 + 37 in this case you need to regroup the numbers. when you add the ones place digits 7 + 7, you get 14 which means 1 ten and 4 ones. Know to regroup the tens into the tens place and leave the ones. Then 47 + 37 = 84.
 
-B. Write the number of ones left over in the ones place.
-Number of ones left over in the ones place is 4.
+B. Write the number of ones left over in the ones place. Number of ones left over in the ones place is 4.
 
-C. Write the number of tens in the tens place.
-Number of tens in the tens place is 8.
+C. Write the number of tens in the tens place. Number of tens in the tens place is 8.
 
 D. Write the sum.
 47 + 37 = 84
@@ -6779,17 +6464,10 @@ Mrs. Owens plants 42 flowers.
 The total number of flowers = 34 + 42 = 76.
 
 Question 3.
-Reason Did you need to regroup 10 ones as 1 ten in Problem 2? Explain.
-No need to regroup 10 ones as 1 ten. Because the addition of one’s place digits is less than 10.
-So, there is no need to regroup.
+Reason Did you need to regroup 10 ones as 1 ten in Problem 2? Explain. No need to regroup 10 ones as 1 ten. Because the addition of one’s place digits is less than 10. So, there is no need to regroup.
 
 Question 4.
-Open Ended Rewrite Problem 2 with different numbers so that you need to regroup when you odd. Then solve.
-Mrs. Meyers plants 36 flowers. Mrs. Owens plants 45 flowers. How many flowers do they plant? Draw to show the addition.
-36 + 45 = 81
-Adding 36 + 45 in this case you need to regroup the numbers.
-when you add the ones place digits 6 + 5, you get 11 which means 1 ten and 1 ones.
-Know to regroup the tens into the tens place and leave the ones.
+Open Ended Rewrite Problem 2 with different numbers so that you need to regroup when you odd. Then solve. Mrs. Meyers plants 36 flowers. Mrs. Owens plants 45 flowers. How many flowers do they plant? Draw to show the addition. 36 + 45 = 81 Adding 36 + 45 in this case you need to regroup the numbers. when you add the ones place digits 6 + 5, you get 11 which means 1 ten and 1 ones. Know to regroup the tens into the tens place and leave the ones.
 
 Question 5.
 Use Structure There are 25 big dogs and 19 small dogs at the dog park. How many dogs are at the park?
@@ -6892,15 +6570,11 @@ Directions:
 rubric as a guide for explaining your solutions to the problems you choose from the
 “Palette of Problems” challenges below.
 
-   Palette of Problems 1 (from Teaching Middle School Mathematics)
-   Palette of Problems 2 (from Teaching Middle School Mathematics)
-   Palette of Problems 3 (from Teaching Middle School Mathematics)
+Palette of Problems 1 (from Teaching Middle School Mathematics) Palette of Problems 2 (from Teaching Middle School Mathematics) Palette of Problems 3 (from Teaching Middle School Mathematics)
 
-2. Honor System: Do not read the solutions section until you are finished solving the
-problem(s) and have explained your thinking using the rubric referenced above.
+2. Honor System: Do not read the solutions section until you are finished solving the problem(s) and have explained your thinking using the rubric referenced above.
 
-3. Attach your solutions to the Summer Mathematics Fun Reflection Sheet and
-Summer Mathematics Fun Log.
+3. Attach your solutions to the Summer Mathematics Fun Reflection Sheet and Summer Mathematics Fun Log.
 
 Directions: Explore mathematics games from all grade levels!
 
@@ -6930,19 +6604,17 @@ Information for Parents
    The Product Game Activity
    Locker Problem Activity
 
-   The Fraction Game Activity
+The Fraction Game Activity
 
-   The Target Game Activity
+The Target Game Activity
 
-   Tessellations
+Tessellations
 
-   Bee Dance and Angles Activity
+Bee Dance and Angles Activity
 
-   Angle Sum Activity
+Angle Sum Activity
 
- Information for Parents and Students
- Middle School Mathematics Games (from Teaching Middle School Mathematics)
- CMP2 Parent Guides
+Information for Parents and Students Middle School Mathematics Games (from Teaching Middle School Mathematics) CMP2 Parent Guides
 
    Virtual Box Activity
    Cylinder Wrapping Activity
@@ -6988,8 +6660,7 @@ To top
 <|endoftext|>
 ### Astronomy Angle Notes:
 
-1 degree = 60 arc-minutes or 3,600 arc-seconds (written as 3600”)
-1 arc-minute = 60 arc-seconds
+1 degree = 60 arc-minutes or 3,600 arc-seconds (written as 3600”) 1 arc-minute = 60 arc-seconds
 
 ### Astronomy Wavelength Notes:
 
@@ -7040,9 +6711,7 @@ Resolution = 4.56 / Diameter
 
 Where:
 
-Resolution: Resolution of the telescope in arc seconds
-Diameter: Diameter of the Telescope optic in inches.
- EXAMPLE: What is the resolution in arc seconds of a 8-foot (96-inch) diameter optical telescope? 4.56 / 96 = 0.0475 arc-seconds
+Resolution: Resolution of the telescope in arc seconds Diameter: Diameter of the Telescope optic in inches. EXAMPLE: What is the resolution in arc seconds of a 8-foot (96-inch) diameter optical telescope? 4.56 / 96 = 0.0475 arc-seconds
 
 ### Rayleigh Criterion
 
@@ -7079,9 +6748,7 @@ Explanation:
 1. Let Tony’s age be X. Since his father who is 45, is 15 yrs older than twice his age, 2X + 15 = 45 => X = 15.
 
 2. Let Jacob’s age be Y, and John be Z.
-Since John is twice as old as Jacob, Z = 2Y.
-3 years from now, their ages will be Y + 3 and Z + 3. But since Z = 2Y, this implies that the ages will be Y + 3 and 2Y + 3.
-The sum of the ages = Y + 3 + 2Y + 3 = 3Y + 6 = 42. Hence Y = 12; Z = 24.
+Since John is twice as old as Jacob, Z = 2Y. 3 years from now, their ages will be Y + 3 and Z + 3. But since Z = 2Y, this implies that the ages will be Y + 3 and 2Y + 3. The sum of the ages = Y + 3 + 2Y + 3 = 3Y + 6 = 42. Hence Y = 12; Z = 24.
 
 Viji_Pinarayi Expert Answered on 23rd January 2018.
 
@@ -7089,8 +6756,7 @@ Viji_Pinarayi Expert Answered on 23rd January 2018.
 
 • ### The Botanist
 
-At a farm, you are asked to identify these common plants from their blooms:Read More »
-• ### How do i survive after elevator crash puzzle
+At a farm, you are asked to identify these common plants from their blooms:Read More » • ### How do i survive after elevator crash puzzle
 
 A lift is on the ground floor. There are 4 people in the lift including me. When the lift reaches ...Read More »
 • ### Sister 7
@@ -7098,8 +6764,7 @@ A lift is on the ground floor. There are 4 people in the lift including me. When
 There are seven sisters in a house in a village where there is no electricity or any gadget. Sister-1: Reading ...Read More »
 • ### who has doesn’t keep
 
-The one who has it does not keep it. It is large and small. It is any shape.Read More »
-• ### Distressed Traveller Riddle
+The one who has it does not keep it. It is large and small. It is any shape.Read More » • ### Distressed Traveller Riddle
 
 A traveller, on his way to Mexico City, reaches a road junction, where he can turn left or right. He ...Read More »
 • ### FIND THE CULPRIT
@@ -7107,8 +6772,7 @@ A traveller, on his way to Mexico City, reaches a road junction, where he can tu
 Andrew Richardson, deputy head cryptographer at a top department of defence (DOD) facility, was working late one night. The last ...Read More »
 • ### How did the man win the bet?
 
-A boy at a carnival went to a booth ran by a man who said “If I can write your ...Read More »
-• ### How many handshakes in African-US summit ?
+A boy at a carnival went to a booth ran by a man who said “If I can write your ...Read More » • ### How many handshakes in African-US summit ?
 
 During the African-US summit last year, 10 presidents left the conference room and greeted one another. Assuming no 2 presidents ...Read More »
 • ### Answer if you know
@@ -7125,8 +6789,7 @@ How many cubic feet of dirt are in a hole of one foot deep, three feet long, and
 There was a minor accident with a doctor’s son but the doctor noticed no major injury. After the treatment, the ...Read More »
 • ### Enters it blind and leaves it seeing
 
-There is a house. One enters it blind and leaves it seeing. What is it?Read More »
-• ### Horse, Car & Helicopter riddle
+There is a house. One enters it blind and leaves it seeing. What is it?Read More » • ### Horse, Car & Helicopter riddle
 
 You are riding a horse. In front of you, there is a fire engine. A helicopter is following you. To ...Read More »
 • ### Largest amount of money change
@@ -7137,8 +6800,7 @@ What’s the largest amount of money you can have in change and still not have c
 You have an empty bottle with a cork that has been secured at the top in a normal way. There ...Read More »
 • ### Whats the next number in the below number sequence pattern.
 
-Whats the next number in the below number sequence pattern.Read More »
-• ### Connect the Stars
+Whats the next number in the below number sequence pattern.Read More » • ### Connect the Stars
 
 In the figure, you can see nine stars. What you have to do is connect all of them by using ...Read More »
 <|endoftext|>
@@ -7266,7 +6928,7 @@ Use parentheses to override the order of precedence.
 
 The following is an example of an arithmetic expression:
 
- ```A/B-C**D ```
+```A/B-C**D ```
 
 The operators are executed in the following sequence:
 
@@ -7280,11 +6942,11 @@ A unary operator (–) can follow another operator. Specifying the unary operato
 
 For example, the following expression
 
- ```A ** - B * C ```
+```A ** - B * C ```
 
 is interpreted as
 
- ```A ** ( - B * C ) ```
+```A ** ( - B * C ) ```
 
 ### Arithmetic Operands
 
@@ -7358,7 +7020,7 @@ An arithmetic constant expression is an arithmetic expression containing no vari
 
 In an arithmetic constant expression, do not specify the exponentiation operator unless the exponent is of type integer. Variable, array element, and function references are not allowed. Examples of integer constant expressions are
 
- ``` 7 –7 –7+5 3**2 x+3 (where x is the symbolic name of a constant) ```
+``` 7 –7 –7+5 3**2 x+3 (where x is the symbolic name of a constant) ```
 
 ### Integer Constant Expressions
 
@@ -7420,7 +7082,7 @@ Exponentiation is an exception to the above rules for mixed-mode expressions. Wh
 
 When a complex value is raised to a complex power, the value of the expression is defined as follows:
 
- ```xy = EXP (y * LOG(x)) ```
+```xy = EXP (y * LOG(x)) ```
 
 ### Integer Division
 
@@ -7450,11 +7112,11 @@ Construct complicated character expressions from one or more operands together w
 
 The concatenate operator (//) is the only character operator defined in Fortran. A character expression formed from the concatenation of two character operands x1 and x2 is specified as
 
- ```x1 // x2 ```
+```x1 // x2 ```
 
 The result of this operation is a character string with a value of x1 extended on the right with the value of x2. The length of the result is the sum of the lengths of the character operands. For example,
 
- ```'HEL' // 'LO2' ```
+```'HEL' // 'LO2' ```
 
 The result of the above expression is the string HELLO2 of length six.
 
@@ -7484,11 +7146,11 @@ A character expression consists of one or more character primaries separated by 
 
 In a character expression containing two or more concatenation operators, the primaries are combined from left to right. Thus, the character expression
 
- ```'A' // 'BCD' // 'EF' ```
+```'A' // 'BCD' // 'EF' ```
 
 is interpreted the same as
 
- ```('A' // 'BCD') // 'EF' ```
+```('A' // 'BCD') // 'EF' ```
 
 The value of the above character expression is ABCDEF.
 
@@ -7554,9 +7216,9 @@ e1 relop e2
 
 where
 
- e1 and e2 are arithmetic or character expressions. relop is the relational operator.
+e1 and e2 are arithmetic or character expressions. relop is the relational operator.
 
- Note: Both e1 and e2 must be the same type of expression, either arithmetic or character.
+Note: Both e1 and e2 must be the same type of expression, either arithmetic or character.
 
 ### Evaluating Relational Expressions
 
@@ -7568,7 +7230,7 @@ In an arithmetic relational expression, e1 and e2 must each be an integer, real,
 
 The following are examples of arithmetic relational expressions:
 
- ```(a + b) .EQ. (c + 1) HOURS .LE. 40 ```
+```(a + b) .EQ. (c + 1) HOURS .LE. 40 ```
 
 You can use complex type operands only when specifying either the .EQ. or .NE. relational operator.
 
@@ -7576,7 +7238,7 @@ An arithmetic relational expression has the logical value .TRUE. only if the val
 
 If the two arithmetic expressions e1 and e2 differ in type, the expression is evaluated as follows:
 
- ```((e1) - (e2)) relop 0 ```
+```((e1) - (e2)) relop 0 ```
 
 where the value 0 (zero) is of the same type as the expression ((e1)- (e2)) and the type conversion rules apply to the expression. Do not compare a double precision value with a complex value.
 
@@ -7586,7 +7248,7 @@ In a character relational expression, e1 and e2 are character expressions and re
 
 The following is an example of a character relational expression:
 
- ```NAME .EQ. 'HOMER' ```
+```NAME .EQ. 'HOMER' ```
 
 A character relational expression has the logical value .TRUE. only if the values of the operands satisfy the relation specified by the operator. Otherwise, the value is .FALSE.. The result of a character relational expression depends on the collating sequence as follows:
 
@@ -7666,7 +7328,7 @@ A logical expression containing two or more logical operators is evaluated based
 
 For example, in the following expression
 
- ```W .NEQV. X .OR. Y .AND. Z ```
+```W .NEQV. X .OR. Y .AND. Z ```
 
 the operators are executed in the following sequence:
 
@@ -7836,7 +7498,7 @@ F
 
 Several rules are applied to the general evaluation of Fortran expressions. This section covers the priority of the different Fortran operators, the use of parentheses in specifying the order of evaluation, and the rules for combining operators with operands.
 
- Note: Any variable, array element, function, or character substring in an expression must be defined with a value of the correct type at the time it is referenced.
+Note: Any variable, array element, function, or character substring in an expression must be defined with a value of the correct type at the time it is referenced.
 
 ### Precedence of Operators
 
@@ -7858,7 +7520,7 @@ In an expression containing more than one operation, the processor first evaluat
 <|endoftext|>
 Find all School-related info fast with the new School-Specific MBA Forum
 
- It is currently 21 May 2013, 17:28
+It is currently 21 May 2013, 17:28
 
 # 2 cars are 120 miles apart.If both cars go at a constant
 
@@ -7871,8 +7533,7 @@ Followers: 1
 
 Kudos [?]: 0 [0], given: 0
 
-2 cars are 120 miles apart.If both cars go at a constant [#permalink]  06 Mar 2005, 18:46
-2 cars are 120 miles apart.If both cars go at a constant speed with one of them going at 30/mph and the other 40/mph - how far apart will the 2 cars be in exactly 1 hour before they meet?
+2 cars are 120 miles apart.If both cars go at a constant [#permalink]  06 Mar 2005, 18:46 2 cars are 120 miles apart.If both cars go at a constant speed with one of them going at 30/mph and the other 40/mph - how far apart will the 2 cars be in exactly 1 hour before they meet?
 
 a. 35
 b. 40
@@ -7936,13 +7597,7 @@ Using the same process as Antmavel i too got 70 but now considering that NOTHING
 the first inclination is that they are 120 miles apart heading in the same direction.
 
 According to that hypothesis;
-in an hour one moves 40 miles and the other 30, initial distance gets dropped to 110 miles, so every hour on the hour one car closes the gap by 10 miles.
-From the meeting point the distance between them an hour before would be 10 miles (by the same logic)
-since this is not a choice, they probably are going towards each other, either the author of the quesiton missed something or the question is badly phrased
-SVP
-Joined: 03 Jan 2005
-Posts: 2322
-Followers: 9
+in an hour one moves 40 miles and the other 30, initial distance gets dropped to 110 miles, so every hour on the hour one car closes the gap by 10 miles. From the meeting point the distance between them an hour before would be 10 miles (by the same logic) since this is not a choice, they probably are going towards each other, either the author of the quesiton missed something or the question is badly phrased SVP Joined: 03 Jan 2005 Posts: 2322 Followers: 9
 
 Kudos [?]: 157 [0], given: 0
 
@@ -7973,9 +7628,7 @@ n = 12/7
 
 Since we want the distance 1 hr before they meet, the cars must have travelled for 5/7 hour
 
-For the car travelling at 40km/h - would have covered 28 4/7 km
-For the car travelling at 30km/h - would have covered 21 3/7 km
-In total they cover 50km
+For the car travelling at 40km/h - would have covered 28 4/7 km For the car travelling at 30km/h - would have covered 21 3/7 km In total they cover 50km
 
 So they are now 120-50 = 70km apart.
 SVP
@@ -7991,16 +7644,7 @@ Does anyone know if the cars are travelling in opposite directions or in the sam
 
 i agree with you. definitely a GMAT DS thinking.
 
-I am withdrawing my previous statement because the question mentioned "MEET". if these cars are meeting after 1 hour they must be travelling towards each other because their speeds do not allow them to travel in the same direction.
-Similar topics Replies Last post
-Similar
-Topics:
-A car traveling at a certain constant speed takes 2 seconds 13 02 Feb 2005, 22:41
-A car traveling at a certain constant speed takes 2 seconds 4 25 Apr 2006, 12:38
-Q28: A car traveling at a certain constant speed takes 2 3 05 Jun 2007, 20:40
-A car traveling at a certain constant speed takes 2 seconds 6 19 Jan 2008, 07:11
-A car traveling at a certain constant speed takes 2 seconds 2 23 Sep 2008, 07:00
-Display posts from previous: Sort by
+I am withdrawing my previous statement because the question mentioned "MEET". if these cars are meeting after 1 hour they must be travelling towards each other because their speeds do not allow them to travel in the same direction. Similar topics Replies Last post Similar Topics: A car traveling at a certain constant speed takes 2 seconds 13 02 Feb 2005, 22:41 A car traveling at a certain constant speed takes 2 seconds 4 25 Apr 2006, 12:38 Q28: A car traveling at a certain constant speed takes 2 3 05 Jun 2007, 20:40 A car traveling at a certain constant speed takes 2 seconds 6 19 Jan 2008, 07:11 A car traveling at a certain constant speed takes 2 seconds 2 23 Sep 2008, 07:00 Display posts from previous: Sort by
 <|endoftext|>
 # Question: What Does A Perfect Square Mean?
 
@@ -8116,8 +7760,7 @@ I don't know where to go from there, or what equation is needed to find the cros
 
 ### vitaly
 
-Actually, I figured it out. x^2 = 4ay, and a must equal 5 because the focus is (0,5).
-That means teh equation is x^2 = 4(5)y or x^2 = 20y.
+Actually, I figured it out. x^2 = 4ay, and a must equal 5 because the focus is (0,5). That means teh equation is x^2 = 4(5)y or x^2 = 20y.
 
 What I can't figure out is part B:
 If the dish is 10 feet wide, how deep is it?
@@ -8139,40 +7782,7 @@ Thank you for the help. I think that's right. Solving for y, it would be 1.25, w
 <|endoftext|>
 # Calculator – Fractions
 
-Your TI calculator can manipulate fractions
-pretty easily. Your fraction key is located right here. That “A” represents the whole number part,
-the “b” represents the numerator part, and the “c” represent the denominator part. This fraction key separates every component
-of your fraction. So, for example, you want to enter the fraction
-three fourths. You’ll press the 3 key, then you’ll press
-the fraction key, and then you’ll press the 4 button. This is how it looks when you enter. All that
-backward mark means is that you’ve separated the components of your fraction. When you press the enter button this is how
-the fraction will look on your screen. Now, what happens if you want to enter in
-a mixed numeral, three and a half. We’ll you’ll do the same thing, only you’ll
-your fraction key, and then your 2. Now notice those separation marks are the
-same. It really doesn’t matter. All your calculator knows is that this is your whole number, this
-looks as a mixed number. Three, that stands for units, notice how it’s shaped like a little
-“u.” Three units and one half of your next number. Now sometimes a mixed number isn’t the correct
-into an improper fraction. Your calculator can do that also. Notice that you’ve got this fraction key,
-but right above it you have this A – b – c with these two arrows right there, and a d
-– e. Your calculator converts. Now because this is up here we need our 2nd
-button before we can access the conversion. So we’ll press the 2nd key and our fraction
-key. Now notice what’s on the screen. What your calculator is prompting you to do
-“Yes, I’d like you to do this please,” I press the enter key. So three and a half is the same thing as 7
-over 2. That’s pretty spiffy. It does the same in reverse by the way. Three and a half. Now that’s not all your calculator does. Your calculator also reduces. How cool is
-this! Let’s say you’ve got answer of 75 over 135. I don’t know about you, but those numbers
-look kind of big! Wouldn’t it be great if your calculator could
-reduce this automatically? It does. Seventy-five, press my fraction button, 135,
-and now I press enter. The reduced form of this fraction is five
-and divides fractions also. So let’s take seven tenths and add it to eleven
-fifteenths. 7 over 10, plus 11 over 15, and that equals
-one and thirteen thirtieths. Pretty spiffy! Another great thing that your calculator can
-do is convert to decimals. That is so awesome! This is your mixed number. To convert this to a decimal equivalent we
-can hit this F to D command. That stands for fraction to decimal. Now because we have these two arrows it can
-go either way, fraction to decimal, decimal to fraction. And again, that command is sitting above a
-button so we must hit the 2nd key first. Now it’s asking me, “Would you like me to
-change your format?” Yes please. So the equivalent decimal to one and thirteen
-thirtieths is one point four three. That is a brief introduction to how your calculator
-can use fractions and even convert from fractions to decimals.
+Your TI calculator can manipulate fractions pretty easily. Your fraction key is located right here. That “A” represents the whole number part, the “b” represents the numerator part, and the “c” represent the denominator part. This fraction key separates every component of your fraction. So, for example, you want to enter the fraction three fourths. You’ll press the 3 key, then you’ll press the fraction key, and then you’ll press the 4 button. This is how it looks when you enter. All that backward mark means is that you’ve separated the components of your fraction. When you press the enter button this is how the fraction will look on your screen. Now, what happens if you want to enter in a mixed numeral, three and a half. We’ll you’ll do the same thing, only you’ll your fraction key, and then your 2. Now notice those separation marks are the same. It really doesn’t matter. All your calculator knows is that this is your whole number, this looks as a mixed number. Three, that stands for units, notice how it’s shaped like a little “u.” Three units and one half of your next number. Now sometimes a mixed number isn’t the correct into an improper fraction. Your calculator can do that also. Notice that you’ve got this fraction key, but right above it you have this A – b – c with these two arrows right there, and a d – e. Your calculator converts. Now because this is up here we need our 2nd button before we can access the conversion. So we’ll press the 2nd key and our fraction key. Now notice what’s on the screen. What your calculator is prompting you to do “Yes, I’d like you to do this please,” I press the enter key. So three and a half is the same thing as 7 over 2. That’s pretty spiffy. It does the same in reverse by the way. Three and a half. Now that’s not all your calculator does. Your calculator also reduces. How cool is this! Let’s say you’ve got answer of 75 over 135. I don’t know about you, but those numbers look kind of big! Wouldn’t it be great if your calculator could reduce this automatically? It does. Seventy-five, press my fraction button, 135, and now I press enter. The reduced form of this fraction is five and divides fractions also. So let’s take seven tenths and add it to eleven fifteenths. 7 over 10, plus 11 over 15, and that equals one and thirteen thirtieths. Pretty spiffy! Another great thing that your calculator can do is convert to decimals. That is so awesome! This is your mixed number. To convert this to a decimal equivalent we can hit this F to D command. That stands for fraction to decimal. Now because we have these two arrows it can go either way, fraction to decimal, decimal to fraction. And again, that command is sitting above a button so we must hit the 2nd key first. Now it’s asking me, “Would you like me to change your format?” Yes please. So the equivalent decimal to one and thirteen thirtieths is one point four three. That is a brief introduction to how your calculator can use fractions and even convert from fractions to decimals.
 
 ## 21 thoughts to “Calculator – Fractions”
 
@@ -8322,9 +7932,7 @@ Firstly some theoretical reasoning. Consider some vertex `v`. Let us have two ar
 
 Let us define
 
-• for `i>0`, `a[i]=1` iff to the right of `v` on the distance exactly `i` there is a vertex, otherwise `a[i]=0`
-• for `i=0`, `a[i]≡a[0]=1`
-• for `i<0`, `a[i]=1` iff to the left of `v` on the distance exactly `-i` there is a vertex, otherwise `a[i]=0`
+• for `i>0`, `a[i]=1` iff to the right of `v` on the distance exactly `i` there is a vertex, otherwise `a[i]=0` • for `i=0`, `a[i]≡a[0]=1` • for `i<0`, `a[i]=1` iff to the left of `v` on the distance exactly `-i` there is a vertex, otherwise `a[i]=0`
 
 A simple understanding of this array is as follows. Stretch your graph and lay it along the coordinate axis so that each edge has the length equal to its weight, and that vertex `v` lies in the origin. Then `a[i]=1` iff there is a vertex at coordinate `i`.
 
@@ -8338,9 +7946,7 @@ a: ... 0  1  0  0  1  1  1  1  0 ...
 
 For another array, array `b`, we define the values in a symmetrical way with respect to origin, as if we have inverted the direction of the axis:
 
-• for `i>0`, `b[i]=1` iff to the left of `v` on the distance exactly `i` there is a vertex, otherwise `b[i]=0`
-• for `i=0`, `b[i]≡b[0]=1`
-• for `i<0`, `b[i]=1` iff to the right of `v` on the distance exactly `-i` there is a vertex, otherwise `b[i]=0`
+• for `i>0`, `b[i]=1` iff to the left of `v` on the distance exactly `i` there is a vertex, otherwise `b[i]=0` • for `i=0`, `b[i]≡b[0]=1` • for `i<0`, `b[i]=1` iff to the right of `v` on the distance exactly `-i` there is a vertex, otherwise `b[i]=0`
 
 Now consider a third array `c` such that `c[i]=a[i]*b[i]`, asterisk here stays for ordinary multiplication. Obviously `c[i]=1` iff the path of length `abs(i)` to the left ends in a vertex, and the path of length `abs(i)` to the right ends in a vertex. So for `i>0` each position in `c` that has `c[i]=1` corresponds to the path you need. There are also negative positions (`c[i]=1` with `i<0`), which just reflect the positive positions, and one more position where `c[i]=1`, namely position `i=0`.
 
@@ -8420,23 +8026,11 @@ M.Tech (IIT-Delhi)
 
 Related Questions
 
-Is it necessary to join a tuition class in class 10?
-It is not necessary but if you have any doubts, you should clear it with your family person or a tutor. If your basics are clear you can practice through reference books.
-Harsha
-Evaluate the product without multiplying directly: 103 x 107?
-103 x 107 = (100 + 3)(100 + 7) We know that (x + a)(x + b) = x^2 + (a + b)x + ab Therefore, 103 x 107 = 100^2 + (3 + 7) x 100 + 3 x 7 = 10000 + 1000 + 21 = 11021
-Shubham
+Is it necessary to join a tuition class in class 10? It is not necessary but if you have any doubts, you should clear it with your family person or a tutor. If your basics are clear you can practice through reference books. Harsha Evaluate the product without multiplying directly: 103 x 107? 103 x 107 = (100 + 3)(100 + 7) We know that (x + a)(x + b) = x^2 + (a + b)x + ab Therefore, 103 x 107 = 100^2 + (3 + 7) x 100 + 3 x 7 = 10000 + 1000 + 21 = 11021 Shubham
 
 prove that 0/0 =2
 
-this is a conceptually wrong question as 0/0 does not give a unique value. hence division by 0 is undefined. how? 0/0 = (0 * 2)/0 = 2 (cancelling 0 from both numerator and dinominator). now you see you...
-Priya
-A man buys a cycle for Rs 1400 and sells it at a loss of 15%. What is the selling price of the cycle?
-Loss = Loss%/100 * CP = (15/100) * 1400 = 210 SP = CP - Loss = 1400 - 210 = 1190
-Shubham
-Is 0 a prime number or not?
-Every Prime number has exactly two factors, 1 and itself, and not divisible by any other number, Using the same logic, 0 is divisible 3 , 4 , 5 , 6 and so on, Such as ( 0 x 3 = 0 , 0 x 4 = 0 .......)....
-Joy
+this is a conceptually wrong question as 0/0 does not give a unique value. hence division by 0 is undefined. how? 0/0 = (0 * 2)/0 = 2 (cancelling 0 from both numerator and dinominator). now you see you... Priya A man buys a cycle for Rs 1400 and sells it at a loss of 15%. What is the selling price of the cycle? Loss = Loss%/100 * CP = (15/100) * 1400 = 210 SP = CP - Loss = 1400 - 210 = 1190 Shubham Is 0 a prime number or not? Every Prime number has exactly two factors, 1 and itself, and not divisible by any other number, Using the same logic, 0 is divisible 3 , 4 , 5 , 6 and so on, Such as ( 0 x 3 = 0 , 0 x 4 = 0 .......).... Joy
 
 Now ask question in any of the 1000+ Categories, and get Answers from Tutors and Trainers on UrbanPro.com
 
@@ -8445,8 +8039,7 @@ Related Lessons
 Linear equation worksheet
 1) 6r + 7 = 13 + 7r 2) 13 − 4x = 1 − x3) −7x − 3x + 2 = −8x − 8 4) −8 − x = x − 4x5) −14 + 6b + 7 − 2b = 1 + 5b 6) n + 2 = −14...
 
-Graph of Ellipses and Circle Step by Step: 9x^2 + y^2 + 126x + 2y + 433
-Graph of Ellipses and Circle Step by Step: 9x^2 + y^2 + 126x + 2y + 433
+Graph of Ellipses and Circle Step by Step: 9x^2 + y^2 + 126x + 2y + 433 Graph of Ellipses and Circle Step by Step: 9x^2 + y^2 + 126x + 2y + 433
 
 Rotation of a Shape
 * Rotation is nothing but rotating an object through an angle of 90 degrees, 180 degrees, 270 degrees either clockwise or anticlockwise. * For rotating 90 degrees clockwise and anticlockwise the steps...
@@ -8480,54 +8073,13 @@ The best Tutors for Class 10 Tuition Classes are on UrbanPro
 
 ## Architectural Structures
 
-Description: Moment Capacity, Beam With Dimensions, Self Weight, Simply Supported, Adequate in Bending, Table for Maximum, Ductile Beam Behavior, Required Stirrups, Table for Maximum, Square Column. This is Architectural Structures assignment. Keywords of assignment are given above.
-Showing pages  1  -  2  of  2
-1
-Problems:
-1. Determine the ultimate moment capacity,
-fMn, of a beam with dimensions b = 14 in.,
-deffective = 17.5 in., and h = 20 in., and that has three No. 10 bars (3.81 in.2) of tension-
-reinforcing steel. Fy = 60 ksi, and f’c = 4 ksi.
-fMn = 258.9 k-ft
-2. For the beam of Problem 1 which is simply supported and 32 ft long, and where the loads
-are dead load = 320 lb/ft (not including self weight) and live load = 185 lb/ft, determine if
-the beam is adequate in bending. = 150 lb/ft3.
-Answer: yes (Mu = 131.8 k-ft)
-3. For the beam of Problem 1, check whether the amount of tension steel is within the limits
-for ductile beam behavior. (Refer to the table for maximum
-in Note Set 10.1)
-Partial Answer: yes (As-max = 4.43 in.2)
-4. For the beam of Problem 1 and 2, calculate the shear capacity,
-vVc, and determine if the
-beam will required stirrups.
-2
-cvV
-= 11.6 k)
-5. A reinforced concrete column in a rigid frame has a design compression load of
-Pu = 170 kips, and a design moment of Mu = 34 k-ft. With the interaction diagram
-provided on the next page, determine the amount of reinforcement (number and size of
-bars) required for a 10 in. square column.
-6. A two story, three bay portal frame has lateral loads from wind at each story as shown. All
-columns are W12 x 40’s while all beams are W 18 x 55’s. Using a computer-based structural
-analysis program, determine the shear, bending moment and axial load in each member (V, M
-& P). Identify the column and beam with the critical design values. Submit the model file
-(.mfd) on E-learning, and provide a print of the diagrams.
-Partial Answers: Vmax (2nd windward column, 1st story) = 31.35 kN
-Vmax (1st windward beam, 1st story) = 11.10 kN
-Pmax (1st windward column, 1st story) = 14.89 kN
-Pmax (1st windward beam, 1st story) = 54.19 kN
-Mmax (2nd windward column, 1st story) = 75.76 kN-m
-Mmax (1st windward beam, 1st story) = 60.43 kN-m
-75 kN
-40 kN
-10 m
-10 m
-10 m
-4.5 m
-4.5 m
-W18x55
-W 12x40
-2
+Description: Moment Capacity, Beam With Dimensions, Self Weight, Simply Supported, Adequate in Bending, Table for Maximum, Ductile Beam Behavior, Required Stirrups, Table for Maximum, Square Column. This is Architectural Structures assignment. Keywords of assignment are given above. Showing pages  1  -  2  of  2 1 Problems:
+1. Determine the ultimate moment capacity, fMn, of a beam with dimensions b = 14 in., deffective = 17.5 in., and h = 20 in., and that has three No. 10 bars (3.81 in.2) of tension-reinforcing steel. Fy = 60 ksi, and f’c = 4 ksi. fMn = 258.9 k-ft
+2. For the beam of Problem 1 which is simply supported and 32 ft long, and where the loads are dead load = 320 lb/ft (not including self weight) and live load = 185 lb/ft, determine if the beam is adequate in bending. = 150 lb/ft3. Answer: yes (Mu = 131.8 k-ft)
+3. For the beam of Problem 1, check whether the amount of tension steel is within the limits for ductile beam behavior. (Refer to the table for maximum in Note Set 10.1) Partial Answer: yes (As-max = 4.43 in.2)
+4. For the beam of Problem 1 and 2, calculate the shear capacity, vVc, and determine if the beam will required stirrups. 2 cvV = 11.6 k)
+5. A reinforced concrete column in a rigid frame has a design compression load of Pu = 170 kips, and a design moment of Mu = 34 k-ft. With the interaction diagram provided on the next page, determine the amount of reinforcement (number and size of bars) required for a 10 in. square column.
+6. A two story, three bay portal frame has lateral loads from wind at each story as shown. All columns are W12 x 40’s while all beams are W 18 x 55’s. Using a computer-based structural analysis program, determine the shear, bending moment and axial load in each member (V, M & P). Identify the column and beam with the critical design values. Submit the model file (.mfd) on E-learning, and provide a print of the diagrams. Partial Answers: Vmax (2nd windward column, 1st story) = 31.35 kN Vmax (1st windward beam, 1st story) = 11.10 kN Pmax (1st windward column, 1st story) = 14.89 kN Pmax (1st windward beam, 1st story) = 54.19 kN Mmax (2nd windward column, 1st story) = 75.76 kN-m Mmax (1st windward beam, 1st story) = 60.43 kN-m 75 kN 40 kN 10 m 10 m 10 m 4.5 m 4.5 m W18x55 W 12x40 2
 7. Is the ultimate tensile capacity of 2-#6 grade 40 reinforcing bars greater than that of 1-#8
 <|endoftext|>
 # How do you determine if a set is open or closed examples?
@@ -8636,13 +8188,7 @@ In mathematics, a function is said to be closed if for each , the sublevel set. 
 
 Epigraphs serve to give readers some idea of the themes and subjects that will appear later in your work, while also establishing context for your story.
 <|endoftext|>
-You have new items in your feed. Click to view.
-Q: Determine whether the proportion is true or false. 21/6=7/2
-A: True. This proportion is true since if you simplify the left hand side you will end up with 7/2. For example, divide 21 by 3 and 6 by 3, then you get 7 / 2.
-Question
-Updated 6/30/2014 8:22:42 AM
-Edited by jeifunk [6/30/2014 8:22:41 AM], Confirmed by jeifunk [6/30/2014 8:22:42 AM]
-Rating
+You have new items in your feed. Click to view. Q: Determine whether the proportion is true or false. 21/6=7/2 A: True. This proportion is true since if you simplify the left hand side you will end up with 7/2. For example, divide 21 by 3 and 6 by 3, then you get 7 / 2. Question Updated 6/30/2014 8:22:42 AM Edited by jeifunk [6/30/2014 8:22:41 AM], Confirmed by jeifunk [6/30/2014 8:22:42 AM] Rating
 
 Questions asked by the same visitor
 9^2 - 2 * 3 A. 237 B. 189 C. 147 D. 75
@@ -8759,7 +8305,7 @@ Tipping is an amount of money left for the staff, in addition to paying the bil
 
 David is paying for a meal with lots of friends. They received great service, so he is giving a $20%$20% tip. The meal came to $\$182.30$$182.30. How much will he leave as a tip? Think: I need to work out 20%20% of the total meal charge. 20%20% as a fraction is \frac{20}{100}20100. Do: 20%20% of \182.30$$182.30
 
- $20%$20% of $\$182.30$$182.30 == \frac{20}{100}\times\182.3020100×182.30 20%20% is \frac{20}{100}20100 and of in mathematics means multiplication. == \frac{20\times182.30}{100}20×182.30100 == \36.46$$36.46
+$20%$20% of $\$182.30$$182.30 == \frac{20}{100}\times\182.3020100×182.30 20%20% is \frac{20}{100}20100 and of in mathematics means multiplication. == \frac{20\times182.30}{100}20×182.30100 == \36.46$$36.46
 
 ### Outcomes
 
@@ -8846,8 +8392,7 @@ In phase 5, the combinations have to be arrays of strings, so we need to normali
 ["aaa bb", "cc", "ddddd"],
 )
 
-Finally, in phase 6, after some calculations, the best result pops up:
-    ("aaa", "bb cc", "ddddd")
+Finally, in phase 6, after some calculations, the best result pops up: ("aaa", "bb cc", "ddddd")
 
 As shown in the above phases (or steps), the algorithm does many useless transformations before it gets to the best result. The transformations take time, but they are beautiful. :)
 
@@ -8981,8 +8526,7 @@ Net area:
 
 The design of tension members and their connections is covered by
 
-Section B (Design Requirements), D (Tension Members), and J
-(Connections) of the AISC LRFD Specification, 3rd Edition.
+Section B (Design Requirements), D (Tension Members), and J (Connections) of the AISC LRFD Specification, 3rd Edition.
 
 DESIGN STRENGTH
 
@@ -8990,15 +8534,13 @@ Excessive deformation (yielding under gravity loads)
 
 Fracture
 
-limiting stresses on the gross section to less than the yield stress.
-For yielding on the gross section, the nominal strength is:
+limiting stresses on the gross section to less than the yield stress. For yielding on the gross section, the nominal strength is:
 
 Pn = Fy Ag
 
 Fracture is avoided by limiting stresses on the net section to less
 
-than the ultimate tensile strength. For fracture on the net section,
-the nominal strength is:
+than the ultimate tensile strength. For fracture on the net section, the nominal strength is:
 
 Pn = Fu An
 
@@ -9014,10 +8556,7 @@ strengths:
 
 is taken as the design strength.
 
-Consider the example from the text that is reproduced below. The
-of 35 and 15 kips, respectively. Steel is A36. Bolts are 0.875-inch
-in diameter. Assume that the effective net area is 85% of the
-computed net area.
+Consider the example from the text that is reproduced below. The of 35 and 15 kips, respectively. Steel is A36. Bolts are 0.875-inch in diameter. Assume that the effective net area is 85% of the computed net area.
 
 8/21/2002 9:13 AM 4
 CIE 428 Module B Instructor: Andrew Whittaker
@@ -9026,9 +8565,7 @@ NET AREA
 
 The performance of a tension member is often governed by the
 
-response of its connections. The LRFD Specification introduces a
-measure of connection performance known as joint efficiency,
-which is a function of
+response of its connections. The LRFD Specification introduces a measure of connection performance known as joint efficiency, which is a function of
 
 Material properties (ductility)
 
@@ -9057,23 +8594,18 @@ L
 
 and x is the distance from the plane of the connection to the
 
-centroid of the connected member and L is the length of the
-connection in the direction of the load. Figures from the text are
-reproduced below to illustrate these definitions.
+centroid of the connected member and L is the length of the connection in the direction of the load. Figures from the text are reproduced below to illustrate these definitions.
 
 8/21/2002 9:13 AM 6
 CIE 428 Module B Instructor: Andrew Whittaker
 
 For welded connections, the commentary to the LRFD
 
-Specification (Section B.3) gives values for U that can be used in
-lieu of detailed calculation. Different values are given depending
-on whether there are more or less than two fasteners per line in the
+Specification (Section B.3) gives values for U that can be used in lieu of detailed calculation. Different values are given depending on whether there are more or less than two fasteners per line in the
 
 1. For W, M, and S shapes that have a width-to-depth ratio of
 
-0.67 or more and are connected through the flanges with at
-least three fasteners per line in the direction of the applied
+0.67 or more and are connected through the flanges with at least three fasteners per line in the direction of the applied
 
 2. For other shapes with at least three fasteners per line, U =
 
@@ -9089,16 +8621,12 @@ CIE 428 Module B Instructor: Andrew Whittaker
 
 2. For all other shapes, U = 0.85.
 
-The figure below from the textbook illustrates the calculation for
-bolted connections.
+The figure below from the textbook illustrates the calculation for bolted connections.
 
 8/21/2002 9:13 AM 8
 CIE 428 Module B Instructor: Andrew Whittaker
 
-The effective net area will only be less than the net area if some
-elements of the cross-section are not connected. For tension
-members such as single plates and bars connected by longitudinal
-fillet welds,
+The effective net area will only be less than the net area if some elements of the cross-section are not connected. For tension members such as single plates and bars connected by longitudinal fillet welds,
 
 the LRFD Specification writes that Ae = UAg , where U = 1.0, 0.87,
 
@@ -9106,13 +8634,11 @@ and 0.75 for l 2 w, 1.5w l 2 w, w l 1.5w, respectively.
 
 For transverse welds, the LRFD Specification writes that the
 
-effective net area is equal to the area of the connected element of
-the cross section.
+effective net area is equal to the area of the connected element of the cross section.
 
 Calculations for effective net area are presented in the two
 
-examples from the textbook that are reproduced on the following
-two pages.
+examples from the textbook that are reproduced on the following two pages.
 
 Bolted connection
 
@@ -9147,15 +8673,11 @@ CIE 428 Module B Instructor: Andrew Whittaker
 
 Consider part (c) of the figure above. One cross-section to be
 
-considered for calculation of the effective net area is shown in red;
-another is given by line abcd. For fracture plane abcd, the equation
-f=P/A does not apply because stresses on bc are a combination of
-normal and shearing stresses.
+considered for calculation of the effective net area is shown in red; another is given by line abcd. For fracture plane abcd, the equation f=P/A does not apply because stresses on bc are a combination of normal and shearing stresses.
 
 For calculation of the effective net area, the Section B2 of the
 
-LRFD Specification makes use of the product of the plate
-thickness and the net width. The net width is calculated as
+LRFD Specification makes use of the product of the plate thickness and the net width. The net width is calculated as
 
 s2
 wn = wg d +
@@ -9177,15 +8699,13 @@ of an angle?
 
 The angle is first unfolded along the middle surface.
 
-The gross width is the sum of the leg lengths minus the
-thickness.
+The gross width is the sum of the leg lengths minus the thickness.
 
 Gage line crossing the heel of the angle must be reduced
 
 by the thickness of the angle.
 
-Consider the angle connection below. The holes are for 0.875-inch
-diameter bolts. Steel is A36.
+Consider the angle connection below. The holes are for 0.875-inch diameter bolts. Steel is A36.
 
 Because both legs of the angle are connected, what is the
 
@@ -9203,12 +8723,9 @@ BLOCK SHEAR
 
 Block shear is an important consideration in the design of steel
 
-connections. Consider the figure below that shows the connection
-of a single-angle tension member. The block is shown shaded.
+connections. Consider the figure below that shows the connection of a single-angle tension member. The block is shown shaded.
 
-In this example, the block will fail in shear along ab and tension on
-bc. The LRFD procedure is based on one of the two failure
-surfaces yielding and the other fracturing.
+In this example, the block will fail in shear along ab and tension on bc. The LRFD procedure is based on one of the two failure surfaces yielding and the other fracturing.
 
 Fracture on the shear surface is accompanied by yielding
 
@@ -9225,16 +8742,11 @@ CIE 428 Module B Instructor: Andrew Whittaker
 
 The nominal strength in tension is Fu Ant for fracture and Fy Agt
 
-for yielding where the second subscript t denotes area on the
-tension surface (bc in the figure above). The yield and ultimate
-stresses in shear are taken as 60% of the values in tension. The
-LRFD Specification considers two failure modes:
+for yielding where the second subscript t denotes area on the tension surface (bc in the figure above). The yield and ultimate stresses in shear are taken as 60% of the values in tension. The LRFD Specification considers two failure modes:
 
 Rn = 0.75[0.6 Fu Anv + 0.6 Fy Agt ]
 
-Because the limit state is fracture, the equation with the larger of
-the two fracture values controls. Consider the single angle in
-tension shown below.
+Because the limit state is fracture, the equation with the larger of the two fracture values controls. Consider the single angle in tension shown below.
 
 What are the shear areas?
 
@@ -9265,9 +8777,7 @@ values of U are generally used for preliminary design.
 
 Detailing of connections is a critical part of structural steel design.
 
-Connections to angles are generally problematic if there are two
-lines of bolts. Consider the figure below that provides some
-guidance on sizing angles and bolts.
+Connections to angles are generally problematic if there are two lines of bolts. Consider the figure below that provides some guidance on sizing angles and bolts.
 
 Gage distance g1 applies when there is one line of bolts
 
@@ -9305,10 +8815,7 @@ PIN-CONNECTED MEMBERS
 
 Pinned connections transmit no moment (ideally) and often utilize
 
-components machined to tight tolerances (plus, minus 0.001). The
-figure below from the textbook shows failure modes for pin-
-connected members and each failure mode must be checked for
-design.
+components machined to tight tolerances (plus, minus 0.001). The figure below from the textbook shows failure modes for pin-connected members and each failure mode must be checked for design.
 
 t Pn = 0.75(2tbeff Fu ) , where beff = 2t + 0.63 b
 
@@ -9447,38 +8954,22 @@ Be the first to comment!
 
 ## Next similar math problems:
 
-1. Annular area
-The square with side a = 1 is inscribed and circumscribed by circles. Find the annular area.
-2. Company logo
-The company logo consists of a blue circle with a radius of 4 cm, which is an inscribed white square. What is the area of the blue part of the logo?
-3. The trapezium
-The trapezium is formed by cutting the top of the right-angled isosceles triangle. The base of the trapezium is 10 cm and the top is 5 cm. Find the area of trapezium.
-4. Squares above sides
-Two squares are constructed on two sides of the ABC triangle. The square area above the BC side is 25 cm2. The height vc to the side AB is 3 cm long. The heel P of height vc divides the AB side in a 2: 1 ratio. The AC side is longer than the BC side. Calc
-5. The sides 2
-The sides of a trapezoid are in the ratio 2:5:8:5. The trapezoid’s area is 245. Find the height and the perimeter of the trapezoid.
-6. Area of a rectangle
-Calculate the area of a rectangle with a diagonal of u = 12.5cm and a width of b = 3.5cm. Use the Pythagorean theorem.
-7. Ratio of sides
-Calculate the area of a circle that has the same circumference as the circumference of the rectangle inscribed with a circle with a radius of r 9 cm so that its sides are in ratio 2 to 7.
-8. Trapezoid MO
-The rectangular trapezoid ABCD with right angle at point B, |AC| = 12, |CD| = 8, diagonals are perpendicular to each other. Calculate the perimeter and area of the trapezoid.
-9. Rectangle
-In rectangle with sides, 6 and 3 mark the diagonal. What is the probability that a randomly selected point within the rectangle is closer to the diagonal than to any side of the rectangle?
-10. Eq triangle minus arcs
-In an equilateral triangle with a 2cm side, the arcs of three circles are drawn from the centers at the vertices and radii 1cm. Calculate the content of the shaded part - a formation that makes up the difference between the triangle area and circular cuts
-11. Rectangle
-There is a rectangle with a length of 12 cm and a diagonal 8 cm longer than the width. Calculate the area of rectangle.
-12. Rectangular field
-A rectangular field has a diagonal of length 169m. If the length and width are in the ratio 12:5. Find the dimensions of the field, the perimeter of the field and the area of the field.
-13. Circular railway
-The railway is to interconnect in a circular arc the points A, B, and C, whose distances are | AB | = 30 km, AC = 95 km, BC | = 70 km. How long will the track from A to C?
-14. 30-gon
-At a regular 30-gon the radius of the inscribed circle is 15cm. Find the "a" side size, circle radius "R", circumference, and content area.
-15. Trapezoid MO-5-Z8
-ABCD is a trapezoid that lime segment CE divided into a triangle and parallelogram as shown. Point F is the midpoint of CE, DF line passes through the center of the segment BE and the area of the triangle CDE is 3 cm2. Determine the area of the trapezoid
-16. Quarter circle
-What is the radius of a circle inscribed in the quarter circle with a radius of 100 cm?
+1. Annular area The square with side a = 1 is inscribed and circumscribed by circles. Find the annular area.
+2. Company logo The company logo consists of a blue circle with a radius of 4 cm, which is an inscribed white square. What is the area of the blue part of the logo?
+3. The trapezium The trapezium is formed by cutting the top of the right-angled isosceles triangle. The base of the trapezium is 10 cm and the top is 5 cm. Find the area of trapezium.
+4. Squares above sides Two squares are constructed on two sides of the ABC triangle. The square area above the BC side is 25 cm2. The height vc to the side AB is 3 cm long. The heel P of height vc divides the AB side in a 2: 1 ratio. The AC side is longer than the BC side. Calc
+5. The sides 2 The sides of a trapezoid are in the ratio 2:5:8:5. The trapezoid’s area is 245. Find the height and the perimeter of the trapezoid.
+6. Area of a rectangle Calculate the area of a rectangle with a diagonal of u = 12.5cm and a width of b = 3.5cm. Use the Pythagorean theorem.
+7. Ratio of sides Calculate the area of a circle that has the same circumference as the circumference of the rectangle inscribed with a circle with a radius of r 9 cm so that its sides are in ratio 2 to 7.
+8. Trapezoid MO The rectangular trapezoid ABCD with right angle at point B, |AC| = 12, |CD| = 8, diagonals are perpendicular to each other. Calculate the perimeter and area of the trapezoid.
+9. Rectangle In rectangle with sides, 6 and 3 mark the diagonal. What is the probability that a randomly selected point within the rectangle is closer to the diagonal than to any side of the rectangle?
+10. Eq triangle minus arcs In an equilateral triangle with a 2cm side, the arcs of three circles are drawn from the centers at the vertices and radii 1cm. Calculate the content of the shaded part - a formation that makes up the difference between the triangle area and circular cuts
+11. Rectangle There is a rectangle with a length of 12 cm and a diagonal 8 cm longer than the width. Calculate the area of rectangle.
+12. Rectangular field A rectangular field has a diagonal of length 169m. If the length and width are in the ratio 12:5. Find the dimensions of the field, the perimeter of the field and the area of the field.
+13. Circular railway The railway is to interconnect in a circular arc the points A, B, and C, whose distances are | AB | = 30 km, AC = 95 km, BC | = 70 km. How long will the track from A to C?
+14. 30-gon At a regular 30-gon the radius of the inscribed circle is 15cm. Find the "a" side size, circle radius "R", circumference, and content area.
+15. Trapezoid MO-5-Z8 ABCD is a trapezoid that lime segment CE divided into a triangle and parallelogram as shown. Point F is the midpoint of CE, DF line passes through the center of the segment BE and the area of the triangle CDE is 3 cm2. Determine the area of the trapezoid
+16. Quarter circle What is the radius of a circle inscribed in the quarter circle with a radius of 100 cm?
 <|endoftext|>
 Switch to full style
 Questions and answers on how to convert things from one unit or system to another
@@ -9532,8 +9023,7 @@ Note that methane is a stronger greenhouse gas than CO2 (by 21X) so it is better
 
 Sun Aug 26, 2007 5:14 am
 
-however i need to work out the CO2 output per unit mass and volume,
-the units would be kj/kg and kj/m3,correct?
+however i need to work out the CO2 output per unit mass and volume, the units would be kj/kg and kj/m3,correct?
 
 the CO2 energy output per mass....
 -802.34 kj/mol divided by 12 g/mol equals 66860 kj/kg
@@ -9600,10 +9090,7 @@ Jill Tulane University ‘16, Course Hero Intern
 
 Determine $x^2+y^2+z^2+w^2$ if
 
-$\frac{x^2}{2^2-1}+\frac{y^2}{2^2-3^2}+\frac{z^2}{2^2-5^2}+\frac{w^2}{2^2-7^2}=1$
-$\frac{x^2}{4^2-1}+\frac{y^2}{4^2-3^2}+\frac{z^2}{4^2-5^2}+\frac{w^2}{4^2-7^2}=1$
-$\frac{x^2}{6^2-1}+\frac{y^2}{6^2-3^2}+\frac{z^2}{6^2-5^2}+\frac{w^2}{6^2-7^2}=1$
-$\frac{x^2}{8^2-1}+\frac{y^2}{8^2-3^2}+\frac{z^2}{8^2-5^2}+\frac{w^2}{8^2-7^2}=1$
+$\frac{x^2}{2^2-1}+\frac{y^2}{2^2-3^2}+\frac{z^2}{2^2-5^2}+\frac{w^2}{2^2-7^2}=1$ $\frac{x^2}{4^2-1}+\frac{y^2}{4^2-3^2}+\frac{z^2}{4^2-5^2}+\frac{w^2}{4^2-7^2}=1$ $\frac{x^2}{6^2-1}+\frac{y^2}{6^2-3^2}+\frac{z^2}{6^2-5^2}+\frac{w^2}{6^2-7^2}=1$ $\frac{x^2}{8^2-1}+\frac{y^2}{8^2-3^2}+\frac{z^2}{8^2-5^2}+\frac{w^2}{8^2-7^2}=1$
 
 ## Solution 1
 
@@ -9695,8 +9182,7 @@ The OEIS is supported by the many generous donors to the OEIS Foundation.
  0, 12, 64, 156, 288, 460, 672, 924, 1216, 1548, 1920, 2332, 2784, 3276, 3808, 4380, 4992, 5644, 6336, 7068, 7840, 8652, 9504, 10396, 11328, 12300, 13312, 14364, 15456, 16588, 17760, 18972, 20224, 21516, 22848, 24220, 25632, 27084, 28576, 30108, 31680 (list; graph; refs; listen; history; text; internal format)
  OFFSET 0,2 COMMENTS Even 12-gonal numbers. Bisection of A051624. LINKS Harvey P. Dale, Table of n, a(n) for n = 0..1000 Index entries for linear recurrences with constant coefficients, signature (3,-3,1). FORMULA a(n) = 4*A147874(n+1). a(n) = 4*n*A016885(n-1), n >= 1. MATHEMATICA PolygonalNumber[12, 2*Range[0, 40]] (* Requires Mathematica version 10 or later *) (* Harvey P. Dale, Jan 02 2017 *) PROG (PARI) a(n)=4*n*(5*n-2) \\ Charles R Greathouse IV, Jun 17 2017 CROSSREFS Cf. A016885, A051624, A147874. Sequence in context: A008425 A154507 A105916 * A258617 A307061 A074359 Adjacent sequences: A193869 A193870 A193871 * A193873 A193874 A193875 KEYWORD nonn,easy AUTHOR Omar E. Pol, Aug 19 2011 STATUS approved
 
-Contribute new seq. or comment | Format | Style Sheet | Transforms | Superseeker | Recents
-The OEIS Community | Maintained by The OEIS Foundation Inc.
+Contribute new seq. or comment | Format | Style Sheet | Transforms | Superseeker | Recents The OEIS Community | Maintained by The OEIS Foundation Inc.
 
 Last modified December 4 16:41 EST 2022. Contains 358563 sequences. (Running on oeis4.)
 <|endoftext|>
@@ -9720,9 +9206,7 @@ answer Dec 19, 2014
 
 Similar Puzzles
 
-The rate of autometres in Baroda are given below
-For first 2 km Rs 25/- is fixed and every next km Rs 8/- per km.
-What will be the total length of journey for which average is Rs 10/- per km ?
+The rate of autometres in Baroda are given below For first 2 km Rs 25/- is fixed and every next km Rs 8/- per km. What will be the total length of journey for which average is Rs 10/- per km ?
 <|endoftext|>
 Find the Missing Number in the Given Table
 
@@ -9935,10 +9419,7 @@ In the class this convolution problem actually came before we formally covered L
 
 ### rude man
 
-I just noticed you meant the lower limit of integration to be 0. It should be -∞. (BTW the upper limit should also be ∞. You can make the upper limit t in this case, it makes no difference here). Otherwise, good.
-Yes, it clarifies the next step.
-Yes I can. I goofed!
-I should have said "graph U(T) and U[-(T-t)] vs. T".
+I just noticed you meant the lower limit of integration to be 0. It should be -∞. (BTW the upper limit should also be ∞. You can make the upper limit t in this case, it makes no difference here). Otherwise, good. Yes, it clarifies the next step. Yes I can. I goofed! I should have said "graph U(T) and U[-(T-t)] vs. T".
 
 Can you graph U(x) vs. x?
 U(x - a) vs. x?
@@ -10094,10 +9575,7 @@ The previously mentioned test is valid for all regular years, but to establish w
 
 Why is there a leap year, in which there is a month of February with an extra day every four years?
 
-• The Earth requires 365 and a quarter days to complete one orbit around the sun.
-• The quarter is excluded when a regular year is calculated as 365 days alone.
-• These quarter days are added every four years by adding four quarters together (1/4+1/4+1/4+1/4=1) to make a full extra day.
-• For the leap year, this extra day is added. As a result, a leap year has 366 (365 + 1 =366) days.
+• The Earth requires 365 and a quarter days to complete one orbit around the sun. • The quarter is excluded when a regular year is calculated as 365 days alone. • These quarter days are added every four years by adding four quarters together (1/4+1/4+1/4+1/4=1) to make a full extra day. • For the leap year, this extra day is added. As a result, a leap year has 366 (365 + 1 =366) days.
 
 ## Summary
 
@@ -10154,12 +9632,7 @@ Hava Ke Paro Me
 
 Solution:
 
-Fraction of pole in the ground = 1/2
-Fraction of pole covered by water = 1/3
-Fraction of pole in the ground and covered by water = 1/2 + 1/3 = (3 + 2)/6 = 5/6
-Fraction of pole out of water = 1 - 5/6 = 1/6
-Thus, one-sixth of the pole (out of water) is 8 ft.
-So, total length of pole = 48 ft.
+Fraction of pole in the ground = 1/2 Fraction of pole covered by water = 1/3 Fraction of pole in the ground and covered by water = 1/2 + 1/3 = (3 + 2)/6 = 5/6 Fraction of pole out of water = 1 - 5/6 = 1/6 Thus, one-sixth of the pole (out of water) is 8 ft. So, total length of pole = 48 ft.
 
 It may be noted that:
 Length of pole in the ground = 48/2 = 24 ft.
@@ -10232,18 +9705,12 @@ Looking for a way to get your child engaged with math? There are many free, fun 
 ### Huntington Learning
 
 • What Huntington Learning offers:
-• Online and in-center tutoring
-• One on one tutoring
-• Every Huntington tutor is certified and trained extensively on the most effective teaching methods
-In-Center and Online
+• Online and in-center tutoring • One on one tutoring • Every Huntington tutor is certified and trained extensively on the most effective teaching methods In-Center and Online
 
 ### K12
 
 • What K12 offers:
-• Online tutoring
-• Has a strong and effective partnership with public and private schools
-• AdvancED-accredited corporation meeting the highest standards of educational management
-Online Only
+• Online tutoring • Has a strong and effective partnership with public and private schools • AdvancED-accredited corporation meeting the highest standards of educational management Online Only
 
 ### Kaplan Kids
 
@@ -10519,78 +9986,12 @@ The answer in brief is B. 3.1172% compounded monthly.
 
 Another concern on Mathematics
 
-Mathematics, 21.06.2019 19:00
-The lifetime of a certain type of auto tire (in hundreds of miles) is normally dispersed with median 37 and standard deviation 7 . Discover the percentile corresponding to p = 72 % the the tire lifetimes.
-Mathematics, 21.06.2019 19:50
-What is the systems to the equation below? 3/x-2+6=square source x-2 +8
-Mathematics, 21.06.2019 21:30
-Extra points! discover the absent dimension! need asap
-Mathematics, 22.06.2019 00:30
-Each work jake donates money to the global.
-The to save account giving which of these APRs and compounding periodsoffers the ideal APY?...
-Questions
-Mathematics, 29.06.2019 00:00
-The graphs below have the exact same shape. What is the equation of the blue graph....
-History, 29.06.2019 00:00
-Why walk the europeans seek lands in africa...
-English, 29.06.2019 00:00
-Agroup of world get together and also start v a list of questions around a certain topic. Every individual safety a minute or two cost-free writing about o...
-Mathematics, 29.06.2019 00:00
-If 2 is added to the square of one integer, the result is 7 less than 10 times the integer. Discover the integer(s). (enter your answers together a comma-separa...
-History, 29.06.2019 00:00
-What does a reference allude provide? inspect all the apply.
-English, 29.06.2019 00:00
-Who wrote the an initial book of take care of potter...
-Mathematics, 29.06.2019 00:00
-If 5 time the square the an essence is included to 3 time the integer, the result is 2. Discover the integer. (simplify her answer completely.)...
-Mathematics, 29.06.2019 00:00
-The length of the base and the elevation of a triangle space numerically equal. Their sum is 6 less than the number of units in the area the the triangle. F...
-Mathematics, 29.06.2019 00:00
-Complete the point slope equation of the line through (3,6) (5,-8)...
-Mathematics, 29.06.2019 00:00
-You room paid \$25 per hour. You occupational 7 hrs a day. You work 5 days a week. How much is your full pay each week?...
-Mathematics, 29.06.2019 00:00
-What is the factorization of the polynomial listed below 2x^2+28x+98 a. (x+7)(x+2) b. 2(x+7)(x+7) c. (x+7)(x+14) d. (2x+7)(x+7)...
-English, 29.06.2019 00:00
-Read this review of information found in two different sources. The expedition of mars by humans is possible if safe and efficient technology is crea...
-History, 29.06.2019 00:00
-What was the civilization news on might 5,1949...
-Mathematics, 29.06.2019 00:00
-Charlie measure up his room and found that it was 10 1/2 feet in length and 7 1/4 feet wide. His brother"s room has the very same width, but its size is 4/...
-Mathematics, 29.06.2019 00:00
-Arectangle has a length of 6 inches and a broad of x inches. The worth of the perimeter that the rectangle is equal to the worth of the area of the rect...
-Chemistry, 29.06.2019 00:00
-What kind of link is existing in hcl...
-Mathematics, 29.06.2019 00:00
-In 1917 the expense of a first-class postage stamp was 3¢. In 1974 the price for a first-class postage rubber stamp was 10¢. What is the percent of rise in t...
-Mathematics, 29.06.2019 00:00
-Arrange the fountain in order, beginning with the smallest. 9/7,2/9,2/7,2/3...
-History, 29.06.2019 00:00
-Who painted scene of the american landscape...
-Mathematics, 29.06.2019 00:00
-Aline passes through the point (8,7) and also has a slope of an adverse 3/4 create an equation in slope-intercept form for this line....
-More questions: MathematicsAnother questions
-See outcomes (0)
-questioning an expert a question
-Email
-Too brief question
-Next
-Email
-You space registered.Access to your account will be opened after verification and also publication that the question.
-Next
-Email
-OkClose
-Email
-Question
-Pick a subject
-Question sent out to expert. You will receive response to the email.
+Mathematics, 21.06.2019 19:00 The lifetime of a certain type of auto tire (in hundreds of miles) is normally dispersed with median 37 and standard deviation 7 . Discover the percentile corresponding to p = 72 % the the tire lifetimes. Mathematics, 21.06.2019 19:50 What is the systems to the equation below? 3/x-2+6=square source x-2 +8 Mathematics, 21.06.2019 21:30 Extra points! discover the absent dimension! need asap Mathematics, 22.06.2019 00:30 Each work jake donates money to the global. The to save account giving which of these APRs and compounding periodsoffers the ideal APY?... Questions Mathematics, 29.06.2019 00:00 The graphs below have the exact same shape. What is the equation of the blue graph.... History, 29.06.2019 00:00 Why walk the europeans seek lands in africa... English, 29.06.2019 00:00 Agroup of world get together and also start v a list of questions around a certain topic. Every individual safety a minute or two cost-free writing about o... Mathematics, 29.06.2019 00:00 If 2 is added to the square of one integer, the result is 7 less than 10 times the integer. Discover the integer(s). (enter your answers together a comma-separa... History, 29.06.2019 00:00 What does a reference allude provide? inspect all the apply. English, 29.06.2019 00:00 Who wrote the an initial book of take care of potter... Mathematics, 29.06.2019 00:00 If 5 time the square the an essence is included to 3 time the integer, the result is 2. Discover the integer. (simplify her answer completely.)... Mathematics, 29.06.2019 00:00 The length of the base and the elevation of a triangle space numerically equal. Their sum is 6 less than the number of units in the area the the triangle. F... Mathematics, 29.06.2019 00:00 Complete the point slope equation of the line through (3,6) (5,-8)... Mathematics, 29.06.2019 00:00 You room paid \$25 per hour. You occupational 7 hrs a day. You work 5 days a week. How much is your full pay each week?... Mathematics, 29.06.2019 00:00 What is the factorization of the polynomial listed below 2x^2+28x+98 a. (x+7)(x+2) b. 2(x+7)(x+7) c. (x+7)(x+14) d. (2x+7)(x+7)... English, 29.06.2019 00:00 Read this review of information found in two different sources. The expedition of mars by humans is possible if safe and efficient technology is crea... History, 29.06.2019 00:00 What was the civilization news on might 5,1949... Mathematics, 29.06.2019 00:00 Charlie measure up his room and found that it was 10 1/2 feet in length and 7 1/4 feet wide. His brother"s room has the very same width, but its size is 4/... Mathematics, 29.06.2019 00:00 Arectangle has a length of 6 inches and a broad of x inches. The worth of the perimeter that the rectangle is equal to the worth of the area of the rect... Chemistry, 29.06.2019 00:00 What kind of link is existing in hcl... Mathematics, 29.06.2019 00:00 In 1917 the expense of a first-class postage stamp was 3¢. In 1974 the price for a first-class postage rubber stamp was 10¢. What is the percent of rise in t... Mathematics, 29.06.2019 00:00 Arrange the fountain in order, beginning with the smallest. 9/7,2/9,2/7,2/3... History, 29.06.2019 00:00 Who painted scene of the american landscape... Mathematics, 29.06.2019 00:00 Aline passes through the point (8,7) and also has a slope of an adverse 3/4 create an equation in slope-intercept form for this line.... More questions: MathematicsAnother questions See outcomes (0) questioning an expert a question Email Too brief question Next Email You space registered.Access to your account will be opened after verification and also publication that the question. Next Email OkClose Email Question Pick a subject Question sent out to expert. You will receive response to the email.
 
 See more: What Does A Diagonal Line Look Like ? What Does Diagonal Lines Look Like
 
-OK
-Cancel anytime.
-No commitments. Publication anytime. All pricing is in united state dollars (USD). The subscriptoin renews automaticaly until you cancel. For much more information review our regards to use & Privacy plan
-Instant accessibility to the answer in ours app
+OK Cancel anytime.
+No commitments. Publication anytime. All pricing is in united state dollars (USD). The subscriptoin renews automaticaly until you cancel. For much more information review our regards to use & Privacy plan Instant accessibility to the answer in ours app
 <|endoftext|>
 # Project #76929 - Help
 
@@ -11013,30 +10414,15 @@ Applying DeMorgan's theorem and the distribution law:
 
 • Bubble pushing is a technique to apply De Morgan's theorem directly to the logic diagram.
 1. Change the logic gate (AND to OR and OR to AND).
-2. Add bubbles to the inputs and outputs where there were none, and remove the original bubbles.
-• Logic gates can be De Morganized so that bubbles appear on inputs or outputs in order to satisfy signal conditions rather than specific logic functions. An active-low signal should be connected to a bubble on the input of a logic gate.
+2. Add bubbles to the inputs and outputs where there were none, and remove the original bubbles. • Logic gates can be De Morganized so that bubbles appear on inputs or outputs in order to satisfy signal conditions rather than specific logic functions. An active-low signal should be connected to a bubble on the input of a logic gate.
 
 # The Universal Capability of NAND and NOR Gates
 
-• NAND and NOR gates are universal logic gates.
-• The AND, Or, Nor and Inverter functions can all be performed using only NAND gates.
-• The AND, OR, NAND and Inverter functions can all be performed using only NOR gates.
-• An inverter can be made from a NAND or a NOR by connecting all inputs of the gate together.
-• If the output of a NAND gate is inverted, it becomes an AND function.
-• If the output of a NOR gate is inverted, it becomes an OR function.
-• If the inputs to a NAND gate are inverted, the gate becomes an OR function.
-• If the inputs to a NOR gate are inverted, the gate becomes an AND function.
-• When NAND gates are used to make the OR function and the output is inverted, the function becomes NOR.
-• When NOR gates are used to jake the AND function and the output is inverted, the function becomes NAND.
+• NAND and NOR gates are universal logic gates. • The AND, Or, Nor and Inverter functions can all be performed using only NAND gates. • The AND, OR, NAND and Inverter functions can all be performed using only NOR gates. • An inverter can be made from a NAND or a NOR by connecting all inputs of the gate together. • If the output of a NAND gate is inverted, it becomes an AND function. • If the output of a NOR gate is inverted, it becomes an OR function. • If the inputs to a NAND gate are inverted, the gate becomes an OR function. • If the inputs to a NOR gate are inverted, the gate becomes an AND function. • When NAND gates are used to make the OR function and the output is inverted, the function becomes NOR. • When NOR gates are used to jake the AND function and the output is inverted, the function becomes NAND.
 
 # AND-OR-Invert Gates for Implementing Sum-of-Products Expressions
 
-• Most Boolean reductions result in a Product-of-Sums (POS) expression or a Sum-of-Products (SOP) expression.
-• The Sum-of-Products means the variables are ANDed to form a term and the terms are ORed. X = AB + CD.
-• The Product-of-Sums means the variables are ORed to form a term and the terms are ANDed. X = (A + B)(C + D)
-• AND-OR-Inverter gate combinations (AOI) are available in standard ICs and can be used to implement SOP expressions.
-• The 74LS54 is a commonly used AOI.
-• Programmable Logic Devices (PLDs) are available for larger and more complex functions than can be accomplished with an AOI.
+• Most Boolean reductions result in a Product-of-Sums (POS) expression or a Sum-of-Products (SOP) expression. • The Sum-of-Products means the variables are ANDed to form a term and the terms are ORed. X = AB + CD. • The Product-of-Sums means the variables are ORed to form a term and the terms are ANDed. X = (A + B)(C + D) • AND-OR-Inverter gate combinations (AOI) are available in standard ICs and can be used to implement SOP expressions. • The 74LS54 is a commonly used AOI. • Programmable Logic Devices (PLDs) are available for larger and more complex functions than can be accomplished with an AOI.
 
 # Karnaugh Mapping
 
@@ -11064,8 +10450,7 @@ A lot of the time with vector calculus identities, something that seems magical 
 
 ### Gentle introduction to discrete vector field [closed]
 
-I am looking for a gentle introduction to discrete vector field. Thanks in advance.
-26 views
+I am looking for a gentle introduction to discrete vector field. Thanks in advance. 26 views
 
 ### Vectors and Planes
 
@@ -11086,8 +10471,7 @@ The rotation matrix $$\begin{bmatrix} \cos\theta & -\sin \theta\\ \sin\theta & \
 
 ### Is this statement about vectors true?
 
-If vectors $A$ and $B$ are parallel, then, $|A-B| = |A| - |B|$ Is the above statement true?
-822 views
+If vectors $A$ and $B$ are parallel, then, $|A-B| = |A| - |B|$ Is the above statement true? 822 views
 
 ### Collinearity of three points of vectors
 
@@ -11125,8 +10509,7 @@ The OEIS Foundation is supported by donations from users of the OEIS and by a gr
  0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 41, 43, 44, 48, 51, 54, 55, 56, 58, 61, 62, 63, 64, 65, 66, 67, 69, 71, 76, 78, 79, 84, 87, 88, 89, 90, 92 (list; graph; refs; listen; history; text; internal format)
  OFFSET 1,3 COMMENTS 40 is the first value not in the sequence. LINKS Robert Price, Table of n, a(n) for n = 1..3092 Eric Weisstein's World of Mathematics, Prime-Generating Polynomials EXAMPLE 4 is in this sequence since 42*4^3 + 270*4^2 - 26436*4 + 250703 = 151967, which is prime. MATHEMATICA Select[Range[0, 100], PrimeQ[42#^3 + 270#^2 - 26436# + 250703] &] PROG (PARI) is(n)=isprime(42*n^3+270*n^2-26436*n+250703) \\ Charles R Greathouse IV, Feb 17 2017 CROSSREFS Cf. A050265-A050268, A005846, A007641, A007635, A048988, A256585, A271980, A272074, A272075, A272160, A271144. Sequence in context: A267069 A083243 A002837 * A056561 A321993 A236674 Adjacent sequences:  A271140 A271141 A271142 * A271144 A271145 A271146 KEYWORD nonn AUTHOR Robert Price, Apr 23 2016 STATUS approved
 
-Contribute new seq. or comment | Format | Style Sheet | Transforms | Superseeker | Recent
-The OEIS Community | Maintained by The OEIS Foundation Inc.
+Contribute new seq. or comment | Format | Style Sheet | Transforms | Superseeker | Recent The OEIS Community | Maintained by The OEIS Foundation Inc.
 
 Last modified April 14 20:23 EDT 2021. Contains 342962 sequences. (Running on oeis4.)
 <|endoftext|>
@@ -11149,21 +10532,7 @@ Well, I think this is false. Start with a family of $2^{2^{\aleph_0}}$ mutually 
 
 #### ## Actuarial Models II This is the page where I post material related to the ACSC/STAT 4703 course I am teaching in FALL 2018.
 
-• Office hours: Monday 10:30-11:30, Tuesday 13:00-14:00, Thursday 13:00-14:00
-• Office: 102 Chase building
-• If you want to come to my office at a different time please email me:tkenney@mathstat.dal.ca
-• Midterm Exam: Thursday 18th October, in class.
-• Here are some practice questions for the Midterm exam. Here are the model solutions.
-• Here is the formula sheet for the midterm exam.
-• Textbook: Loss Models: From Data to Decisions (Fourth Edition) by S. A. Klugman, H. J. Panjer and G. E. Wilmot, published by Wiley, 2012
-• and Introduction to Ratemaking and Loss Reserving for Property and Casualty Insurance (Fourth Edition), 2015, by Brown and Lennox
-• STAM-22-18.
-• STAM-23-18.
-• STAM-24-18.
-• STAM-25-18.
-• STAM-26-18.
-• Final Exam: Friday 7th December 12:00-15:00 Chase 319.
-• Here are some Practice questions and model solutions. Here is the formula sheet for the final. You will also be provided with any necessary tables. No notes are permitted in the examination. Scientific calculators are permitted, but not graphical calculators.
+• Office hours: Monday 10:30-11:30, Tuesday 13:00-14:00, Thursday 13:00-14:00 • Office: 102 Chase building • If you want to come to my office at a different time please email me:tkenney@mathstat.dal.ca • Midterm Exam: Thursday 18th October, in class. • Here are some practice questions for the Midterm exam. Here are the model solutions. • Here is the formula sheet for the midterm exam. • Textbook: Loss Models: From Data to Decisions (Fourth Edition) by S. A. Klugman, H. J. Panjer and G. E. Wilmot, published by Wiley, 2012 • and Introduction to Ratemaking and Loss Reserving for Property and Casualty Insurance (Fourth Edition), 2015, by Brown and Lennox • STAM-22-18. • STAM-23-18. • STAM-24-18. • STAM-25-18. • STAM-26-18. • Final Exam: Friday 7th December 12:00-15:00 Chase 319. • Here are some Practice questions and model solutions. Here is the formula sheet for the final. You will also be provided with any necessary tables. No notes are permitted in the examination. Scientific calculators are permitted, but not graphical calculators.
 
 #### Handouts
 
@@ -11256,7 +10625,7 @@ EXAMINATION
 
 #### Homework
 
- Assignment 1 Due Friday 28th September. Model Solutions Assignment 2 Due Friday 5th October. Model Solutions Assignment 3 Due Friday 12th October. Model Solutions Assignment 4 Due Friday 2nd November. Model Solutions Assignment 5 Due Friday 9th November. Model Solutions Assignment 6 Due Friday 23rd November. Model Solutions Assignment 7 Due Thursday 29th November. Model Solutions
+Assignment 1 Due Friday 28th September. Model Solutions Assignment 2 Due Friday 5th October. Model Solutions Assignment 3 Due Friday 12th October. Model Solutions Assignment 4 Due Friday 2nd November. Model Solutions Assignment 5 Due Friday 9th November. Model Solutions Assignment 6 Due Friday 23rd November. Model Solutions Assignment 7 Due Thursday 29th November. Model Solutions
 <|endoftext|>
 FIND THE LEAST COMMON MULTIPLE OF MONOMIALS
 
@@ -11561,9 +10930,7 @@ Expert
 
 2022-11-25Added 8 answers
 
-This test statistic is simply
-$t\left({X}_{1},\dots ,{X}_{n}\right)=\sum _{i=1}^{n}{X}_{\left(i\right)}=\sum _{i=1}^{n}{X}_{i}=n{\overline{X}}_{n}$
-If you flip the signs of each summand then you get $t\left(-{X}_{1},\dots ,-{X}_{n}\right)=-n{\overline{X}}_{n}$
+This test statistic is simply $t\left({X}_{1},\dots ,{X}_{n}\right)=\sum _{i=1}^{n}{X}_{\left(i\right)}=\sum _{i=1}^{n}{X}_{i}=n{\overline{X}}_{n}$ If you flip the signs of each summand then you get $t\left(-{X}_{1},\dots ,-{X}_{n}\right)=-n{\overline{X}}_{n}$
 
 Do you have a similar question?
 
@@ -11609,8 +10976,7 @@ $\displaystyle \textcolor{red}{0 = -4.9(6.8)^2 + s_0}$
 
 $\displaystyle \textcolor{red}{s_0}$ is the building's height
 
-I'm in calculus AP, and I'm really uncomfortable with velocity problems. Help please?
-...
+I'm in calculus AP, and I'm really uncomfortable with velocity problems. Help please? ...
 <|endoftext|>
 # Convex mirror – problems and solutions
 
@@ -11826,9 +11192,7 @@ Calculate the focal length (f)
 
 Since the object distance (d) and the image distance (d’), then the focal length can be calculated using the formula of the mirror :
 
-The radius of curvature of a convex mirror is twice the focal length of a convex mirror.
-R = 2 f = 2 (6 meters) = 12 meters
-The radius of curvature of the convex mirror is 12 meters.
+The radius of curvature of a convex mirror is twice the focal length of a convex mirror. R = 2 f = 2 (6 meters) = 12 meters The radius of curvature of the convex mirror is 12 meters.
 
 6. The convex mirror is chosen as the rearview mirror of a motorcycle because the properties of the image produced by the mirror are…
 
@@ -11990,9 +11354,7 @@ In this article, you will learn about the SKEW function, the formula syntax and 
 
 #### RANK.EQ Function in Excel
 
-In this article, you will learn about the RANK.EQ function, the formula syntax and usage of the function in Microsoft...
-• Excel
-• November 23, 2021
+In this article, you will learn about the RANK.EQ function, the formula syntax and usage of the function in Microsoft... • Excel • November 23, 2021
 <|endoftext|>
 ## Friday, February 02, 2007
 
@@ -12091,11 +11453,9 @@ Spacial Cases: Like location in case of equilateral triangle.
 
 = $$\frac{1}{2}$$|(x1y2 – x2y1) + (x2y3 – x3y2) + (x3y4 – x4y3) + (x4y1 – x1y4)|
 
-4. (a) Shift of origin without rotation of axis:
-Let P(x, y) are the coordinates of a point in x-y plane and origin is shifted to (h, k) without rotating axis. Let new co-ordinates of same points with respect to new axis are (x’, y’) then relation can be established between new and old co-ordinates x = h + x’, y = k + y’
+4. (a) Shift of origin without rotation of axis: Let P(x, y) are the coordinates of a point in x-y plane and origin is shifted to (h, k) without rotating axis. Let new co-ordinates of same points with respect to new axis are (x’, y’) then relation can be established between new and old co-ordinates x = h + x’, y = k + y’
 
-(b) Rotational Transformations without shifting the origin:
-If coordinates of any point P(x, y) with reference to new axis will be (x’, y’) then
+(b) Rotational Transformations without shifting the origin: If coordinates of any point P(x, y) with reference to new axis will be (x’, y’) then
 
 5. Reflection (image) of a Point (x, y) with respect to
 
@@ -12115,8 +11475,7 @@ If coordinates of any point P(x, y) with reference to new axis will be (x’, y�
 
 7. Area of polygon
 
-The area of the polygon whose vertices are (x1, y1), (x2, y2), (x3, y3) ,…….. (xn, yn) is
-A = $$\frac{1}{2}$$ |(x2y2 – x2y1) + (x2y3 – x3y2) + …. + (xny1 – x1yn)|
+The area of the polygon whose vertices are (x1, y1), (x2, y2), (x3, y3) ,…….. (xn, yn) is A = $$\frac{1}{2}$$ |(x2y2 – x2y1) + (x2y3 – x3y2) + …. + (xny1 – x1yn)|
 
 Make use of the formulas for various concepts taking the help of the formula collection at Onlinecalculator.guru a trusted portal.
 <|endoftext|>
@@ -12146,7 +11505,7 @@ The ordinary derivative $\frac{d}{dt}$ is for instance a linear operator because
 
 ## References
 
- [1] Hans J. Weber, George B. Arfken Essential Mathematical Methods for Physicists Elsevier Academic Press 2004 (ch. 8.1) [2] Lothar Papula Mathematik für Ingenieure und Naturwissenschaftler Vieweg+Teubner 2009 (ch. IV 1.2) [3] Hans J. Weber, George B. Arfken Essential Mathematical Methods for Physicists Elsevier Academic Press 2004 (ch. 8.1) [4] Lothar Papula Mathematik für Ingenieure und Naturwissenschaftler Vieweg+Teubner 2009 (ch. IV 1.2) [5] Hans J. Weber, George B. Arfken Essential Mathematical Methods for Physicists Elsevier Academic Press 2004 (ch. 8.1) [6] Lothar Papula Mathematik für Ingenieure und Naturwissenschaftler Vieweg+Teubner 2009 (ch. IV 2.5)
+[1] Hans J. Weber, George B. Arfken Essential Mathematical Methods for Physicists Elsevier Academic Press 2004 (ch. 8.1) [2] Lothar Papula Mathematik für Ingenieure und Naturwissenschaftler Vieweg+Teubner 2009 (ch. IV 1.2) [3] Hans J. Weber, George B. Arfken Essential Mathematical Methods for Physicists Elsevier Academic Press 2004 (ch. 8.1) [4] Lothar Papula Mathematik für Ingenieure und Naturwissenschaftler Vieweg+Teubner 2009 (ch. IV 1.2) [5] Hans J. Weber, George B. Arfken Essential Mathematical Methods for Physicists Elsevier Academic Press 2004 (ch. 8.1) [6] Lothar Papula Mathematik für Ingenieure und Naturwissenschaftler Vieweg+Teubner 2009 (ch. IV 2.5)
 
 Your browser does not support all features of this website! more
 <|endoftext|>
@@ -12238,10 +11597,7 @@ Location: NewJersey USA
 
 ### Show Tags
 
-07 Mar 2004, 07:26
-5 tonnes per 20 minutes = 15 tonnes per hour.
-Since ship is pumping 5 tonnes per hour efective water intake is 10 tonnes per hour. To fill 30 tonnes you nned 3 hours.
-45/3 = 15 miles per hour should be the minimum speed.
+07 Mar 2004, 07:26 5 tonnes per 20 minutes = 15 tonnes per hour. Since ship is pumping 5 tonnes per hour efective water intake is 10 tonnes per hour. To fill 30 tonnes you nned 3 hours. 45/3 = 15 miles per hour should be the minimum speed.
 
 Kudos [?]: 112 [0], given: 0
 
@@ -12259,8 +11615,7 @@ Location: India
 Quote:
 A ship 45kms away from the nearest port develops a leak and water seaps into the ship at the rate of 5 tonnes every 20 minutes. When 30 tonnes of water gets into the ship the ship will sink. However, the ship's pump can throw out water at the rate of 5 tonnes an hour. What should be the minimum speed at which the ship should sail so that it reaches the port safely?
 
-Permited time to reach to port is 3 HRs. (bcoz every hour 10tonnes water get into the ship)
-So speed must be > 15km/hr
+Permited time to reach to port is 3 HRs. (bcoz every hour 10tonnes water get into the ship) So speed must be > 15km/hr
 
 Dharmin
 
@@ -12291,18 +11646,7 @@ Now let's connect this back to energy! The elastic potential energy of a spring 
 
 ## Conservative Forces
 
-A conservative force is a force where the total work done on an object is solely dependent on the final and initial positions of the object. Dissipative forces are the opposite of conservative forces, and the ones typically seen are friction or external applied forces.
-Fast facts of conservative forces:
-• Independent of the path taken
-• Total work on a closed path is zero
-Examples of conservative forces:
-• Gravitational force
-• Spring force
-Work done by conservative forces is also equal to the negative change in potential energy (U).
-It can also be written as:
-Where F is a conservative force and a and b are typically the the initial and final radius.
-The differential version of this equation is:
-We can do some fun things with this version of the equation, especially with graphs. The most important thing to note is that force is the negative slope of a potential energy versus position graph. AP loves to make students analyze energy graphs. Let's take a look at some examples!
+A conservative force is a force where the total work done on an object is solely dependent on the final and initial positions of the object. Dissipative forces are the opposite of conservative forces, and the ones typically seen are friction or external applied forces. Fast facts of conservative forces: • Independent of the path taken • Total work on a closed path is zero Examples of conservative forces: • Gravitational force • Spring force Work done by conservative forces is also equal to the negative change in potential energy (U). It can also be written as: Where F is a conservative force and a and b are typically the the initial and final radius. The differential version of this equation is: We can do some fun things with this version of the equation, especially with graphs. The most important thing to note is that force is the negative slope of a potential energy versus position graph. AP loves to make students analyze energy graphs. Let's take a look at some examples!
 
 Taken from LibreTexts
 
@@ -12324,13 +11668,7 @@ Practice Questions
 
 1. A 5.00 × 10^5-kg subway train is brought to a stop from a speed of 0.500 m/s in 0.400 m by a large spring bumper at the end of its track. What is the force constant k of the spring? (Taken from Lumen Learning)
 
-Energy is not conserved because there is acceleration from a force, therefore we can tackle this problem with work!
-So we know that W = Fd, and we know our d, so let's try to find the force.
-F=ma
-We don't know acceleration! But we know our displacement, our initial velocity, and our final velocity...so we can recall an equation from unit 1.
-Then we know that W = F*d so:
-Another relationship we know about work is:
-Spring energy is elastic potential energy so we can plug that formula into the equation.
+Energy is not conserved because there is acceleration from a force, therefore we can tackle this problem with work! So we know that W = Fd, and we know our d, so let's try to find the force. F=ma We don't know acceleration! But we know our displacement, our initial velocity, and our final velocity...so we can recall an equation from unit 1. Then we know that W = F*d so: Another relationship we know about work is: Spring energy is elastic potential energy so we can plug that formula into the equation.
 2. Suppose a 350-g kookaburra (a large kingfisher bird) picks up a 75-g snake and raises it 2.5 m from the ground to a branch. (a) How much work did the bird do on the snake?
 (b) How much work did it do to raise its own center of mass to the branch? (Taken from Lumen Learning)
 

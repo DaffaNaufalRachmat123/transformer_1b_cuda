@@ -1581,7 +1581,7 @@ Come join us!
 
 ![license](assets/license.png)
 
-Copyright © 2003-2025 The OWASP&reg; Foundation, Inc. This document is released under the Creative Commons Attribution Share-Alike 4.0 license. For any reuse or distribution, you must make it clear to others the license terms of this work.
+Copyright © 2003-2025 The OWASP® Foundation, Inc. This document is released under the Creative Commons Attribution Share-Alike 4.0 license. For any reuse or distribution, you must make it clear to others the license terms of this work.
 <|translate|><|lang_ja|>
 # OWASPについて
 
@@ -1617,7 +1617,7 @@ The OWASP Foundation(オワスプ・ファウンデーション)は、このプ�
 
 ![license](assets/license.png)
 
-Copyright © 2003-2025 The OWASP&reg; Foundation. This document is released under the Creative Commons Attribution Share-Alike 4.0 license. For any reuse or distribution, you must make it clear to others the license terms of this work.
+Copyright © 2003-2025 The OWASP® Foundation. This document is released under the Creative Commons Attribution Share-Alike 4.0 license. For any reuse or distribution, you must make it clear to others the license terms of this work.
 <|translate|><|lang_id|>
 # About OWASP
 
@@ -1653,7 +1653,7 @@ Ayo bergabung dengan kami!
 
 ![license](assets/license.png)
 
-Copyright © 2003-2025 The OWASP&reg; Foundation. This document is released under the Creative Commons Attribution Share-Alike 4.0 license. For any reuse or distribution, you must make it clear to others the license terms of this work.
+Copyright © 2003-2025 The OWASP® Foundation. This document is released under the Creative Commons Attribution Share-Alike 4.0 license. For any reuse or distribution, you must make it clear to others the license terms of this work.
 <|translate|>[AR]
 #  عن أواسب
 
@@ -1723,7 +1723,7 @@ Come join us!
 
 ![license](assets/license.png)
 
-Copyright © 2003-2025 The OWASP&reg; Foundation. This document is released under the Creative Commons Attribution Share-Alike 4.0 license. For any reuse or distribution, you must make it clear to others the license terms of this work.
+Copyright © 2003-2025 The OWASP® Foundation. This document is released under the Creative Commons Attribution Share-Alike 4.0 license. For any reuse or distribution, you must make it clear to others the license terms of this work.
 <|endoftext|>
 <|lang_en|>
 # How to use the OWASP Top 10 as a standard
@@ -4183,7 +4183,6 @@ You can find a [full working example on GitHub](https://github.com/mdn/dom-examp
 [フェッチリクエスト](/ja/docs/Web/API/Window/fetch)が行われると、リクエストのオプションオブジェクト（下記 `{signal}` を参照）の内部のオプションとして `AbortSignal` を渡します。これによりシグナルと読み込みリクエストのコントローラーは関連付き、 `AbortController.abort()` を呼び出すことで下記の 2 つ目のイベントリスナーに見られるように中断が許可されます。
 
 `abort()` が呼び出されると、`fetch()` のプロミスは `AbortError` という名前の `DOMException` で拒否されます。
-
 ```js
 let controller;
 const url = "video.mp4";
@@ -4215,7 +4214,6 @@ async function fetchVideo() {
 ```
 
 `fetch()` が履行された後で、レスポンス本体を読み込む前にリクエストが中止された場合、レスポンス本体を読み込もうとすると `AbortError` 例外が発生して拒否されます。
-
 ```js
 async function get() {
   const controller = new AbortController();
@@ -4266,7 +4264,6 @@ async function get() {
 먼저 `AbortController()` 생성자를 사용해 컨트롤러를 `AbortController.signal` 프로퍼티를 사용해 `AbortSignal` 객체와 관계된 참조를 얻는다.
 
 [Fetch 요청](/ko/docs/Web/API/Window/fetch)을 시작할 때, 요청의 옵션 객체 내부에 `AbortSignal` 옵션을 전달한다(아래의 `{signal}` 참고). 이것은 신호와 컨트롤러를 fetch 요청과 관계짓고, 아래의 두 번째 이벤트 리스너에서 보여주듯이 `AbortController.abort()`를 호출하여 이를 취소할 수 있게한다.
-
 ```js
 var controller = new AbortController();
 var signal = controller.signal;
@@ -4332,7 +4329,6 @@ function fetchVideo() {
 我们先使用 `AbortController()` 构造函数创建一个控制器，然后使用 `AbortController.signal` 属性获取其关联 `AbortSignal` 对象的引用。
 
 当 [fetch 请求](/zh-CN/docs/Web/API/Window/fetch)初始化时，我们将 `AbortSignal` 作为一个选项传递进入请求的选项对象中（下面的 `{signal}`）。这将 signal 和 controller 与 fetch 请求相关联，并且允许我们通过调用 `AbortController.abort()` 去中止它，如下面的第二个事件监听器。
-
 ```js
 let controller;
 const url = "video.mp4";
@@ -4379,7 +4375,6 @@ The **`abort()`** method of the `AbortController` interface aborts an asynchrono
 This is able to abort [fetch requests](/en-US/docs/Web/API/Window/fetch), the consumption of any response bodies, or streams.
 
 ## Syntax
-
 ```js-nolint
 abort()
 abort(reason)
@@ -4411,7 +4406,6 @@ You can find a [full working example on GitHub](https://github.com/mdn/dom-examp
 これは[フェッチリクエスト](/ja/docs/Web/API/Window/fetch)、あらゆるレスポンス本体の消費、ストリームを中止することができます。
 
 ## 構文
-
 ```js-nolint
 abort()
 abort(reason)
@@ -4434,7 +4428,6 @@ abort(reason)
 最初に `AbortController()` コンストラクターを使用してコントローラーを作成し、関連する `AbortSignal` オブジェクトへの参照を `AbortController.signal` プロパティを使用して取り込みます。
 
 [フェッチリクエスト](/ja/docs/Web/API/Window/fetch)が開始されると、 `AbortSignal` をリクエストのオプションオブジェクト（下記の `{signal}`）にオプションとして渡します。これにより、シグナルとコントローラーをそのフェッチリクエストと関連付け、 2 つ目のイベントリスナーで下記のように `AbortController.abort()` を呼び出すことでフェッチを中断できるようになります。
-
 ```js
 const controller = new AbortController();
 const signal = controller.signal;
@@ -4475,7 +4468,6 @@ function fetchVideo() {
 `AbortController` 인터페이스의 **`abort()`** 메소드는 DOM 요청(Fetch 요청과 같은)이 완료되기 전에 취소한다. 이를 통해 [fetch 요청](/ko/docs/Web/API/Window/fetch), 모든 응답 `Body` 소비, 스트림을 취소할 수 있다.
 
 ## 구문
-
 ```js
 controller.abort();
 ```
@@ -4495,7 +4487,6 @@ Void.
 먼저 `AbortController()` 생성자를 사용해 컨트롤러를 `AbortController.signal` 프로퍼티를 사용해 `AbortSignal` 객체와 관계된 참조를 얻는다.
 
 [Fetch 요청](/ko/docs/Web/API/Window/fetch)을 시작할 때, 요청의 옵션 객체 내부에 `AbortSignal` 옵션을 전달한다(아래의 `{signal}` 참고). 이것은 신호와 컨트롤러를 fetch 요청과 관계짓고, 아래의 두 번째 이벤트 리스너에서 보여주듯이 `AbortController.abort()`를 호출하여 이를 취소할 수 있게한다.
-
 ```js
 var controller = new AbortController();
 var signal = controller.signal;
@@ -4534,7 +4525,6 @@ function fetchVideo() {
 `AbortController` 接口的 **`abort()`** 方法会在一个异步操作完成之前中止它。它能够中止 [fetch 请求](/zh-CN/docs/Web/API/Window/fetch)、各种响应主体或者流的消耗。
 
 ## 语法
-
 ```js-nolint
 abort()
 abort(reason)
@@ -4556,7 +4546,6 @@ abort(reason)
 我们首先使用 `AbortController()` 构造函数创建一个 controller，然后使用 `AbortController.signal` 属性获取到它关联的 `AbortSignal` 对象的引用。
 
 当 [fetch 请求](/zh-CN/docs/Web/API/Window/fetch)初始化时，我们将 `AbortSignal` 作为一个选项传递进入请求的选项对象中（下面的 `{signal}`）。这将 signal 和 controller 与 fetch 请求相关联，并且允许我们通过调用 `AbortController.abort()` 去中止它，如下面的第二个事件监听器。
-
 ```js
 const controller = new AbortController();
 const signal = controller.signal;
@@ -4598,7 +4587,6 @@ function fetchVideo() {
 The **`AbortController()`** constructor creates a new `AbortController` object instance.
 
 ## Syntax
-
 ```js-nolint
 new AbortController()
 ```
@@ -4622,7 +4610,6 @@ You can find a [full working example on GitHub](https://github.com/mdn/dom-examp
 **`AbortController()`** は、新しい `AbortController` オブジェクトインスタンスを生成します。
 
 ## 構文
-
 ```js-nolint
 new AbortController()
 ```
@@ -4638,7 +4625,6 @@ new AbortController()
 最初に `AbortController()` コンストラクターを使用してコントローラーを作成し、関連する `AbortSignal` オブジェクトへの参照を `AbortController.signal` プロパティを使用して取り込みます。
 
 [フェッチリクエスト](/ja/docs/Web/API/Window/fetch)が開始されると、 `AbortSignal` をリクエストのオプションオブジェクト（下記の `{ signal }`）にオプションとして渡します。これにより、シグナルとコントローラーをそのフェッチリクエストと関連付け、 2 つ目のイベントリスナーで下記のように `AbortController.abort()` を呼び出すことでフェッチを中断できるようになります。
-
 ```js
 const controller = new AbortController();
 const signal = controller.signal;
@@ -4679,7 +4665,6 @@ function fetchVideo() {
 **`AbortController()`** 생성자는 새로운 `AbortController` 객체 인터페이스를 생성한다.
 
 ## 구문
-
 ```js
 var controller = new AbortController();
 ```
@@ -4695,7 +4680,6 @@ var controller = new AbortController();
 먼저 `AbortController()` 생성자를 사용해 컨트롤러를 `AbortController.signal` 프로퍼티를 사용해 `AbortSignal` 객체와 관계된 참조를 얻는다.
 
 [Fetch 요청](/ko/docs/Web/API/Window/fetch)을 시작할 때, 요청의 옵션 객체 내부에 `AbortSignal` 옵션을 전달한다(아래의 `{signal}` 참고). 이것은 신호와 컨트롤러를 fetch 요청과 관계짓고, 아래의 두 번째 이벤트 리스너에서 보여주듯이 `AbortController.abort()`를 호출하여 이를 취소할 수 있게한다.
-
 ```js
 var controller = new AbortController();
 var signal = controller.signal;
@@ -4734,7 +4718,6 @@ function fetchVideo() {
 **`AbortController()`** 构造函数创建了一个新的 `AbortController` 实例。
 
 ## 语法
-
 ```js-nolint
 new AbortController()
 ```
@@ -4750,7 +4733,6 @@ new AbortController()
 首先通过 `AbortController()` 构造函数来创建一个 controller 实例，然后通过 `AbortController.signal` 属性获取到它的关联对象 `AbortSignal` 的引用。
 
 当 [fetch 请求](/zh-CN/docs/Web/API/Window/fetch)初始化时，我们将 `AbortSignal` 作为一个选项传递进入请求的选项对象中（下面的 `{signal}`）。这将 signal 和 controller 与 fetch 请求相关联，并且允许我们通过调用 `AbortController.abort()` 去中止它，如下面的第二个事件监听器。
-
 ```js
 const controller = new AbortController();
 const signal = controller.signal;
@@ -4820,7 +4802,6 @@ You can find a [full working example on GitHub](https://github.com/mdn/dom-examp
 最初に `AbortController()` コンストラクターを使用してコントローラーを作成し、関連する `AbortSignal` オブジェクトへの参照を `AbortController.signal` プロパティを使用して取り込みます。
 
 [フェッチリクエスト](/ja/docs/Web/API/Window/fetch)が開始されると、 `AbortSignal` をリクエストのオプションオブジェクト（下記の `{signal}`）にオプションとして渡します。これにより、シグナルとコントローラーをそのフェッチリクエストと関連付け、 2 つ目のイベントリスナーで下記のように `AbortController.abort()` を呼び出すことでフェッチを中断できるようになります。
-
 ```js
 const controller = new AbortController();
 const signal = controller.signal;
@@ -4861,7 +4842,6 @@ function fetchVideo() {
 `AbortController` 인터페이스의 **`signal`** 읽기 전용 프로퍼티는 DOM 요청과 통신하거나 취소하는데 사용하는 `AbortSignal` 객체 인터페이스를 반환한다.
 
 ## 구문
-
 ```js
 var signal = abortController.signal;
 ```
@@ -4877,7 +4857,6 @@ var signal = abortController.signal;
 먼저 `AbortController()` 생성자를 사용해 컨트롤러를 `AbortController.signal` 프로퍼티를 사용해 `AbortSignal` 객체와 관계된 참조를 얻는다.
 
 [Fetch 요청](/ko/docs/Web/API/Window/fetch)을 시작할 때, 요청의 옵션 객체 내부에 `AbortSignal` 옵션을 전달한다(아래의 `{signal}` 참고). 이것은 신호와 컨트롤러를 fetch 요청과 관계짓고, 아래의 두 번째 이벤트 리스너에서 보여주듯이 `AbortController.abort()`를 호출하여 이를 취소할 수 있게한다.
-
 ```js
 var controller = new AbortController();
 var signal = controller.signal;
@@ -4926,7 +4905,6 @@ function fetchVideo() {
 首先通过 `AbortController()` 构造函数来创建一个 controller 实例，然后通过 `AbortController.signal` 属性获取到它的关联对象 `AbortSignal` 的引用。
 
 当 [fetch 请求](/zh-CN/docs/Web/API/Window/fetch)初始化时，我们将 `AbortSignal` 作为一个选项传递进入请求的选项对象中（下面的 `{signal}`）。这将 signal 和 controller 与 fetch 请求相关联，并且允许我们通过调用 `AbortController.abort()` 去中止它，如下面的第二个事件监听器。
-
 ```js
 const controller = new AbortController();
 const signal = controller.signal;
@@ -5020,7 +4998,6 @@ Before each [fetch request](/en-US/docs/Web/API/Window/fetch) we create a new co
 When the [fetch request](/en-US/docs/Web/API/Window/fetch) is initiated, we pass in the `AbortSignal` as an option inside the request's options object (the `{ signal }` below). This associates the signal and controller with the fetch request and allows us to abort it by calling `AbortController.abort()`, as seen below in the second event listener.
 
 When `abort()` is called, the `fetch()` promise rejects with a `DOMException` named `AbortError`.
-
 ```js
 let controller;
 const url = "video.mp4";
@@ -5052,7 +5029,6 @@ async function fetchVideo() {
 ```
 
 If the request is aborted after the `fetch()` call has been fulfilled but before the response body has been read, then attempting to read the response body will reject with an `AbortError` exception.
-
 ```js
 async function get() {
   const controller = new AbortController();
@@ -5078,7 +5054,6 @@ This returns an `AbortSignal` that will automatically timeout after a certain nu
 The code snippet below shows how you would either succeed in downloading a file, or handle a timeout error after 5 seconds.
 Note that when there is a timeout the `fetch()` promise rejects with a `TimeoutError` `DOMException`.
 This allows code to differentiate between timeouts (for which user notification is probably required), and user aborts.
-
 ```js
 const url = "video.mp4";
 
@@ -5103,7 +5078,6 @@ try {
 ### Aborting a fetch with timeout or explicit abort
 
 If you want to abort from multiple signals, you can use `AbortSignal.any()` to combine them into a single signal. The following example shows this using `fetch`:
-
 ```js
 try {
   const controller = new AbortController();
@@ -5136,7 +5110,6 @@ Signals created by `AbortController`s are garbage collectible as soon as both th
 - A signal returned by `AbortSignal.timeout()` is kept alive while its timeout is pending and it has attached `abort` listeners.
 
 The following function combines application-wide cancellation with a signal supplied by the caller for an individual operation. It adds a listener to log cancellation, but relies on `{ once: true }` to remove it:
-
 ```js example-bad
 const globalController = new AbortController();
 
@@ -5154,7 +5127,6 @@ async function doOperation(url, localSignal) {
 `{ once: true }` only removes the listener when the event fires. If neither input signal aborts, the listener remains even after the response body has been read. Repeated calls can therefore retain combined signals and their listeners for as long as the global signal remains reachable and the combined signals remain non-aborted. Discarding the combined signal does not remove the listener, and `fetch()` does not clean up listeners added by your code.
 
 Instead, remove the listener when the operation finishes, whether it succeeds or fails. Use a named listener so you can remove it in a `finally` block:
-
 ```js
 async function doOperation(url, localSignal) {
   const signal = AbortSignal.any([globalController.signal, localSignal]);
@@ -5182,7 +5154,6 @@ The promise is rejected immediately if the signal is already aborted, or if the 
 Otherwise it completes normally after a delay and resolves the promise.
 
 Remove the `abort` listener when the operation completes normally, so a long-lived signal does not retain the listener and the values it references. Again, `{ once: true }` only removes the listener if the signal actually aborts.
-
 ```js
 function myCoolPromiseAPI(/* …, */ { signal }) {
   return new Promise((resolve, reject) => {
@@ -5208,7 +5179,6 @@ function myCoolPromiseAPI(/* …, */ { signal }) {
 
 The API might then be used as shown.
 Note that `AbortController.abort()` is called to abort the operation.
-
 ```js
 const controller = new AbortController();
 const signal = controller.signal;
@@ -5291,7 +5261,6 @@ _親インターフェイスである `EventTarget` から継承しているイ�
 [フェッチリクエスト](/ja/docs/Web/API/Window/fetch)が行われると、 `AbortSignal` をリクエストのオプションオブジェクト（下記 `{ signal }` を参照）の内部のオプションとして渡します。これにより、シグナルと読み込みリクエストのコントローラーが関連付けられ、`AbortController.abort()` を呼び出すことで、下記の 2 つ目のイベントリスナーに見られるように中断が許可されます。
 
 `abort()` が呼び出されると、`fetch()` のプロミスは `AbortError` という名前の `DOMException` で拒否されます。
-
 ```js
 let controller;
 const url = "video.mp4";
@@ -5323,7 +5292,6 @@ async function fetchVideo() {
 ```
 
 `fetch()` が履行された後で、レスポンス本体を読み込む前にリクエストが中止された場合、レスポンス本体を読み込もうとすると `AbortError` 例外が発生して拒否されます。
-
 ```js
 async function get() {
   const controller = new AbortController();
@@ -5349,7 +5317,6 @@ async function get() {
 下記のコードでは、ファイルのダウンロードに成功するか、 5 秒後にタイムアウトエラーが発生した場合にどのように処理するかを示しています。
 タイムアウトが発生した場合、`fetch()` のプロミスは `TimeoutError` `DOMException` で拒否されることに注意してください。
 これにより、タイムアウト(おそらくユーザーへの通知が必要)とユーザーによる中止をコードで区別することができます。
-
 ```js
 const url = "video.mp4";
 
@@ -5374,7 +5341,6 @@ try {
 ### タイムアウトまたは明示的な中止を伴うフェッチの中止
 
 複数のシグナルから中止したい場合は、`AbortSignal.any()`を使用して単一のシグナルに結合することができます。次の例では、 `fetch` を使用してこの例を示しています。
-
 ```js
 try {
   const controller = new AbortController();
@@ -5407,7 +5373,6 @@ try {
 例えば、次の `myCoolPromiseAPI` はシグナルを受け取ってプロミスを返します。
 シグナルが既に中止されている場合、または中止イベントが検出された場合、プロミスは直ちに拒否されます。
 そうでない場合は完全に完了し、プロミスを解決します。
-
 ```js
 function myCoolPromiseAPI(/* …, */ { signal }) {
   return new Promise((resolve, reject) => {
@@ -5434,7 +5399,6 @@ function myCoolPromiseAPI(/* …, */ { signal }) {
 
 この API は、次のように使用します。
 処理を中止するために `AbortController.abort()` が呼び出されていることに注意しましょう。
-
 ```js
 const controller = new AbortController();
 const signal = controller.signal;
@@ -5489,7 +5453,6 @@ _AbortSignal 인터페이스는 부모인 `EventTarget`로부터 메소드를 �
 먼저 `AbortController()` 생성자를 사용해 컨트롤러를 `AbortController.signal` 프로퍼티를 사용해 `AbortSignal` 객체와 관계된 참조를 얻습니다.
 
 [Fetch 요청](/ko/docs/Web/API/Window/fetch)을 시작할 때, 요청의 옵션 객체 내부에 `AbortSignal` 옵션을 전달합니다(아래의 `{signal}` 참고). 이것은 신호와 컨트롤러를 fetch 요청과 관계짓고, 아래의 두 번째 이벤트 리스너에서 보여주듯이 `AbortController.abort()`를 호출하여 이를 취소할 수 있게 합니다.
-
 ```js
 var controller = new AbortController();
 var signal = controller.signal;
@@ -5578,7 +5541,6 @@ _也继承其父接口 `EventTarget` 的事件。_
 当 [fetch 请求](/zh-CN/docs/Web/API/Window/fetch)开始时，我们将 `AbortSignal` 作为一个选项传递进请求的 option 对象中（见下面的 `{signal}`）。这个将信号和控制器与 fetch 请求相关联，并且允许我们通过调用 `AbortController.abort()` 中止它。你可以看见当中止按钮（`abortBtn`）被点击时，第二个事件监听器触发，使 fetch 操作被中止。
 
 当 `abort()` 被调用时，`fetch()` promise 将以名为 `AbortError` 的 `DOMException` 拒绝。
-
 ```js
 let controller;
 const url = "video.mp4";
@@ -5610,7 +5572,6 @@ async function fetchVideo() {
 ```
 
 如果在 `fetch()` 调用兑现后但在读取响应体之前中止了请求，那么尝试读取响应体时将出现 `AbortError` 异常。
-
 ```js
 async function get() {
   const controller = new AbortController();
@@ -5633,7 +5594,6 @@ async function get() {
 如果你需要中止一个超时的操作，你可以使用 `AbortSignal.timeout()` 静态方法。该方法返回一个在指定的毫秒时间后后自动超时的 `AbortSignal`。
 
 以下代码片段展示了如何成功地下载一个文件或者在五秒钟后处理一个超时的错误。注意，当出现超时时，`fetch()` promise 会以 `TimeoutError` `DOMException` 拒绝。这允许代码区分超时（可能需要通知用户）和用户手动中止操作。
-
 ```js
 const url = "video.mp4";
 
@@ -5656,7 +5616,6 @@ try {
 ### 超时或显式中止 fetch
 
 如果要从多个信号中中止，可以使用 `AbortSignal.any()` 将它们合并为一个信号。下面的示例使用 `fetch` 进行了演示：
-
 ```js
 try {
   const controller = new AbortController();
@@ -5686,7 +5645,6 @@ try {
 需要支持中止的 API 可以接受一个 `AbortSignal` 对象，并在需要时使用其状态来触发中止信号处理。
 
 基于 `Promise` 的 API 应对中止信号做出响应，拒绝任何未确定的承诺，并使用 `AbortSignal` 中止 `reason`。例如，请看下面的 `myCoolPromiseAPI`，它接收一个信号并返回一个 promise。如果信号已被中止，或检测到中止事件，则会立即拒绝该 promise。否则，它将正常完成，然后兑现 promise。
-
 ```js
 function myCoolPromiseAPI(/* …, */ { signal }) {
   return new Promise((resolve, reject) => {
@@ -5709,7 +5667,6 @@ function myCoolPromiseAPI(/* …, */ { signal }) {
 ```
 
 API 可能的用法如下。请注意在中止操作时调用了 `AbortController.abort()`。
-
 ```js
 const controller = new AbortController();
 const signal = controller.signal;
@@ -5742,13 +5699,11 @@ The **`abort`** event of the `AbortSignal` is fired when the associated request 
 ## Syntax
 
 Use the event name in `addEventListener()`:
-
 ```js-nolint
 addEventListener("abort", (event) => { })
 ```
 
 Alternatively, assign to the [event handler property](/en-US/docs/Web/API/Document_Object_Model/Events#using_onevent_properties) of the interface:
-
 ```js-nolint
 onabort = (event) => { }
 ```
@@ -5762,7 +5717,6 @@ A generic `Event` with no added properties.
 In the following snippets, we create a new `AbortController` object, and get its `AbortSignal` (available using the `signal` property). Later on we check whether or not the signal has been aborted using an event handler property,
 
 You can detect the `abort` event using an [`addEventListener`](/en-US/docs/Web/API/EventTarget/addEventListener) method:
-
 ```js
 const controller = new AbortController();
 const signal = controller.signal;
@@ -5773,7 +5727,6 @@ signal.addEventListener("abort", () => {
 ```
 
 Or use the `onabort` event handler property (but note that this replaces other event listeners added using `onabort`, if any):
-
 ```js
 const controller = new AbortController();
 const signal = controller.signal;
@@ -5790,7 +5743,6 @@ signal.onabort = () => {
 ## 構文
 
 このイベント名を `addEventListener()` などのメソッドで使用するか、イベントハンドラープロパティを設定するかしてください。
-
 ```js-nolint
 addEventListener("abort", (event) => { })
 
@@ -5806,7 +5758,6 @@ onabort = (event) => { }
 以下のスニペットでは、新しい `AbortController` オブジェクトを作成し、その `AbortSignal` （`signal` プロパティを使用して利用できます）を取得します。次に、イベントハンドラープロパティを使用して、シグナルが中止されたかどうかを調べます。
 
 `abort` イベントを [`addEventListener`](/ja/docs/Web/API/EventTarget/addEventListener) メソッドで検出することができます。
-
 ```js
 const controller = new AbortController();
 const signal = controller.signal;
@@ -5817,7 +5768,6 @@ signal.addEventListener("abort", () => {
 ```
 
 または、 `onabort` イベントハンドラープロパティを使用してください。
-
 ```js
 const controller = new AbortController();
 const signal = controller.signal;
@@ -5834,7 +5784,6 @@ signal.onabort = () => {
 ## 语法
 
 在 `addEventListener()` 等方法中使用事件名称，或者设置一个事件处理器属性。
-
 ```js
 addEventListener("abort", (event) => {});
 onabort = (event) => {};
@@ -5849,7 +5798,6 @@ onabort = (event) => {};
 在下面例子中，我们将创建一个新的 `AbortController` 对象，并获取它的 `AbortSignal`（在 `signal` 属性中可用）。稍后，我们使用事件处理器属性检查信号是否被中止。
 
 你可以使用 [`addEventListener`](/zh-CN/docs/Web/API/EventTarget/addEventListener) 方法来检测 `abort` 事件：
-
 ```js
 const controller = new AbortController();
 const signal = controller.signal;
@@ -5860,7 +5808,6 @@ signal.addEventListener("abort", () => {
 ```
 
 或者使用 `onabort` 事件处理器属性：
-
 ```js
 const controller = new AbortController();
 const signal = controller.signal;
@@ -5875,7 +5822,6 @@ signal.onabort = () => {
 The **`AbortSignal.abort()`** static method returns an `AbortSignal` that is already set as aborted (and which does not trigger an `abort` event).
 
 This is shorthand for the following code:
-
 ```js
 const controller = new AbortController();
 controller.abort();
@@ -5888,7 +5834,6 @@ This could, for example, be passed to a fetch method in order to run its abort l
 > The method is similar in purpose to `Promise.reject`.
 
 ## Syntax
-
 ```js-nolint
 AbortSignal.abort()
 AbortSignal.abort(reason)
@@ -5909,7 +5854,6 @@ An `AbortSignal` instance with the `AbortSignal.aborted` property set to `true`,
 **`AbortSignal.abort()`** は静的メソッドで、既に中止と設定されている（かつ `abort` イベントが発生していない） `AbortSignal` を返します。
 
 これは、以下のコードの一連で行うものです。
-
 ```js
 const controller = new AbortController();
 controller.abort();
@@ -5922,7 +5866,6 @@ return controller.signal;
 > このメソッドは `Promise.reject` と同じような目的を持っています。
 
 ## 構文
-
 ```js-nolint
 AbortSignal.abort()
 AbortSignal.abort(reason)
@@ -5943,7 +5886,6 @@ AbortSignal.abort(reason)
 静态方法 **`AbortSignal.abort()`** 返回一个已经设置为中止的 `AbortSignal`（并且不会触发 `abort` 事件）。
 
 它是以下片段的简写：
-
 ```js
 const controller = new AbortController();
 controller.abort();
@@ -5956,7 +5898,6 @@ return controller.signal;
 > 该方法的作用类似于 `Promise.reject`。
 
 ## 语法
-
 ```js-nolint
 AbortSignal.abort()
 AbortSignal.abort(reason)
@@ -5986,7 +5927,6 @@ The **`aborted`** read-only property returns a value that indicates whether the 
 
 In the following snippet, we create a new `AbortController` object, and get its `AbortSignal` (available using the `signal` property).
 Later on, using the `aborted` property, we check whether or not the signal has been aborted, and send an appropriate log to the console.
-
 ```js
 const controller = new AbortController();
 const signal = controller.signal;
@@ -6016,7 +5956,6 @@ if (signal.aborted) {
 
 以下のスニペットでは、新しい `AbortController` オブジェクトを作成し、その `AbortSignal` （`signal` プロパティを使用して利用できます）を取得します。
 その後、`aborted` プロパティを使用して、シグナルが中止されたかどうかを調べ、コンソールに適切なログを出力しています。
-
 ```js
 const controller = new AbortController();
 const signal = controller.signal;
@@ -6039,7 +5978,6 @@ if (signal.aborted) {
 **`aborted`** 읽기 전용 프로퍼티는 신호가 통신하는 DOM 요청이 취소되었는지(`true`) 그렇지 않은지(`false`)를 나타내는 `Boolean`을 반환한다.
 
 ## 구문
-
 ```js
 var isAborted = abortSignal.aborted;
 ```
@@ -6051,7 +5989,6 @@ var isAborted = abortSignal.aborted;
 ## 예제
 
 다음 스니펫에서는 새로운 `AbortController` 객체를 생성하고 `AbortSignal`를 얻는다(`signal` 프로퍼티에서 가능). 그 다음 `aborted` 프로퍼티를 사용해 신호가 취소되었는지 확인하고 콘솔로 적절한 로그를 전송한다.
-
 ```js
 var controller = new AbortController();
 var signal = controller.signal;
@@ -6078,7 +6015,6 @@ signal.aborted
 ## 示例
 
 在下面的代码段中，我们创建了一个新的 `AbortController` 对象，并获取它的 `AbortSignal`（位于 `signal` 属性中）。然后我们用 `aborted` 属性检查这个信号是否已被中止，并把相应的日志发送给控制台。
-
 ```js
 const controller = new AbortController();
 const signal = controller.signal;
@@ -6104,7 +6040,6 @@ if (signal.aborted) {
 The **`AbortSignal.any()`** static method takes an iterable of abort signals and returns an `AbortSignal`. The returned abort signal is aborted when any of the input iterable abort signals are aborted. The `abort reason` will be set to the reason of the first signal that is aborted. If any of the given abort signals are already aborted then so will be the returned `AbortSignal`.
 
 ## Syntax
-
 ```js-nolint
 AbortSignal.any(iterable)
 ```
@@ -6134,7 +6069,6 @@ If your code adds `abort` listeners to the combined signal, [remove them when th
 ### Using `AbortSignal.any()`
 
 This example demonstrates combining both a signal from an `AbortController`, and a timeout signal from `AbortSignal.timeout`.
-
 ```js
 const cancelDownloadButton = document.getElementById("cancelDownloadButton");
 
@@ -6178,7 +6112,6 @@ try {
 **`AbortSignal.any()`** は静的メソッドで、中止シグナルが入った反復可能オブジェクトを受け取り、`AbortSignal` を返します。返される中止シグナルは、渡された反復可能オブジェクト内の中止シグナルのいずれかが中止された時中止されます。`中止の理由`は、中止された最初のシグナルの理由に設定されます。渡された中止シグナルのいずれかが既に中止されている場合は、既に中止と設定されている `AbortSignal` を返します。
 
 ## 構文
-
 ```js-nolint
 AbortSignal.any(iterable)
 ```
@@ -6200,7 +6133,6 @@ AbortSignal.any(iterable)
 ### `AbortSignal.any()` の使用
 
 この例では、`AbortController` 由来のシグナルと、`AbortSignal.timeout` 由来のタイムアウトシグナルの両方を組み合わせるデモを行います。
-
 ```js
 const cancelDownloadButton = document.getElementById("cancelDownloadButton");
 
@@ -6244,7 +6176,6 @@ try {
 **`AbortSignal.any()`** 静态方法接收一个中止信号的可迭代对象，并返回一个 `AbortSignal`。当输入的可迭代对象中的任何一个中止信号被中止时，返回的中止信号也会被中止。`中止原因`将被设置为第一个被中止的信号的中止原因。如果给定的中止信号中有任何一个已经被中止，那么返回的 `AbortSignal` 也将是已中止状态。
 
 ## 语法
-
 ```js-nolint
 AbortSignal.any(iterable)
 ```
@@ -6266,7 +6197,6 @@ AbortSignal.any(iterable)
 ### 使用 `AbortSignal.any()`
 
 此示例演示了如何将来自 `AbortController` 的信号与来自 `AbortSignal.timeout` 的超时信号组合在一起。
-
 ```js
 const cancelDownloadButton = document.getElementById("cancelDownloadButton");
 

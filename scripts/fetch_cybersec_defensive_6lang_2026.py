@@ -201,7 +201,7 @@ def fetch_defensive_code_and_128k(out_dir: Path, nat_dir: Path, tmp_root: Path) 
                 if not sparse_clone(url, subdirs, clone_dir):
                     continue
                 for r, dnames, fnames in os.walk(clone_dir):
-                    dnames[:] = [d for d in dnames if d not in SKIP_DIRS]
+                    dnames[:] = [d for d in dnames if d not in SKIP_DIRS and not (slug == "owasp_llm_top10" and d == "translations")]
                     for fn in sorted(fnames):
                         if repo_b >= budget:
                             break
@@ -531,7 +531,7 @@ def fetch_science_cybersec_2010_2026(out_dir: Path, min_year: int = 2010, max_op
                     for w in payload.get("results") or []:
                         title = c180.RE_CTRL.sub("", (w.get("title") or "").strip())
                         abstract = c180.RE_CTRL.sub("", reconstruct_openalex_abstract(w.get("abstract_inverted_index")))
-                        if len(abstract) < 120 or not title:
+                        if len(abstract) < 120 or not title or "\ufffd" in title or "\ufffd" in abstract:
                             continue
                         blob = f"{title}\n{abstract}"
                         if scv2.RE_OPENALEX_SPAM.search(blob) or RE_OFFENSIVE_EXCLUDE.search(blob):
