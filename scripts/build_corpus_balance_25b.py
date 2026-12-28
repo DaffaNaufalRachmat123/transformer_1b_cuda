@@ -624,8 +624,8 @@ def main() -> int:
         # 2. AR STEM / Math / Code / CyberSec (+2.00B)
         ("03b_ar_stem_code_math_cyber", "03b", int(2.00 * B * sc), [
             {"repo": "wikimedia/wikipedia", "kw": ".ar/", "kind": "mono", "lang": "ar", "stem_only": True},
-            {"repo": "HuggingFaceFW/fineweb-2", "kw": "data/arb_Arab/train/", "kind": "mono", "lang": "ar", "stem_only": True, "offset": 10},
             {"repo": "ClusterlabAi/101_billion_arabic_words_dataset", "kw": "data/train-", "kind": "mono", "lang": "ar", "stem_only": True, "offset": 120},
+            {"repo": "HuggingFaceFW/fineweb-2", "kw": "data/arb_Arab/train/", "kind": "mono", "lang": "ar", "stem_only": True, "offset": 12},
         ]),
         # 3. ZH Educational STEM / Math / Code / Science (+4.00B)
         ("03c_zh_edu_stem_code_math", "03c", int(4.00 * B * sc), [

@@ -45,8 +45,9 @@ def _portable_path(p: Path | str) -> str:
 def validate_indexed_shards(
     shards: list[dict[str, Any]],
     base_dir: Optional[Path] = None,
+    allow_mono: bool = False,
 ) -> list[dict[str, Any]]:
-    """BUG-04: Validate indexed shard specs and attach file hashes, record counts, and directions."""
+    """BUG-04 / BUG-19: Validate indexed shard specs (alignment or locked fact shards) and attach file hashes."""
     validated = []
     bdir = base_dir or ROOT
     for item in shards:
@@ -77,7 +78,7 @@ def validate_indexed_shards(
             toff = int(row.get("target_byte_offset", 0))
             if off < 0 or blen <= 0 or off + blen > fsize:
                 raise ValueError(f"out-of-bounds offset in {ip}: {off}+{blen} > {fsize}")
-            if toff < 0 or toff >= blen:
+            if not allow_mono and (toff < 0 or toff >= blen):
                 raise ValueError(f"invalid target_byte_offset={toff} for byte_length={blen} in {ip}")
             if not row.get("record_id") or not row.get("checksum"):
                 raise ValueError(f"missing record_id or checksum in {ip}")
@@ -156,6 +157,9 @@ def compile_plan(
     pilot_tokens: Optional[int] = None,
     pilot_seq: int = 4096,
     indexed_shards: Optional[list[dict[str, Any]]] = None,
+    fact_shards: Optional[list[dict[str, Any]]] = None,
+    fact_budget_pct: float = 0.0,
+    fact_max_repeats: int = 0,
     leakage_audit_report: Optional[str] = None,
     seed: Optional[int] = None,
     paired_required: Optional[bool] = None,
@@ -169,9 +173,16 @@ def compile_plan(
 
     shards_final = list(indexed_shards or [])
     if shards_final and validate_shards:
-        shards_final = validate_indexed_shards(shards_final)
+        shards_final = validate_indexed_shards(shards_final, allow_mono=False)
     if eff_paired_req and validate_shards and indexed_shards is not None and len(shards_final) == 0:
         raise ValueError("paired_required=True but indexed_shards is empty")
+
+    fact_shards_final = list(fact_shards or [])
+    if fact_shards_final and validate_shards:
+        fact_shards_final = validate_indexed_shards(fact_shards_final, allow_mono=True)
+    eff_fact_pct = float(fact_budget_pct) if fact_shards_final else 0.0
+    if eff_fact_pct < 0.0 or eff_fact_pct + apct >= 100.0:
+        raise ValueError(f"invalid fact_budget_pct={eff_fact_pct} with alignment_pct={apct}")
 
     # Swap general <-> alignment cleanly (control 5% vs candidate 10% keeps knowledge=45%, code=20%)
     shares = {
@@ -252,6 +263,17 @@ def compile_plan(
         "phases": phase_list,
         "paired_required": eff_paired_req,
         "indexed_shards": shards_final,
+        "fact_shards": fact_shards_final,
+        "fact_budget_pct": eff_fact_pct,
+        "fact_max_repeats": int(fact_max_repeats),
+        "pilot_stream_shares_pct": (
+            {
+                "facts": eff_fact_pct,
+                "alignment": float(apct),
+                "general_filler": round(100.0 - eff_fact_pct - float(apct), 4),
+            }
+            if eff_fact_pct > 0.0 else None
+        ),
         "leakage_audit_report": (_portable_path(leakage_audit_report) if leakage_audit_report else None),
         "pilot_run": pilot_run,
     }

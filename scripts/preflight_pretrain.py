@@ -294,17 +294,24 @@ def main() -> int:
                 clkt_manifest_obj = json.loads(mpath.read_text(encoding="utf-8"))
                 clkt_manifest_hash = file_sha256(mpath)
                 check(isinstance(clkt_manifest_obj, dict), "CLKT manifest is a JSON object")
-                # BUG-01: Mandatory fresh, training-eligible leakage audit report in strict CLKT mode
+                # BUG-01 / BUG-17: Mandatory fresh, training-eligible leakage audit + indexed/fact shard hash check
                 audit_report = clkt_manifest_obj.get("leakage_audit_report")
+                idx_shards = clkt_manifest_obj.get("indexed_shards") or []
+                fact_shards = clkt_manifest_obj.get("fact_shards") or []
                 if check(bool(audit_report), "CLKT manifest declares mandatory leakage_audit_report"):
                     from audit_crosslingual_leakage import verify_audit_report_freshness
                     apath = _resolve(audit_report)
-                    fresh_ok, fresh_errs = verify_audit_report_freshness(apath, base_dir=ROOT)
+                    dpath = _resolve(args.data_dir)
+                    fresh_ok, fresh_errs = verify_audit_report_freshness(
+                        apath,
+                        base_dir=ROOT,
+                        expected_corpus=(dpath if dpath.is_dir() else None),
+                        expected_indexed_shards=list(idx_shards) + list(fact_shards),
+                    )
                     check(fresh_ok, "CLKT leakage audit fresh, non-empty, and eligible_for_training",
                           "; ".join(fresh_errs))
                 # BUG-04: Enforce indexed_shards presence when paired treatment requires them
                 paired_req = clkt_manifest_obj.get("paired_required", True)
-                idx_shards = clkt_manifest_obj.get("indexed_shards") or []
                 if paired_req:
                     check(len(idx_shards) > 0, "CLKT paired manifest declares >=1 indexed_shards")
             except Exception as e:
@@ -317,8 +324,18 @@ def main() -> int:
 
     bucket_bytes = {}
     is_tier_a_9 = any((data_dir / k).is_dir() for k in ("indonesian", "korean", "chinese", "arabic"))
+    is_clkt_pilot_prose = bool(
+        clkt_manifest_obj
+        and clkt_manifest_obj.get("mode") == "pilot"
+        and is_tier_a_9
+        and not (data_dir / "code").is_dir()
+        and not (data_dir / "math").is_dir()
+    )
     extension = [k for k in ('code_ts', 'code_go', 'code_py') if (data_dir / k).is_dir()]
-    base_buckets = BUCKETS_9 if is_tier_a_9 else BUCKETS_5
+    if is_clkt_pilot_prose:
+        base_buckets = ("english", "indonesian", "chinese", "japanese", "korean", "arabic", "mixed")
+    else:
+        base_buckets = BUCKETS_9 if is_tier_a_9 else BUCKETS_5
     buckets = (*base_buckets, *extension)
     remaining = 11_500_000_000 - (args.extension_anchor if args.extension_anchor is not None else 5_010_000_000)
     if args.extension_anchor is not None:
@@ -326,6 +343,10 @@ def main() -> int:
             ap.error('invalid first extension anchor')
         check(len(extension) == 3, 'all three extension directories present')
     target_share = (TARGET_SHARE_9 if is_tier_a_9 else TARGET_SHARE_5).copy()
+    if is_clkt_pilot_prose:
+        raw_p = {k: target_share[k] for k in base_buckets}
+        s_p = sum(raw_p.values())
+        target_share = {k: v / s_p for k, v in raw_p.items()}
     bpt = BYTES_PER_TOKEN.copy()
     if extension:
         from collections import Counter

@@ -288,6 +288,7 @@ def write_indexed_shard(
                 "domain": str(rec.get("domain") or "alignment"),
                 "task": str(rec.get("task") or "parallel"),
                 "split": str(rec.get("split") or "train"),
+                "fact_id": str(rec.get("fact_id") or ""),
                 "src_lang": src_lang,
                 "tgt_lang": tgt_lang,
                 "byte_offset": offset,

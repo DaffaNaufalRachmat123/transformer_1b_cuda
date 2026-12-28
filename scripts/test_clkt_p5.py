@@ -107,6 +107,29 @@ class TestP5EvidenceQAAndSFTBuilder(unittest.TestCase):
             self.assertEqual(rep_tr["full_length_valid"], 0)
             self.assertEqual(rep_tr["truncated_cases"], 5)
 
+    def test_bug30_empty_and_whitespace_outputs_incomplete_and_nonzero(self):
+        items = [{
+            "id": "ev-empty",
+            "evidence_lang": "en",
+            "question_lang": "ja",
+            "evidence": "The archive of Neral-47 opened in 2143.",
+            "question": "ネラル47の資料館は何年に開館しましたか？",
+            "expected_any": ["2143"],
+            "swapped_evidence": "Mount Alvor rises to 4725 meters.",
+        }]
+        with tempfile.TemporaryDirectory() as td:
+            out_dir = Path(td)
+            rep_empty, rc_empty = eval_ntp_phase.run_clkt_evidence_eval(
+                items=items, seq_len=512, vocab_dir="vocab_10", out_dir=out_dir / "empty",
+                model_path="m.st", config_path="config_1b_128k.json", max_tokens=32,
+                infer_fn=lambda prompt, built: ("   \n\t  ", [], 0.01),
+            )
+            self.assertEqual(rc_empty, 2)
+            self.assertEqual(rep_empty["status"], "incomplete")
+            self.assertEqual(rep_empty["full_length_valid"], 0)
+            self.assertEqual(rep_empty["empty_output_cases"], 5)
+            self.assertTrue(all(r["status"] == "incomplete" and not r["counts_as_full_length"] for r in rep_empty["results"]))
+
     def test_build_crosslingual_qa_blocks_probe_leak_and_validates_mask(self):
         facts = [
             {

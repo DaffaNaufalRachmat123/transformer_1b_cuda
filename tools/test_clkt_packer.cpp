@@ -285,10 +285,163 @@ static void test_indexed_shard_checksum_paired_guard_and_resume() {
     printf("[PASS] test_indexed_shard_checksum_paired_guard_and_resume (BUG-04/05/08/10)\n");
 }
 
+static void test_bug14_15_16_19_22_loader_invariants() {
+    fs::path tmp = fs::temp_directory_path() / "clkt_bug14_22_test_dir";
+    fs::remove_all(tmp);
+
+    auto mock_tok = [](const std::string& text, std::vector<uint32_t>& out) {
+        out.clear();
+        if (text.empty()) return;
+        out.push_back(kBOS);
+        size_t n = std::max<size_t>(4, text.size() / 4);
+        for (size_t i = 0; i < n; ++i) out.push_back(100u + (uint32_t)(i % 500));
+        out.push_back(kEOS);
+    };
+
+    // 1) BUG-14: Short file (< seq_len) flushes tail with masked PAD instead of hanging forever
+    {
+        fs::create_directories(tmp / "short" / "english");
+        std::ofstream f(tmp / "short" / "english" / "tiny.txt");
+        f << "Short single document.\n<|endoftext|>\n";
+        f.close();
+        PretrainDatasetConfig cfg;
+        cfg.corpus_root = (tmp / "short").generic_string();
+        cfg.seq_len = 512; cfg.batch_size = 1; cfg.shard_tokens = 512; cfg.prefetch_shards = 2;
+        cfg.curriculum = {{512, 1024, "p0"}};
+        PretrainDataset ds(cfg);
+        ds.set_tokenize_fn(mock_tok);
+        assert(ds.init());
+        std::vector<uint32_t> batch(512);
+        assert(ds.next_batch(batch.data(), 1));
+        assert(!ds.has_fatal_error());
+        bool has_pad = false;
+        for (uint32_t t : batch) if (t == kPAD) has_pad = true;
+        assert(has_pad);
+        ds.interrupt();
+    }
+
+    // 2) BUG-14: Unplayable empty-tokenizing input stops cleanly with finite fatal error (no hang!)
+    {
+        fs::create_directories(tmp / "unplayable" / "english");
+        std::ofstream f(tmp / "unplayable" / "english" / "bad.txt");
+        f << "ignored\n<|endoftext|>\n";
+        f.close();
+        PretrainDatasetConfig cfg;
+        cfg.corpus_root = (tmp / "unplayable").generic_string();
+        cfg.seq_len = 256; cfg.batch_size = 1; cfg.shard_tokens = 256; cfg.prefetch_shards = 2;
+        cfg.curriculum = {{256, 1024, "p0"}};
+        PretrainDataset ds(cfg);
+        ds.set_tokenize_fn([](const std::string&, std::vector<uint32_t>& out){ out.clear(); });
+        assert(ds.init());
+        std::vector<uint32_t> batch(256);
+        assert(!ds.next_batch(batch.data(), 1));
+        assert(ds.has_fatal_error());
+    }
+
+    // 3) BUG-15 / BUG-16 / BUG-19 / BUG-22: 6-language prose corpus + locked fact_shards + pilot vs full capacity
+    {
+        fs::path root6 = tmp / "sixlang";
+        for (const char* b : {"english", "japanese", "indonesian", "korean", "chinese", "arabic"}) {
+            fs::create_directories(root6 / "corpus" / b);
+            std::ofstream ff(root6 / "corpus" / b / "general_filler.txt");
+            for (int i = 0; i < 16; ++i) ff << "Independent general prose paragraph " << b << " " << i << ".\n<|endoftext|>\n";
+        }
+        fs::create_directories(root6 / "corpus" / "facts" / "english");
+        fs::create_directories(root6 / "corpus" / "mixed");
+        fs::create_directories(root6 / "indexes");
+
+        std::string fact_doc = "The archive of Neral-47 opened in 2143.";
+        fs::path fact_txt = root6 / "corpus" / "facts" / "english" / "source.txt";
+        fs::path fact_idx = root6 / "indexes" / "fact_shard_en.idx.jsonl";
+        { std::ofstream tf(fact_txt, std::ios::binary); tf << fact_doc << "\n<|endoftext|>\n"; }
+        {
+            std::ofstream xf(fact_idx);
+            xf << "{\"record_id\":\"rec:f1\",\"group_id\":\"ent:neral47\",\"fact_id\":\"sf-001\","
+               << "\"domain\":\"fiction\",\"task\":\"source_only\",\"src_lang\":\"en\",\"tgt_lang\":\"\","
+               << "\"byte_offset\":0,\"byte_length\":" << fact_doc.size()
+               << ",\"target_byte_offset\":0,\"token_count\":16,\"checksum\":\"" << test_sha256(fact_doc) << "\"}\n";
+        }
+
+        std::string src_p = "<|lang_en|>\nWater boils at 100 C.";
+        std::string tgt_p = "\n<|translate|><|lang_ja|>\n水は100度で沸騰します。";
+        std::string pair_doc = src_p + tgt_p;
+        fs::path pair_txt = root6 / "corpus" / "mixed" / "pairs.txt";
+        fs::path pair_idx = root6 / "indexes" / "pairs.idx.jsonl";
+        { std::ofstream tf(pair_txt, std::ios::binary); tf << pair_doc << "\n<|endoftext|>\n"; }
+        {
+            std::ofstream xf(pair_idx);
+            xf << "{\"record_id\":\"rec:p1\",\"group_id\":\"grp:p1\",\"domain\":\"science\","
+               << "\"task\":\"parallel\",\"src_lang\":\"en\",\"tgt_lang\":\"ja\","
+               << "\"byte_offset\":0,\"byte_length\":" << pair_doc.size()
+               << ",\"target_byte_offset\":" << src_p.size()
+               << ",\"token_count\":32,\"checksum\":\"" << test_sha256(pair_doc) << "\"}\n";
+        }
+
+        // BUG-16: "full" production mode MUST REJECT insufficient capacity (32 * 4 = 128 < 50000)!
+        fs::path m_full_bad = root6 / "manifest_full_bad.json";
+        {
+            std::ofstream mf(m_full_bad);
+            mf << "{\"mode\":\"full\",\"paired_required\":true,\"alignment_pct\":10,\"max_group_repeats\":4,"
+               << "\"total_tokens\":500000,\"indexed_shards\":[{\"text_path\":\"" << pair_txt.generic_string()
+               << "\",\"index_path\":\"" << pair_idx.generic_string() << "\"}]}\n";
+        }
+        {
+            PretrainDatasetConfig cfg;
+            cfg.corpus_root = (root6 / "corpus").generic_string();
+            cfg.manifest_path = m_full_bad.generic_string();
+            cfg.seq_len = 256; cfg.batch_size = 1; cfg.curriculum = {{256, 500000, "p0"}};
+            PretrainDataset ds_full(cfg);
+            ds_full.set_tokenize_fn(mock_tok);
+            assert(!ds_full.init());
+        }
+
+        // BUG-15 / BUG-16 / BUG-19: "pilot" mode initializes Mixed + locked fact_shards from batch 0
+        // without needing transition_phase(), and tracks committed per-fact exposures!
+        fs::path m_pilot = root6 / "manifest_pilot.json";
+        {
+            std::ofstream mf(m_pilot);
+            mf << "{\"mode\":\"pilot\",\"paired_required\":true,\"alignment_pct\":10,\"fact_budget_pct\":20,"
+               << "\"fact_max_repeats\":4,\"max_group_repeats\":4,\"total_tokens\":50000,"
+               << "\"fact_shards\":[{\"text_path\":\"" << fact_txt.generic_string()
+               << "\",\"index_path\":\"" << fact_idx.generic_string() << "\"}],"
+               << "\"indexed_shards\":[{\"text_path\":\"" << pair_txt.generic_string()
+               << "\",\"index_path\":\"" << pair_idx.generic_string() << "\"}]}\n";
+        }
+        {
+            PretrainDatasetConfig cfg;
+            cfg.corpus_root = (root6 / "corpus").generic_string();
+            cfg.manifest_path = m_pilot.generic_string();
+            cfg.seq_len = 256; cfg.batch_size = 2; cfg.shard_tokens = 256; cfg.prefetch_shards = 4;
+            cfg.curriculum = {{256, 50000, "p0"}};
+            PretrainDataset ds_p(cfg);
+            ds_p.set_tokenize_fn(mock_tok);
+            assert(ds_p.init());
+            assert(ds_p.clkt_is_pilot_mode());
+            std::vector<uint32_t> batch(2 * 256);
+            ClktBatchMeta meta;
+            for (int step = 0; step < 12; ++step) {
+                assert(ds_p.next_batch(batch.data(), 2, &meta));
+                uint64_t np = 0;
+                for (uint32_t v : meta.sample_non_pad_tokens) np += v;
+                // Only reconcile committed steps (simulating skipped step on step==3!)
+                if (step != 3) ds_p.reconcile_committed_batch(meta, np);
+            }
+            assert(ds_p.clkt_committed_align_tok() > 0);
+            assert(ds_p.clkt_committed_total_fact_exposures() > 0);
+            assert(ds_p.clkt_committed_fact_exposures("sf-001") <= 4);
+            ds_p.interrupt();
+        }
+    }
+
+    fs::remove_all(tmp);
+    printf("[PASS] test_bug14_15_16_19_22_loader_invariants\n");
+}
+
 int main() {
     test_packer_boundary_3900_plus_300();
     test_packer_exact_4096_4097_and_empty();
     test_indexed_shard_checksum_paired_guard_and_resume();
+    test_bug14_15_16_19_22_loader_invariants();
     printf("ALL CLKT PACKER C++ TESTS PASSED!\n");
     return 0;
 }

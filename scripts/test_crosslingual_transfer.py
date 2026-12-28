@@ -406,6 +406,276 @@ class TestP1EvaluatorAcceptance(unittest.TestCase):
             ect.run_probe([probe], root / "preds.jsonl", str(ckpt), infer_fn=mock_infer, resume=True)
             self.assertEqual(calls["n"], 12)
 
+    def test_bug17_portable_paths_corpus_mismatch_indexed_hash_and_missing_dep(self):
+        from llm_data_pipeline.common.clkt_schema import file_sha256
+        from llm_data_pipeline.mixing.crosslingual import render_pair, write_indexed_shard
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            facts = bch.load_jsonl_facts(ROOT / "eval_data/clkt/fixtures/manual_fictional_facts.jsonl")
+            s = bch.assign_source(bch.group_facts(facts), seed=42)
+            bch.write_splits(*s, eval_out=root / "eval", train_out=root / "train", manifest_out=root / "manifests", seed=42)
+            txt, toff = render_pair("en", "ja", "Water boils at 100 C.", "水は100度で沸騰します。", task="parallel")
+            stxt, sidx = root / "train/mixed/p.txt", root / "indexes/p.idx.jsonl"
+            write_indexed_shard([{"record_id": "r1", "group_id": "g1", "domain": "science", "task": "parallel",
+                                  "src_lang": "en", "tgt_lang": "ja", "target_byte_offset": toff, "text": txt}], stxt, sidx)
+            rep_p = root / "audit.json"
+            rep = acl.run_full_audit(root / "train", root / "eval/probes.jsonl", root / "eval/unseen.jsonl",
+                                     exposures_path=root / "manifests/exposures.jsonl", out_report=rep_p)
+            self.assertTrue(rep["passed"])
+            for k in ("corpus_root", "probes_path", "unseen_path", "exposures_path"):
+                self.assertNotIn("\\", str(rep[k]))
+
+            idx_meta = [{
+                "text_path": str(stxt).replace("\\", "/"),
+                "index_path": str(sidx).replace("\\", "/"),
+                "text_sha256": file_sha256(stxt),
+                "index_sha256": file_sha256(sidx),
+            }]
+            ok0, errs0 = acl.verify_audit_report_freshness(rep_p, expected_corpus=root / "train", expected_indexed_shards=idx_meta)
+            self.assertTrue(ok0, errs0)
+
+            # 1) Non-portable Windows backslash path inside audit report MUST be rejected
+            bad_win = dict(rep)
+            bad_win["corpus_root"] = r"C:\Users\alice\repo\data\clkt\train"
+            win_p = root / "win_audit.json"
+            win_p.write_text(json.dumps(bad_win), encoding="utf-8")
+            ok_w, errs_w = acl.verify_audit_report_freshness(win_p)
+            self.assertFalse(ok_w)
+            self.assertTrue(any("non_portable_backslash_path" in e for e in errs_w), errs_w)
+
+            # 2) Different corpus directory passed to freshness check MUST fail
+            other_c = root / "other_corpus"
+            (other_c / "en").mkdir(parents=True)
+            (other_c / "en/doc.txt").write_text("totally different corpus\n<|endoftext|>\n", encoding="utf-8")
+            ok_c, errs_c = acl.verify_audit_report_freshness(rep_p, expected_corpus=other_c, expected_indexed_shards=idx_meta)
+            self.assertFalse(ok_c)
+            self.assertTrue(any("stale_audit_corpus_hash_mismatch" in e for e in errs_c), errs_c)
+
+            # 3) Mutating 1 byte in indexed companion index MUST fail freshness check
+            orig_idx = sidx.read_bytes()
+            sidx.write_bytes(orig_idx + b" ")
+            ok_i, errs_i = acl.verify_audit_report_freshness(rep_p, expected_corpus=root / "train", expected_indexed_shards=idx_meta)
+            self.assertFalse(ok_i)
+            self.assertTrue(any("stale_indexed_index_path_hash_mismatch" in e for e in errs_i), errs_i)
+            sidx.write_bytes(orig_idx)
+
+            # 4) Missing dependency (deleted probes.jsonl) MUST fail freshness check
+            (root / "eval/probes.jsonl").unlink()
+            ok_m, errs_m = acl.verify_audit_report_freshness(rep_p, expected_corpus=root / "train", expected_indexed_shards=idx_meta)
+            self.assertFalse(ok_m)
+            self.assertTrue(any("stale_missing_probes" in e for e in errs_m), errs_m)
+
+    def test_bug25_exact_disk_materialization_rejects_under_and_over_exposure(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            facts = bch.load_jsonl_facts(ROOT / "eval_data/clkt/fixtures/manual_fictional_facts.jsonl")
+            s = bch.assign_source(bch.group_facts(facts), seed=42)
+            bch.write_splits(*s, eval_out=root / "eval", train_out=root / "train", manifest_out=root / "manifests", seed=42)
+
+            # Case 1: Under-exposure (exposure_count=999 in manifest, only 1 on disk) -> FAIL!
+            exp_rows = [json.loads(ln) for ln in (root / "manifests/exposures.jsonl").read_text(encoding="utf-8").splitlines() if ln.strip()]
+            exp_under = [dict(r) for r in exp_rows]
+            exp_under[0]["exposure_count"] = 999
+            p_under = root / "manifests/exp_under.jsonl"
+            p_under.write_text("\n".join(json.dumps(r, ensure_ascii=False) for r in exp_under) + "\n", encoding="utf-8")
+            rep_u = acl.run_full_audit(root / "train", root / "eval/probes.jsonl", root / "eval/unseen.jsonl",
+                                       exposures_path=p_under, out_report=root / "rep_u.json")
+            self.assertFalse(rep_u["passed"])
+            self.assertEqual(rep_u["summary"]["missing_exposures"], 1)
+            self.assertEqual(rep_u["exposures_verification"]["accounting_scope"], "disk_materialization_only")
+            self.assertEqual(rep_u["exposures_verification"]["exposure_deltas"][0]["delta"], -998)
+            ok_u, _ = acl.verify_audit_report_freshness(root / "rep_u.json")
+            self.assertFalse(ok_u)
+
+            # Case 2: Over-exposure (duplicate statement twice on disk when exposure_count=1) -> FAIL!
+            first = exp_rows[0]
+            src_file = root / "train" / first["src_lang"] / "source.txt"
+            src_file.write_text(src_file.read_text(encoding="utf-8") + first["statement"] + "\n<|endoftext|>\n", encoding="utf-8")
+            rep_o = acl.run_full_audit(root / "train", root / "eval/probes.jsonl", root / "eval/unseen.jsonl",
+                                       exposures_path=root / "manifests/exposures.jsonl", out_report=root / "rep_o.json")
+            self.assertFalse(rep_o["passed"])
+            self.assertEqual(rep_o["summary"]["excess_exposures"], 1)
+            self.assertEqual(rep_o["exposures_verification"]["exposure_deltas"][0]["delta"], +1)
+            ok_o, _ = acl.verify_audit_report_freshness(root / "rep_o.json")
+            self.assertFalse(ok_o)
+
+    def test_bug23_bare_names_and_swapped_en_id_language_compliance(self):
+        # Exact BUG-23 repro: bare proper name MUST NOT pass as EN, ID, or any other language!
+        for lg in LANGS:
+            self.assertIsNone(ect.check_language_compliance("Nadia Darwish", lg))
+            self.assertIsNone(ect.check_language_compliance("2143", lg))
+        # Bare names in non-Latin scripts without grammar -> unassessable (None)
+        self.assertIsNone(ect.check_language_compliance("ブラヴォス", "ja"))
+        self.assertIsNone(ect.check_language_compliance("나디아", "ko"))
+        self.assertIsNone(ect.check_language_compliance("纳迪亚", "zh"))
+        self.assertIsNone(ect.check_language_compliance("نادية", "ar"))
+        # Proper sentences pass own language and FAIL swapped languages across all 6!
+        en_s = "The monument was designed by Nadia Darwish in the north."
+        id_s = "Monumen tersebut dirancang oleh Nadia Darwish di bagian utara."
+        ja_s = "この記念碑はナディア・ダルウィッシュによって設計されました。"
+        ko_s = "이 기념비는 나디아 다르위시가 설계했습니다."
+        zh_s = "这座纪念碑由纳迪亚达尔维什于北部设计完成。"
+        ar_s = "صممت نادية درويش هذا النصب التذكاري في الشمال."
+        samples = {"en": en_s, "id": id_s, "ja": ja_s, "ko": ko_s, "zh": zh_s, "ar": ar_s}
+        for lg, sent in samples.items():
+            self.assertTrue(ect.check_language_compliance(sent, lg), f"{lg} own failed")
+            for other_lg in LANGS:
+                if other_lg != lg:
+                    self.assertFalse(
+                        ect.check_language_compliance(sent, other_lg),
+                        f"{lg} sentence should fail {other_lg}",
+                    )
+        # Factual correctness stays separate from lang_ok when scoring a bare name
+        sc = ect.grade_prediction(
+            {"answers": {"id": ["Nadia Darwish"]}, "questions": {"id": "Siapa arsiteknya?"}},
+            "id",
+            "Nadia Darwish",
+        )
+        self.assertTrue(sc["correct"])
+        self.assertIsNone(sc["lang_ok"])
+        self.assertFalse(sc["combined_ok"])
+        self.assertTrue(sc["ambiguous"])
+
+    def test_bug24_empty_outputs_never_cached_as_ok_and_retried_on_resume(self):
+        probes = [json.loads(ln) for ln in (ROOT / "eval_data/clkt/dev_probes.jsonl").read_text(encoding="utf-8").splitlines() if ln.strip()]
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            preds_p = root / "predictions.jsonl"
+            # Pass 1: all 36 queries return empty/whitespace strings with status="ok"
+            p1 = ect.run_probe(
+                probes, preds_p, "ckpt.st",
+                infer_fn=lambda pr, lg, row: ("   " if lg == "en" else "", 0.01, "ok"),
+                resume=True,
+            )
+            self.assertEqual(len(p1), len(probes) * 6)
+            self.assertTrue(all(r["status"] == "empty_output" for r in p1))
+            rep1 = ect.write_report(root / "r1", ect.collapse_predictions_to_fact_rows(p1), predictions=p1, n_boot=20)
+            self.assertEqual(rep1["gate_status"], "incomplete")
+            self.assertEqual(rep1["gate_exit_code"], 2)
+            self.assertFalse(rep1["technical_ok"])
+            self.assertEqual(rep1["health"]["empty_output_queries"], len(probes) * 6)
+
+            # Pass 2: resume with SAME cache key and valid outputs -> MUST retry ALL 36 empty rows!
+            calls = {"n": 0}
+            def valid_infer(pr, lg, row):
+                calls["n"] += 1
+                return "The answer is unknown in this language.", 0.01, "ok"
+
+            p2 = ect.run_probe(probes, preds_p, "ckpt.st", infer_fn=valid_infer, resume=True)
+            self.assertEqual(calls["n"], len(probes) * 6)
+            self.assertTrue(all(r["status"] == "ok" for r in p2))
+
+            # Pass 3: mix of valid + empty -> resume MUST retry ONLY the empty row, NEVER the valid ones!
+            raw_lines = [json.loads(ln) for ln in preds_p.read_text(encoding="utf-8").splitlines() if ln.strip()]
+            raw_lines[0]["raw_output"] = ""
+            raw_lines[0]["status"] = "ok"  # even legacy corrupt ok+empty rows MUST be retried!
+            preds_p.write_text("\n".join(json.dumps(r, ensure_ascii=False) for r in raw_lines) + "\n", encoding="utf-8")
+            calls["n"] = 0
+            p3 = ect.run_probe(probes, preds_p, "ckpt.st", infer_fn=valid_infer, resume=True)
+            self.assertEqual(calls["n"], 1)
+            self.assertEqual(len(p3), len(probes) * 6)
+
+    def test_bug20_zero_transfer_and_partial_coverage_never_pass_gate(self):
+        probes = [json.loads(ln) for ln in (ROOT / "eval_data/clkt/dev_probes.jsonl").read_text(encoding="utf-8").splitlines() if ln.strip()]
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            # Repro 1 (exact BUG-20): answer ONLY 1 EN fact in EN, all others wrong non-empty -> 5/30 dirs -> INCONCLUSIVE (exit 3)!
+            en_probe = [p for p in probes if p["src_lang"] == "en"][0]
+            def one_en_infer(prompt, lg, pr):
+                if pr["fact_id"] == en_probe["fact_id"] and lg == "en":
+                    return f"The answer is {pr['answers']['en'][0]} in English.", 0.01, "ok"
+                return "The answer is completely incorrect in this language.", 0.01, "ok"
+
+            p_one = ect.run_probe(probes, root / "one/predictions.jsonl", "ckpt.st", infer_fn=one_en_infer, resume=False)
+            rep_one = ect.write_report(root / "one", ect.collapse_predictions_to_fact_rows(p_one), predictions=p_one, n_boot=20)
+            self.assertTrue(rep_one["technical_ok"])
+            self.assertEqual(rep_one["overall"]["valid_directions_of_30"], 5)
+            self.assertEqual(rep_one["gate_status"], "inconclusive")
+            self.assertEqual(rep_one["gate_exit_code"], 3)
+
+            # Repro 2: all 6 source langs known (30/30 valid dirs), but 0% transfer -> FAILED_THRESHOLD (exit 4)!
+            lang_tpl = {
+                "en": "The answer is {} in English.",
+                "ja": "答えは{}です。これは日本語の文です。",
+                "id": "Jawabannya adalah {} dan ini dalam bahasa Indonesia.",
+                "ko": "정답은 {}이며 이것은 한국어 문장입니다.",
+                "zh": "答案是{}，这是一个完整的中文句子。",
+                "ar": "الإجابة هي {} وهذه جملة عربية كاملة.",
+            }
+            def src_only_infer(prompt, lg, pr):
+                if lg == pr["src_lang"]:
+                    return lang_tpl[lg].format(pr["answers"][lg][0]), 0.01, "ok"
+                return lang_tpl[lg].format("WRONG_VALUE_99999"), 0.01, "ok"
+
+            p_src = ect.run_probe(probes, root / "src/predictions.jsonl", "ckpt.st", infer_fn=src_only_infer, resume=False)
+            rep_src = ect.write_report(root / "src", ect.collapse_predictions_to_fact_rows(p_src), predictions=p_src, n_boot=20)
+            self.assertTrue(rep_src["technical_ok"])
+            self.assertEqual(rep_src["overall"]["valid_directions_of_30"], 30)
+            self.assertAlmostEqual(rep_src["overall"]["macro_transfer_30"], 0.0)
+            self.assertEqual(rep_src["gate_status"], "failed_threshold")
+            self.assertEqual(rep_src["gate_exit_code"], 4)
+
+            # Repro 3: all 6 source langs known AND cross-lingual transfer with correct target language -> PASSED (exit 0)!
+            def good_infer(prompt, lg, pr):
+                return lang_tpl[lg].format(pr["answers"][lg][0]), 0.01, "ok"
+
+            p_good = ect.run_probe(probes, root / "good/predictions.jsonl", "ckpt.st", infer_fn=good_infer, resume=False)
+            rep_good = ect.write_report(
+                root / "good", ect.collapse_predictions_to_fact_rows(p_good),
+                predictions=p_good, baseline_fact_rows=ect.collapse_predictions_to_fact_rows(p_src), n_boot=20,
+            )
+            self.assertTrue(rep_good["technical_ok"])
+            self.assertEqual(rep_good["gate_status"], "passed")
+            self.assertEqual(rep_good["gate_exit_code"], 0)
+            self.assertIsNotNone(rep_good["paired_vs_baseline"])
+            self.assertGreater(rep_good["paired_vs_baseline"]["delta_macro_transfer_30"], 0.5)
+
+    def test_bug21_stratified_dev_test_30dirs_and_controlled_600_plus_120_generator(self):
+        # 1) Updated 18-fact smoke fixture covers ALL 6 src langs (30/30 dirs) in BOTH dev and test, plus 36 unseen queries!
+        facts18 = bch.load_jsonl_facts(ROOT / "eval_data/clkt/fixtures/manual_fictional_facts.jsonl")
+        self.assertGreaterEqual(len(facts18), 18)
+        dev18, test18, unseen18 = bch.assign_source(bch.group_facts(facts18), seed=42)
+        self.assertEqual(set(r["src_lang"] for r in dev18), set(LANGS))
+        self.assertEqual(set(r["src_lang"] for r in test18), set(LANGS))
+        self.assertGreaterEqual(len(unseen18) * len(LANGS), 36)  # 1 hit = 2.78% < 5%!
+
+        # 2) Controlled 600 exposed + 120 unseen benchmark generator: exact 300 dev + 300 test + 120 unseen,
+        #    all 6 src langs stratified (50/lang in dev, 50/lang in test), zero group straddling, clean audit!
+        ctrl_facts = bch.generate_controlled_facts(n_exposed=600, n_unseen=120, seed=42)
+        self.assertEqual(len(ctrl_facts), 720)
+        dev_c, test_c, unseen_c = bch.assign_source(
+            bch.group_facts(ctrl_facts), seed=42, unseen_frac=120.0 / 720.0, dev_frac=0.50,
+        )
+        self.assertEqual(len(dev_c), 300)
+        self.assertEqual(len(test_c), 300)
+        self.assertEqual(len(unseen_c), 120)
+        for split_rows in (dev_c, test_c):
+            counts = {lg: sum(1 for r in split_rows if r["src_lang"] == lg) for lg in LANGS}
+            self.assertEqual(counts, {lg: 50 for lg in LANGS})
+        # Disjoint groups across dev / test / unseen
+        g_dev = {r["group_id"] for r in dev_c}
+        g_test = {r["group_id"] for r in test_c}
+        g_uns = {r["group_id"] for r in unseen_c}
+        self.assertTrue(g_dev.isdisjoint(g_test) and g_dev.isdisjoint(g_uns) and g_test.isdisjoint(g_uns))
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            summary = bch.write_splits(
+                dev_c, test_c, unseen_c,
+                eval_out=root / "eval", train_out=root / "train", manifest_out=root / "manifests", seed=42,
+            )
+            self.assertEqual(summary["directions_possible_by_split"], {"dev": 30, "test": 30})
+            # Independent benign filler corpus MUST pass leakage audit with ZERO leaks & ZERO quarantine!
+            bch.generate_general_filler_corpus(root / "train", seed=42, docs_per_lang=8, use_bucket_names=False)
+            rep = acl.run_full_audit(
+                root / "train", root / "eval/probes.jsonl", root / "eval/unseen.jsonl",
+                exposures_path=root / "manifests/exposures.jsonl",
+            )
+            self.assertTrue(rep["passed"], rep["failure_reasons"])
+            self.assertEqual(rep["summary"]["confirmed_leaks"], 0)
+            self.assertEqual(rep["summary"]["missing_exposures"], 0)
+            self.assertEqual(rep["summary"]["excess_exposures"], 0)
+
 
 if __name__ == "__main__":
     unittest.main()

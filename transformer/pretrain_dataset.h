@@ -205,6 +205,7 @@ enum class PairFit { Added, NeedFiller, TooLong };
 struct PairSpan {
     std::string record_id;
     std::string group_id;
+    std::string fact_id;        // BUG-19: non-empty for locked source_only fact shards
     std::string domain;
     std::string task;
     std::string src_lang;
@@ -217,6 +218,7 @@ struct PairSpan {
 struct IndexedRecordEntry {
     std::string record_id;
     std::string group_id;
+    std::string fact_id;
     std::string domain;
     std::string task;
     std::string src_lang;
@@ -230,12 +232,15 @@ struct IndexedRecordEntry {
 
 struct ClktBatchMeta {
     std::vector<std::vector<PairSpan>> sample_spans;
+    std::vector<std::string>           sample_budget_groups;
+    std::vector<uint32_t>              sample_non_pad_tokens;
     uint64_t pairs_complete = 0;
     uint64_t pairs_skipped  = 0;
     uint64_t pairs_too_long = 0;
+    uint64_t facts_emitted  = 0;
 };
 
-// BUG-08: Per-cell 5D quota tracking (phase, domain, task, src_lang, tgt_lang)
+// BUG-08 / BUG-22: Per-cell 5D quota tracking (phase, domain, task, src_lang, tgt_lang)
 struct ClktCellQuota {
     std::string task;
     std::string src_lang;
@@ -244,6 +249,21 @@ struct ClktCellQuota {
     uint64_t    delivered_tokens = 0;
     uint64_t    committed_tokens = 0;
     uint64_t    records_served   = 0;
+};
+
+// BUG-22: Per-phase 4-bucket & 6-subquota target contract from compiled manifest
+struct ClktPhaseTargets {
+    uint32_t seq_len      = 0;
+    uint64_t phase_tokens = 0;
+    std::unordered_map<std::string, uint64_t> group_targets;
+    std::unordered_map<std::string, uint64_t> subquota_targets;
+};
+
+// BUG-22: Global cross-shard bucket progress reconciled on committed optimizer steps
+struct ClktBucketProgress {
+    uint64_t target_tokens    = 0;
+    uint64_t delivered_tokens = 0;
+    uint64_t committed_tokens = 0;
 };
 
 // ---------------------------------------------------------------------------
@@ -263,9 +283,11 @@ struct CorpusFile {
     // Exact context-size tier detected from filename tag (_ctx4k.._ctx128k)
     // or probed average document token length on vocab_10.
     CtxTier     ctx_tier    = CtxTier::T4K;
-    // P3.01/P3.02: Optional CLKT indexed-pair companion index (kept outside corpus_root)
+    // P3.01/P3.02/BUG-19/BUG-22: CLKT indexed pair / locked fact shard metadata
     std::string index_path;
+    std::string budget_group;          // "general", "knowledge", "code", "alignment", or "facts"
     bool        is_indexed_pair = false;
+    bool        is_fact_shard   = false;
     std::vector<IndexedRecordEntry> index_entries;
 };
 
@@ -341,6 +363,7 @@ struct Shard {
     uint32_t n_samples  = 0;
     uint64_t generation = 0;
     Language lang       = Language::Unknown;
+    std::string budget_group;
     uint64_t too_long_rejections = 0;
 };
 
@@ -381,15 +404,22 @@ public:
     // P4.05: Synchronize phase/quota transition (works even if new_seq == old_seq!)
     void transition_phase(uint32_t new_stage, uint32_t new_seq);
 
-    // P3.07 / P4.04 / BUG-05 / BUG-08: CLKT counters, checksum failures & 5D quota reconciliation
+    // P3.07 / P4.04 / BUG-05 / BUG-08 / BUG-14 / BUG-16 / BUG-19 / BUG-22: CLKT counters & reconciliation
+    bool     has_fatal_error()          const { return fatal_error_.load(std::memory_order_acquire); }
+    bool     clkt_is_pilot_mode()       const { return clkt_is_pilot_mode_; }
+    uint64_t clkt_pilot_epoch()         const { return clkt_pilot_epoch_.load(std::memory_order_relaxed); }
     uint64_t clkt_pairs_too_long()      const { return clkt_too_long_.load(std::memory_order_relaxed); }
     uint64_t clkt_pairs_skipped()       const { return clkt_skipped_.load(std::memory_order_relaxed); }
     uint64_t clkt_pairs_consumed()      const { return clkt_consumed_.load(std::memory_order_relaxed); }
     uint64_t clkt_checksum_failures()   const { return clkt_checksum_failures_.load(std::memory_order_relaxed); }
     uint64_t clkt_committed_align_tok() const { return clkt_committed_align_tokens_.load(std::memory_order_relaxed); }
+    uint64_t clkt_committed_fact_exposures(const std::string& fact_id) const;
+    uint64_t clkt_committed_total_fact_exposures() const;
+    uint64_t clkt_committed_bucket_tokens(const std::string& group) const;
     bool     clkt_paired_required()     const { return clkt_paired_required_; }
     const std::string& clkt_manifest_sha256() const { return clkt_manifest_sha256_; }
     float    clkt_alignment_weight()    const { return clkt_alignment_weight_override_; }
+    float    clkt_fact_weight()         const { return clkt_fact_weight_override_; }
 
     void     set_clkt_phase_alignment_weight(float w) {
         {
@@ -467,28 +497,45 @@ private:
         ring_cv_not_full_.notify_all();
     }
 
-    // P3.02: Load and validate CLKT indexed-pair shards declared in cfg_.manifest_path
+    // P3.02 / BUG-16 / BUG-19 / BUG-22: Load & validate CLKT indexed/fact shards & phase targets
     bool load_clkt_manifest_indexes();
+    bool parse_clkt_shard_array(const std::string& content, const std::string& array_key,
+                                bool is_fact_stream, size_t& shards_loaded);
+    void apply_phase_clkt_targets(uint32_t phase_idx);
+    size_t select_clkt_file_by_deficit();
 
     PretrainDatasetConfig cfg_;
     std::atomic<uint32_t> seq_len_atomic_{256};
     std::atomic<uint64_t> generation_{1};
     std::atomic<bool>     pause_prefetch_{false};
     std::atomic<bool>     prefetch_is_paused_{false};
+    std::atomic<bool>     fatal_error_{false};
     std::atomic<uint64_t> clkt_too_long_{0};
     std::atomic<uint64_t> clkt_skipped_{0};
     std::atomic<uint64_t> clkt_consumed_{0};
     std::atomic<uint64_t> clkt_checksum_failures_{0};
     std::atomic<uint64_t> clkt_committed_align_tokens_{0};
     std::atomic<uint64_t> clkt_committed_total_tokens_{0};
+    std::atomic<uint64_t> clkt_pilot_epoch_{0};
     float                 clkt_alignment_weight_override_ = -1.0f;
-    bool                  clkt_paired_required_ = false;
+    float                 clkt_fact_weight_override_      = 0.0f;
+    uint32_t              clkt_fact_max_repeats_          = 0;
+    bool                  clkt_paired_required_           = false;
+    bool                  clkt_is_pilot_mode_             = false;
     std::string           clkt_manifest_sha256_;
-    uint64_t              clkt_total_budget_tokens_ = 0;
-    uint64_t              indexed_cursor_ = 0;
+    uint64_t              clkt_total_budget_tokens_       = 0;
+    uint64_t              indexed_cursor_                 = 0;
+    uint64_t              fact_cursor_                    = 0;
+    double                fact_credit_                    = 0.0;
+    std::mt19937_64       fact_rng_;
     mutable std::mutex    clkt_quota_mtx_;
-    std::unordered_map<std::string, uint32_t>      clkt_group_exposures_;
-    std::unordered_map<std::string, ClktCellQuota> clkt_cell_quotas_;
+    std::unordered_map<std::string, uint32_t>           clkt_group_exposures_;
+    std::unordered_map<std::string, ClktCellQuota>      clkt_cell_quotas_;
+    std::unordered_map<std::string, ClktBucketProgress> clkt_bucket_progress_;
+    std::unordered_map<std::string, uint64_t>           clkt_fact_exposures_;
+    std::unordered_map<std::string, uint32_t>           clkt_fact_delivered_;
+    std::unordered_map<std::string, uint64_t>           clkt_subquota_targets_;
+    std::vector<ClktPhaseTargets>                       clkt_phases_;
     std::vector<CorpusFile> files_;
     uint32_t stage_idx_ = 0;
 

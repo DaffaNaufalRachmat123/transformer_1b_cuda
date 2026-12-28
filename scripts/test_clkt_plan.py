@@ -105,7 +105,7 @@ class TestP4PlanCompilerAndLauncher(unittest.TestCase):
                                exposures_path=root / "manifests/exposures.jsonl", out_report=audit_p)
 
             compiled = ccp.compile_plan(
-                cfg, alignment_pct=10,
+                cfg, alignment_pct=10, seed=77,
                 indexed_shards=[{"text_path": str(stxt), "index_path": str(sidx)}],
                 leakage_audit_report=str(audit_p),
             )
@@ -115,18 +115,26 @@ class TestP4PlanCompilerAndLauncher(unittest.TestCase):
             # Omitting --max_tokens leaves default 180B -> MUST fail against 220B manifest!
             r_bad = subprocess.run(
                 [sys.executable, "-B", "scripts/train_pipeline.py",
-                 "--stages", "pretrain", "--clkt_manifest", str(mpath),
+                 "--stages", "pretrain", "--data_dir", str(root / "train"),
+                 "--clkt_manifest", str(mpath), "--seed", "77",
+                 "--clkt_eval_probes", str(root / "eval/dev_probes.jsonl"),
+                 "--clkt_eval_unseen", str(root / "eval/unseen.jsonl"),
+                 "--clkt_eval_out", str(root / "eval_out"),
                  "--checkpoint_dir", str(root / "ckpt"), "--dry_run"],
                 cwd=str(ROOT), capture_output=True, text=True,
             )
             self.assertNotEqual(r_bad.returncode, 0)
             self.assertIn("conflicts with manifest", r_bad.stdout + r_bad.stderr)
 
-            # Passing explicit --max_tokens 220000000000 & --seed 77 succeeds & forwards --seed 77 (BUG-09)!
+            # Passing explicit --max_tokens 220000000000 & matching --seed 77 succeeds & forwards --seed 77 (BUG-09)!
             r_ok = subprocess.run(
                 [sys.executable, "-B", "scripts/train_pipeline.py",
-                 "--stages", "pretrain", "--clkt_manifest", str(mpath),
+                 "--stages", "pretrain", "--data_dir", str(root / "train"),
+                 "--clkt_manifest", str(mpath),
                  "--max_tokens", "220000000000", "--seed", "77",
+                 "--clkt_eval_probes", str(root / "eval/dev_probes.jsonl"),
+                 "--clkt_eval_unseen", str(root / "eval/unseen.jsonl"),
+                 "--clkt_eval_out", str(root / "eval_out"),
                  "--checkpoint_dir", str(root / "ckpt"), "--dry_run"],
                 cwd=str(ROOT), capture_output=True, text=True,
             )
@@ -134,6 +142,7 @@ class TestP4PlanCompilerAndLauncher(unittest.TestCase):
             rj = json.loads((root / "ckpt/run_pretrain.json").read_text(encoding="utf-8"))
             self.assertIn("--seed", rj["effective_cli"])
             self.assertIn("77", rj["effective_cli"])
+            self.assertTrue(rj["promotable"])
 
             # BUG-04: Paired manifest with empty indexed_shards MUST be blocked by train_pipeline!
             bad_m = dict(compiled)
@@ -142,8 +151,12 @@ class TestP4PlanCompilerAndLauncher(unittest.TestCase):
             bad_mp.write_text(json.dumps(bad_m), encoding="utf-8")
             r_noidx = subprocess.run(
                 [sys.executable, "-B", "scripts/train_pipeline.py",
-                 "--stages", "pretrain", "--clkt_manifest", str(bad_mp),
-                 "--max_tokens", "220000000000",
+                 "--stages", "pretrain", "--data_dir", str(root / "train"),
+                 "--clkt_manifest", str(bad_mp),
+                 "--max_tokens", "220000000000", "--seed", "77",
+                 "--clkt_eval_probes", str(root / "eval/dev_probes.jsonl"),
+                 "--clkt_eval_unseen", str(root / "eval/unseen.jsonl"),
+                 "--clkt_eval_out", str(root / "eval_out2"),
                  "--checkpoint_dir", str(root / "ckpt2"), "--dry_run"],
                 cwd=str(ROOT), capture_output=True, text=True,
             )
@@ -156,11 +169,13 @@ class TestP4PlanCompilerAndLauncher(unittest.TestCase):
             suite = rcp.build_pilot_suite(
                 ROOT / "llm_data_pipeline/configs/clkt_180b.json",
                 out_root=out,
-                pilot_tokens=50_000_000,
+                pilot_tokens=1_000_000,
                 seeds=[42, 43],
+                max_total_suite_tokens=12_500_000,
                 pairs_fixture_path=ROOT / "eval_data/clkt/fixtures/pilot_30dir_pairs.jsonl",
                 holdout_train_dir=ROOT / "data/clkt/train",
                 probes_path=ROOT / "eval_data/clkt/probes.jsonl",
+                eval_probes_path=ROOT / "eval_data/clkt/dev_probes.jsonl",
                 unseen_path=ROOT / "eval_data/clkt/unseen.jsonl",
                 exposures_path=ROOT / "data/clkt/manifests/exposures.jsonl",
                 execute=False,
@@ -180,14 +195,255 @@ class TestP4PlanCompilerAndLauncher(unittest.TestCase):
             self.assertEqual(len(by_id["pilot_C_seed42"]["indexed_shards"]), 1)
             self.assertEqual(len(by_id["pilot_D_seed42"]["indexed_shards"]), 1)
             # Arm A gets measured BOS/END compensation tokens (> 0)
-            self.assertGreater(by_id["pilot_A_seed42"]["effective_total_tokens"], 50_000_000)
-            self.assertEqual(by_id["pilot_B_seed42"]["effective_total_tokens"], 50_000_000)
-            # Portable commands use 'python3' (not Windows C:\...py.exe) and forward --seed
-            self.assertEqual(by_id["pilot_C_seed42"]["cmd"][0], "python3")
-            self.assertIn("--seed", by_id["pilot_C_seed42"]["cmd"])
-            # Isolated corpus directories per arm
-            cdirs = {r["corpus_dir"] for r in suite["runs"]}
-            self.assertEqual(len(cdirs), 8)
+            self.assertGreater(by_id["pilot_A_seed42"]["effective_total_tokens"], 1_000_000)
+            self.assertEqual(by_id["pilot_B_seed42"]["effective_total_tokens"], 1_000_000)
+            # Portable commands use 'python3', forward --seed & mandatory CLKT eval flags (BUG-18/29)
+            cmd_c = by_id["pilot_C_seed42"]["cmd"]
+            self.assertEqual(cmd_c[0], "python3")
+            self.assertIn("--seed", cmd_c)
+            self.assertIn("--clkt_eval_probes", cmd_c)
+            self.assertIn("--clkt_eval_unseen", cmd_c)
+            self.assertIn("--clkt_eval_out", cmd_c)
+            # Isolated corpus & eval output directories per arm
+            self.assertEqual(len({r["corpus_dir"] for r in suite["runs"]}), 8)
+            self.assertEqual(len({r["eval_out_dir"] for r in suite["runs"]}), 8)
+
+    def test_bug28_auto_resume_keeps_experiment_fingerprint_and_requires_passed_gate(self):
+        cfg = json.loads((ROOT / "llm_data_pipeline/configs/clkt_180b.json").read_text(encoding="utf-8"))
+        import audit_crosslingual_leakage as acl
+        import build_crosslingual_holdout as bch
+        from llm_data_pipeline.mixing.crosslingual import render_pair, write_indexed_shard
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            facts = bch.load_jsonl_facts(ROOT / "eval_data/clkt/fixtures/manual_fictional_facts.jsonl")
+            s = bch.assign_source(bch.group_facts(facts), seed=42)
+            bch.write_splits(*s, eval_out=root / "eval", train_out=root / "train", manifest_out=root / "manifests", seed=42)
+            txt, toff = render_pair("en", "ja", "Water boils at 100 C.", "水は100度で沸騰します。", task="parallel")
+            stxt, sidx = root / "train/mixed/p.txt", root / "indexes/p.idx.jsonl"
+            write_indexed_shard([{"record_id": "r1", "group_id": "g1", "domain": "science", "task": "parallel",
+                                  "src_lang": "en", "tgt_lang": "ja", "target_byte_offset": toff, "text": txt}], stxt, sidx)
+            audit_p = root / "audit.json"
+            acl.run_full_audit(root / "train", root / "eval/probes.jsonl", root / "eval/unseen.jsonl",
+                               exposures_path=root / "manifests/exposures.jsonl", out_report=audit_p)
+            compiled = ccp.compile_plan(
+                cfg, alignment_pct=5, pilot_tokens=1_000_000, seed=42,
+                indexed_shards=[{"text_path": str(stxt), "index_path": str(sidx)}],
+                leakage_audit_report=str(audit_p),
+            )
+            mpath = root / "m.json"
+            mpath.write_text(json.dumps(compiled), encoding="utf-8")
+            ckpt = root / "ckpt"
+            base_cmd = [
+                sys.executable, "-B", "scripts/train_pipeline.py",
+                "--stages", "pretrain", "--data_dir", str(root / "train"),
+                "--clkt_manifest", str(mpath), "--max_tokens", "1000000", "--seed", "42",
+                "--clkt_eval_probes", str(root / "eval/dev_probes.jsonl"),
+                "--clkt_eval_unseen", str(root / "eval/unseen.jsonl"),
+                "--clkt_eval_out", str(root / "eval_out"),
+                "--checkpoint_dir", str(ckpt), "--dry_run",
+            ]
+            # Run 1: fresh directory (no --resume)
+            r1 = subprocess.run(base_cmd, cwd=str(ROOT), capture_output=True, text=True)
+            self.assertEqual(r1.returncode, 0, r1.stdout + r1.stderr)
+            rj1 = json.loads((ckpt / "run_pretrain.json").read_text(encoding="utf-8"))
+            self.assertFalse(rj1["resume_enabled"])
+            fp1 = rj1["experiment_fingerprint"]
+
+            # Create placeholder train_state.txt + final ckpt + fingerprint (NO gate yet!) -> auto-resume active
+            (ckpt / "train_state.txt").write_text("step=10\n", encoding="utf-8")
+            (ckpt / "ckpt_pretrain_final.safetensors").write_bytes(b"FINAL")
+            (ckpt / "run_fingerprint_pretrain.txt").write_text(fp1 + "\n", encoding="utf-8")
+            r2 = subprocess.run(base_cmd, cwd=str(ROOT), capture_output=True, text=True)
+            self.assertEqual(r2.returncode, 0, r2.stdout + r2.stderr)
+            rj2 = json.loads((ckpt / "run_pretrain.json").read_text(encoding="utf-8"))
+            self.assertTrue(rj2["resume_enabled"])
+            self.assertEqual(rj2["experiment_fingerprint"], fp1)
+            self.assertNotIn("[SKIP]", r2.stdout)  # missing clkt_gate_final.txt MUST NOT skip!
+
+            # Failed gate MUST NOT skip
+            (ckpt / "clkt_gate_final.txt").write_text("status=failed_threshold\nrc=4\n", encoding="utf-8")
+            r2b = subprocess.run(base_cmd, cwd=str(ROOT), capture_output=True, text=True)
+            self.assertNotIn("[SKIP]", r2b.stdout)
+
+            # Passed gate + matching fingerprint -> IDENTICAL fingerprint AND [SKIP] triggers!
+            (ckpt / "clkt_gate_final.txt").write_text("status=passed\nrc=0\n", encoding="utf-8")
+            r3 = subprocess.run(base_cmd, cwd=str(ROOT), capture_output=True, text=True)
+            self.assertEqual(r3.returncode, 0, r3.stdout + r3.stderr)
+            self.assertIn("[SKIP]", r3.stdout)
+            rj3 = json.loads((ckpt / "run_pretrain.json").read_text(encoding="utf-8"))
+            self.assertEqual(rj3["experiment_fingerprint"], fp1)
+
+            # Changing an experiment parameter (--lr) changes fingerprint & does NOT skip!
+            r4 = subprocess.run(base_cmd + ["--lr", "3e-4"], cwd=str(ROOT), capture_output=True, text=True)
+            self.assertEqual(r4.returncode, 0, r4.stdout + r4.stderr)
+            self.assertNotIn("[SKIP]", r4.stdout)
+            rj4 = json.loads((ckpt / "run_pretrain.json").read_text(encoding="utf-8"))
+            self.assertNotEqual(rj4["experiment_fingerprint"], fp1)
+
+    def test_bug29_launcher_enforces_seed_parity_dev_probes_unseen_and_diagnostic_flag(self):
+        cfg = json.loads((ROOT / "llm_data_pipeline/configs/clkt_180b.json").read_text(encoding="utf-8"))
+        import audit_crosslingual_leakage as acl
+        import build_crosslingual_holdout as bch
+        from llm_data_pipeline.mixing.crosslingual import render_pair, write_indexed_shard
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            facts = bch.load_jsonl_facts(ROOT / "eval_data/clkt/fixtures/manual_fictional_facts.jsonl")
+            s = bch.assign_source(bch.group_facts(facts), seed=42)
+            bch.write_splits(*s, eval_out=root / "eval", train_out=root / "train", manifest_out=root / "manifests", seed=42)
+            txt, toff = render_pair("en", "ja", "Water boils at 100 C.", "水は100度で沸騰します。", task="parallel")
+            stxt, sidx = root / "train/mixed/p.txt", root / "indexes/p.idx.jsonl"
+            write_indexed_shard([{"record_id": "r1", "group_id": "g1", "domain": "science", "task": "parallel",
+                                  "src_lang": "en", "tgt_lang": "ja", "target_byte_offset": toff, "text": txt}], stxt, sidx)
+            audit_p = root / "audit.json"
+            acl.run_full_audit(root / "train", root / "eval/probes.jsonl", root / "eval/unseen.jsonl",
+                               exposures_path=root / "manifests/exposures.jsonl", out_report=audit_p)
+            compiled = ccp.compile_plan(
+                cfg, alignment_pct=5, pilot_tokens=1_000_000, seed=42,
+                indexed_shards=[{"text_path": str(stxt), "index_path": str(sidx)}],
+                leakage_audit_report=str(audit_p),
+            )
+            mpath = root / "m.json"
+            mpath.write_text(json.dumps(compiled), encoding="utf-8")
+
+            # 1) Seed 99 against seed-42 manifest -> REJECTED!
+            r_seed = subprocess.run(
+                [sys.executable, "-B", "scripts/train_pipeline.py",
+                 "--stages", "pretrain", "--data_dir", str(root / "train"),
+                 "--clkt_manifest", str(mpath), "--max_tokens", "1000000", "--seed", "99",
+                 "--clkt_eval_probes", str(root / "eval/dev_probes.jsonl"),
+                 "--clkt_eval_unseen", str(root / "eval/unseen.jsonl"),
+                 "--clkt_eval_out", str(root / "ev1"),
+                 "--checkpoint_dir", str(root / "c1"), "--dry_run"],
+                cwd=str(ROOT), capture_output=True, text=True,
+            )
+            self.assertNotEqual(r_seed.returncode, 0)
+            self.assertIn("manifest seed", r_seed.stdout + r_seed.stderr)
+
+            # 2) Omitting eval flags without --diagnostic_no_eval -> REJECTED!
+            r_noeval = subprocess.run(
+                [sys.executable, "-B", "scripts/train_pipeline.py",
+                 "--stages", "pretrain", "--data_dir", str(root / "train"),
+                 "--clkt_manifest", str(mpath), "--max_tokens", "1000000", "--seed", "42",
+                 "--checkpoint_dir", str(root / "c2"), "--dry_run"],
+                cwd=str(ROOT), capture_output=True, text=True,
+            )
+            self.assertNotEqual(r_noeval.returncode, 0)
+            self.assertIn("--clkt_eval_probes", r_noeval.stdout + r_noeval.stderr)
+
+            # 3) Passing test_probes.jsonl (split='test') instead of dev_probes.jsonl -> REJECTED!
+            r_test = subprocess.run(
+                [sys.executable, "-B", "scripts/train_pipeline.py",
+                 "--stages", "pretrain", "--data_dir", str(root / "train"),
+                 "--clkt_manifest", str(mpath), "--max_tokens", "1000000", "--seed", "42",
+                 "--clkt_eval_probes", str(root / "eval/test_probes.jsonl"),
+                 "--clkt_eval_unseen", str(root / "eval/unseen.jsonl"),
+                 "--clkt_eval_out", str(root / "ev3"),
+                 "--checkpoint_dir", str(root / "c3"), "--dry_run"],
+                cwd=str(ROOT), capture_output=True, text=True,
+            )
+            self.assertNotEqual(r_test.returncode, 0)
+            self.assertIn("split='dev'", r_test.stdout + r_test.stderr)
+
+            # 4) Explicit --diagnostic_no_eval succeeds & marks promotable=False in run.json
+            r_diag = subprocess.run(
+                [sys.executable, "-B", "scripts/train_pipeline.py",
+                 "--stages", "pretrain", "--data_dir", str(root / "train"),
+                 "--clkt_manifest", str(mpath), "--max_tokens", "1000000", "--seed", "42",
+                 "--diagnostic_no_eval", "--checkpoint_dir", str(root / "c4"), "--dry_run"],
+                cwd=str(ROOT), capture_output=True, text=True,
+            )
+            self.assertEqual(r_diag.returncode, 0, r_diag.stdout + r_diag.stderr)
+            rj_diag = json.loads((root / "c4/run_pretrain.json").read_text(encoding="utf-8"))
+            self.assertFalse(rj_diag["promotable"])
+            self.assertTrue(rj_diag["diagnostic_no_eval"])
+
+    def test_bug18_pilot_suite_token_cap_subset_and_fail_fast_execute(self):
+        with tempfile.TemporaryDirectory() as td:
+            out = Path(td) / "pilot_cap"
+            # 1) Reject suite exceeding combined token cap BEFORE launch/materialization
+            with self.assertRaises(ValueError):
+                rcp.build_pilot_suite(
+                    ROOT / "llm_data_pipeline/configs/clkt_180b.json",
+                    out_root=out,
+                    pilot_tokens=5_000_000,
+                    seeds=[42, 43, 44],
+                    arms=["A", "B", "C", "D"],
+                    max_total_suite_tokens=12_500_000,
+                    execute=False,
+                )
+            self.assertFalse((out / "pilot_suite.json").exists())
+
+            # 2) Subset arms=["A","B"] + fail-fast execute stops immediately when arm A fails!
+            executed_ids = []
+            def mock_runner(cmd, run_id):
+                executed_ids.append(run_id)
+                return 7 if run_id == "pilot_A_seed42" else 0
+
+            suite = rcp.build_pilot_suite(
+                ROOT / "llm_data_pipeline/configs/clkt_180b.json",
+                out_root=Path(td) / "pilot_ff",
+                pilot_tokens=200_000,
+                seeds=[42],
+                arms=["A", "B"],
+                max_total_suite_tokens=1_000_000,
+                pairs_fixture_path=ROOT / "eval_data/clkt/fixtures/pilot_30dir_pairs.jsonl",
+                holdout_train_dir=ROOT / "data/clkt/train",
+                probes_path=ROOT / "eval_data/clkt/probes.jsonl",
+                eval_probes_path=ROOT / "eval_data/clkt/dev_probes.jsonl",
+                unseen_path=ROOT / "eval_data/clkt/unseen.jsonl",
+                exposures_path=ROOT / "data/clkt/manifests/exposures.jsonl",
+                execute=True,
+                runner_fn=mock_runner,
+            )
+            self.assertEqual(executed_ids, ["pilot_A_seed42"])
+            self.assertEqual(suite["aborted_on_run_id"], "pilot_A_seed42")
+            self.assertEqual(suite["failed_exit_code"], 7)
+            self.assertEqual(len(suite["runs"]), 1)
+
+    def test_bug19_three_stream_decoupling_fact_parity_and_scaled_arm_a_compensation(self):
+        with tempfile.TemporaryDirectory() as td:
+            out = Path(td) / "pilot_bug19"
+            suite = rcp.build_pilot_suite(
+                ROOT / "llm_data_pipeline/configs/clkt_180b.json",
+                out_root=out,
+                pilot_tokens=1_000_000,
+                seeds=[42],
+                arms=["A", "B", "C", "D"],
+                max_total_suite_tokens=6_000_000,
+                pairs_fixture_path=ROOT / "eval_data/clkt/fixtures/pilot_30dir_pairs.jsonl",
+                holdout_train_dir=ROOT / "data/clkt/train",
+                probes_path=ROOT / "eval_data/clkt/probes.jsonl",
+                eval_probes_path=ROOT / "eval_data/clkt/dev_probes.jsonl",
+                unseen_path=ROOT / "eval_data/clkt/unseen.jsonl",
+                exposures_path=ROOT / "data/clkt/manifests/exposures.jsonl",
+                fact_budget_pct=5.0,
+                fact_max_repeats=16,
+                filler_docs_per_lang=10,
+                execute=False,
+            )
+            by_code = {r["code"]: r for r in suite["runs"]}
+            # Locked fact_shards & fact_budget_pct MUST be IDENTICAL across A, B, C, D!
+            m_by_code = {c: json.loads((ROOT / by_code[c]["manifest_path"]).read_text(encoding="utf-8")) if not Path(by_code[c]["manifest_path"]).is_absolute()
+                         else json.loads(Path(by_code[c]["manifest_path"]).read_text(encoding="utf-8"))
+                         for c in ("A", "B", "C", "D")}
+            for c in ("A", "B", "C", "D"):
+                self.assertEqual(m_by_code[c]["fact_budget_pct"], 5.0)
+                self.assertEqual(len(m_by_code[c]["fact_shards"]), 6)
+                self.assertEqual(m_by_code[c]["pilot_stream_shares_pct"]["facts"], 5.0)
+            # Only general_filler absorbs 5% -> 10% alignment swap (90% -> 85%)!
+            self.assertEqual(m_by_code["C"]["pilot_stream_shares_pct"], {"facts": 5.0, "alignment": 5.0, "general_filler": 90.0})
+            self.assertEqual(m_by_code["D"]["pilot_stream_shares_pct"], {"facts": 5.0, "alignment": 10.0, "general_filler": 85.0})
+            # Identical fact shard text SHA-256 across A, B, C, D!
+            fact_hashes_a = [s["text_sha256"] for s in m_by_code["A"]["fact_shards"]]
+            for c in ("B", "C", "D"):
+                self.assertEqual([s["text_sha256"] for s in m_by_code[c]["fact_shards"]], fact_hashes_a)
+            # Independent benign filler prose exists in all 6 language buckets
+            cdir_d = Path(by_code["D"]["corpus_dir"])
+            for b in ("english", "japanese", "indonesian", "korean", "chinese", "arabic"):
+                self.assertTrue((cdir_d / b / "general_filler.txt").is_file())
+            # Arm A boundary compensation scales proportionally over the 50K alignment budget (>> single-pass overhead!)
+            pm_a = m_by_code["A"]["pilot_run"]
+            self.assertGreater(pm_a["bos_eos_compensation_tokens"], pm_a["per_pass_bos_eos_overhead_tokens"] * 5)
 
 
 if __name__ == "__main__":

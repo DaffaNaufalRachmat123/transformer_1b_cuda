@@ -250,14 +250,14 @@ case "$MODE" in
         ARCH_128K="${ARCH_CFG_128K:-config_1b_128k.json}"
         CLKT_TOKENS=$(python3 -c "import json,sys; print(json.load(open(sys.argv[1]))['total_tokens'])" "$CLKT_MANIFEST")
         CLKT_CURRIC=$(python3 -c "import json,sys; print(json.load(open(sys.argv[1]))['curriculum'])" "$CLKT_MANIFEST")
-        CLKT_CKPT_DIR="${CLKT_CKPT_DIR:-${CKPT_DIR}_clkt}"
-        CLKT_EVAL_ARGS=""
-        if [ -n "${CLKT_EVAL_PROBES:-}" ]; then
-            CLKT_EVAL_ARGS="--clkt_eval_probes ${CLKT_EVAL_PROBES}"
-            [ -n "${CLKT_EVAL_UNSEEN:-}" ] && CLKT_EVAL_ARGS="${CLKT_EVAL_ARGS} --clkt_eval_unseen ${CLKT_EVAL_UNSEEN}"
-            [ -n "${CLKT_EVAL_OUT:-}" ]    && CLKT_EVAL_ARGS="${CLKT_EVAL_ARGS} --clkt_eval_out ${CLKT_EVAL_OUT}"
+        CLKT_MANIFEST_SEED=$(python3 -c "import json,sys; print(json.load(open(sys.argv[1])).get('seed', 42))" "$CLKT_MANIFEST")
+        CLKT_SEED="${SEED:-$CLKT_MANIFEST_SEED}"
+        if [ "$CLKT_SEED" != "$CLKT_MANIFEST_SEED" ]; then
+            echo "[CLKT] ERROR: SEED (${CLKT_SEED}) conflicts with manifest seed (${CLKT_MANIFEST_SEED})."
+            exit 1
         fi
-        echo "=== [CLKT 5D] Manifest=${CLKT_MANIFEST} | Tokens=${CLKT_TOKENS} | Ckpt=${CLKT_CKPT_DIR} ==="
+        CLKT_CKPT_DIR="${CLKT_CKPT_DIR:-${CKPT_DIR}_clkt}"
+        echo "=== [CLKT 5D] Manifest=${CLKT_MANIFEST} | Tokens=${CLKT_TOKENS} | Seed=${CLKT_SEED} | Ckpt=${CLKT_CKPT_DIR} ==="
         mkdir -p "$CLKT_CKPT_DIR"
         CMD=(python3 scripts/train_pipeline.py
             --stages pretrain
@@ -270,7 +270,7 @@ case "$MODE" in
             --curriculum "$CLKT_CURRIC"
             --optimizer muon
             --lr_schedule wsd
-            --seed "${SEED:-42}"
+            --seed "$CLKT_SEED"
             --batch_size "$BATCH_SIZE"
             --global_batch_tokens 262144
             --grad_ckpt auto
@@ -286,10 +286,12 @@ case "$MODE" in
         [ -n "${FP8_ARGS:-}" ] && CMD+=(--fp8)
         [ "${NUM_GPUS:-1}" -gt 1 ] && CMD+=(--ddp --num_gpus "$NUM_GPUS")
         [ "${DRY_RUN:-0}" = "1" ] && CMD+=(--dry_run)
-        if [ -n "${CLKT_EVAL_PROBES:-}" ]; then
+        if [ "${DIAGNOSTIC_NO_EVAL:-0}" = "1" ]; then
+            CMD+=(--diagnostic_no_eval)
+        elif [ -n "${CLKT_EVAL_PROBES:-}" ]; then
             CMD+=(--clkt_eval_probes "$CLKT_EVAL_PROBES")
             [ -n "${CLKT_EVAL_UNSEEN:-}" ] && CMD+=(--clkt_eval_unseen "$CLKT_EVAL_UNSEEN")
-            [ -n "${CLKT_EVAL_OUT:-}" ]    && CMD+=(--clkt_eval_out "$CLKT_EVAL_OUT")
+            CMD+=(--clkt_eval_out "${CLKT_EVAL_OUT:-${CLKT_CKPT_DIR}/clkt_eval}")
         fi
         "${CMD[@]}"
         ;;

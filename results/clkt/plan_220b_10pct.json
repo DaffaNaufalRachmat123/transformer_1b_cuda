@@ -23,6 +23,9 @@
   },
   "budget_unit": "exposure_tokens",
   "curriculum": "4096:143000000000@500000,8192:33000000000@500000,16384:17600000000@750000,32768:13200000000@1000000,65536:8800000000@2500000,131072:4400000000@5000000",
+  "fact_budget_pct": 0.0,
+  "fact_max_repeats": 0,
+  "fact_shards": [],
   "indexed_shards": [],
   "languages": [
     "en",
@@ -32,7 +35,7 @@
     "zh",
     "ar"
   ],
-  "leakage_audit_report": null,
+  "leakage_audit_report": "results/clkt/p1_audit.json",
   "lr_schedule": "wsd",
   "masterplan_domain_mapping": {
     "alignment": "alignment",
@@ -64,6 +67,7 @@
   "max_group_repeats": 4,
   "mode": "full",
   "n_directions": 30,
+  "paired_required": true,
   "phases": [
     {
       "alignment_subquotas": {
@@ -204,7 +208,9 @@
       "seq_len": 131072
     }
   ],
-  "plan_fingerprint": "fd25a90ef050f4d22b38106b",
+  "pilot_run": null,
+  "pilot_stream_shares_pct": null,
+  "plan_fingerprint": "0f3d48384f8980d582a2bc5d",
   "plan_name": "clkt_220b",
   "schema_version": "clkt.v1",
   "seed": 42,

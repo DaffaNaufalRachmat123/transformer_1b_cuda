@@ -21,90 +21,77 @@ Loader C++ CPU, tokenizer asli 98.304 token, seed 42, batch size 1, 110 batch ×
 
 ## BUG-14–18 · Blocker integrasi setelah audit awal
 
-Status berikut hanya berlaku untuk implementasi lokal. Verifikasi ulang di checkout bersih setelah kode dan fixture tersedia di Git.
+Status berikut diperbarui setelah implementasi perbaikan di repo ini. Item Python diverifikasi 2× di host lokal; item C++/CUDA menunggu kompilasi & eksekusi di server Linux/GPU (tidak ada toolchain `g++`/`cmake`/`nvcc` di host Windows lokal).
 
-| ID | Masalah dan lokasi | Status lokal dan kriteria penutupan |
+| ID | Masalah dan lokasi | Status perbaikan dan kriteria penutupan |
 |---|---|---|
-| BUG-14 | `transformer/pretrain_dataset.cpp` — sisa file pendek dibuang; prefetch mengulang shard kosong tanpa batas. | Pilot CPU lulus: dokumen utuh lintas file, PAD di akhir. Uji juga input tak layak harus berhenti dengan error terbatas dan PAD tidak ikut loss GPU. |
-| BUG-15 | `PretrainDataset::init()` — bobot awal `Mixed` nol pada corpus prosa enam bahasa. | Distribusi streaming diperbarui sebelum sampling; pilot memakai jalur terpisah. Uji batch streaming sejak fase pertama tanpa memaksa transisi. |
-| BUG-16 | `init_pilot()` / `load_clkt_manifest_indexes()` — 20 grup × batas 4 hanya mengizinkan 80 paparan tanpa reset, tidak cukup untuk 5M/10M token alignment. | Pilot memakai batas per epoch; produksi memeriksa batas atas berbasis byte. Verifikasi kapasitas token aktual per fase dan penolakan bila kurang; jangan wariskan pengulangan pilot ke produksi. |
-| BUG-17 | `scripts/audit_crosslingual_leakage.py`, `scripts/train_pipeline.py` — path Windows absolut membuat audit basi di mesin lain. | Artefak lokal diregenerasi; preflight/dry-run lulus. Uji checkout baru, corpus berbeda, hash indeks berubah dan dependensi hilang. |
-| BUG-18 | `scripts/run_clkt_pilot.py` — flag evaluasi hilang, suite 12 × 100M bisa berjalan tanpa batas gabungan atau berhenti saat gagal. | Generator lokal meneruskan probe, unseen dan output terisolasi, mendukung subset, batas default 1M token termasuk cadangan batch terakhir dan berhenti saat subprocess gagal. Uji penolakan sebelum launch serta kegagalan arm pertama; lihat BUG-29. |
+| BUG-14 | `transformer/pretrain_dataset.cpp` — sisa file pendek dibuang; prefetch mengulang shard kosong tanpa batas. | *(kode C++ diperbaiki; menunggu `./build/test_clkt_packer`)* Tail flush dengan `cfg_.pad_id` ditambahkan pada branch monolingual `load_shard()`, dan `prefetch_loop()` berhenti dengan `fatal_error_` setelah 50 shard kosong berturut-turut (`test_bug14_15_16_19_22_loader_invariants`). |
+| BUG-15 | `PretrainDataset::init()` — bobot awal `Mixed` nol pada corpus prosa enam bahasa. | *(kode C++ diperbaiki; menunggu `./build/test_clkt_packer`)* `init()` sekarang memanggil `update_lang_weights()` setelah `load_clkt_manifest_indexes()` dan sebelum `rebuild_distribution()`, memisahkan `fact_shards`/`indexed_shards`/unpaired `Mixed` tanpa dilusi ukuran byte. |
+| BUG-16 | `init_pilot()` / `load_clkt_manifest_indexes()` — 20 grup × batas 4 hanya mengizinkan 80 paparan tanpa reset, tidak cukup untuk 5M/10M token alignment. | *(kode C++ diperbaiki; menunggu `./build/test_clkt_packer`)* Mode `"full"` memvalidasi kapasitas token alignment & task sebelum prefetch dan menolak defisit; hanya mode `"pilot"` eksplisit yang mereset counter per epoch (`clkt_pilot_epoch_`). |
+| [x] BUG-17 | `scripts/audit_crosslingual_leakage.py`, `scripts/train_pipeline.py`, `scripts/preflight_pretrain.py` — path Windows absolut membuat audit basi di mesin lain. | *(lulus uji lokal 2×: `test_bug17_portable_paths_corpus_mismatch_indexed_hash_and_missing_dep`)* Path POSIX relatif dipaksa, backslash/drive path ditolak, `expected_corpus` + hash `indexed_shards` & `fact_shards` diverifikasi, seluruh artefak `results/clkt/` & `data/clkt/manifests/` diregenerasi bebas path Windows. |
+| [x] BUG-18 | `scripts/run_clkt_pilot.py` — flag evaluasi hilang, suite 12 × 100M bisa berjalan tanpa batas gabungan atau berhenti saat gagal. | *(lulus uji lokal 2×: `test_bug18_pilot_suite_token_cap_subset_and_fail_fast_execute`)* Default `--pilot_tokens 1_000_000`, `--max_total_suite_tokens 12_500_000` (termasuk cadangan batch terakhir), subset `--arms`, penerusan `--clkt_eval_probes`/`--clkt_eval_unseen`/`--clkt_eval_out` unik, dan fail-fast saat subprocess gagal. |
 
 ## BUG-19–30 · Temuan terbuka dari inspeksi ulang
 
-### [ ] BUG-19 · Kritis · P4 — paparan fakta tidak setara (terukur)
+### [ ] BUG-19 · Kritis · P4 — paparan fakta tidak setara *(Python 3-stream & kompensasi terskala lulus uji lokal `test_bug19_three_stream_decoupling_fact_parity_and_scaled_arm_a_compensation`; loader C++ `fact_shards` menunggu `./build/test_clkt_packer` & verifikasi GPU)*
 
-- **Lokasi:** `scripts/run_clkt_pilot.py:152–159`, `transformer/pretrain_dataset.cpp:459–489`.
-- **Bukti:** D menerima 1.076 paparan lebih sedikit dari A (−5,24%) dan 1.074 lebih sedikit dari C. Tambahan alignment menggantikan fakta sumber. Menyalin file yang sama tidak menyamakan paparan. Kompensasi batas dokumen A dihitung sekali, padahal corpus berulang.
-- **Lulus bila:** pisahkan anggaran fakta, general filler dan bridge. Kunci jadwal fakta per ID/bahasa/seed; tambahan alignment hanya menggantikan filler. Bandingkan jumlah aktual per fakta pada langkah optimizer yang berhasil, termasuk pengulangan, padding dan batch terakhir.
+- **Lokasi:** `scripts/run_clkt_pilot.py`, `scripts/compile_clkt_plan.py`, `transformer/pretrain_dataset.{h,cpp}`.
+- **Perbaikan:** Pisahkan 3 stream independen (`fact_shards` terkunci 5% identik di A–D + `fact_rng_` terpisah, `general_filler` independen menyerap swap 5%↔10%, `alignment` 5% vs 10%). Kompensasi batas dokumen Arm A diskalakan proporsional terhadap anggaran token alignment (`+618` tok pada 1M, bukan `+37` satu pass). Tracking paparan per `fact_id` direkonsiliasi hanya pada langkah optimizer yang committed.
 
-### [ ] BUG-20 · Kritis · P1/P5 — `passed` saat transfer nol (simulasi evaluator)
+### [x] BUG-20 · Kritis · P1/P5 — `passed` saat transfer nol *(lulus uji lokal 2×: `test_bug20_zero_transfer_and_partial_coverage_never_pass_gate`; sinkronisasi `train_cuda.cu` menunggu build NVCC)*
 
-- **Lokasi:** `scripts/eval_crosslingual_transfer.py:476–506`, `transformer/train_cuda.cu::run_clkt_eval`.
-- **Reproduksi:** jawab benar hanya satu fakta dev dalam bahasa sumber EN, semua jawaban lain salah tetapi tidak kosong. Hasil: 5/30 arah valid, 0/20 non-EN, akurasi sumber 16,67%, transfer dan combined transfer 0%, exit 0 `passed`. Tanpa denominator sama sekali evaluator sudah mengembalikan `inconclusive`.
-- **Lulus bila:** bedakan evaluasi selesai secara teknis dari kelayakan promosi. Tetapkan ambang minimum fakta dikuasai per sumber, cakupan, akurasi sumber dan transfer dengan bahasa target benar. Cakupan kurang harus `inconclusive`; skor di bawah ambang tidak boleh mempromosikan fase. Laporkan hasil kontrol dan perbandingan pada fakta yang dikuasai kedua model.
+- **Lokasi:** `scripts/eval_crosslingual_transfer.py`, `transformer/train_cuda.cu::run_clkt_eval`.
+- **Perbaikan:** Memisahkan `technical_ok` dari `gate_status` (`passed`=0, `failed`=1, `incomplete`=2, `inconclusive`=3, `failed_threshold`=4) dengan ambang `min_known_per_src`, `min_valid_directions=30`, `min_acc_src=0.25`, `min_combined_transfer=0.05`, serta dukungan `--compare_predictions` untuk perbandingan pada fakta yang dikuasai bersama. 1 fakta EN (5/30 arah) → `inconclusive` (exit 3); transfer 0% → `failed_threshold` (exit 4).
 
-### [ ] BUG-21 · Kritis · P1/P4 — hafalan ekstrem dan test tidak mencakup 30 arah (terukur)
+### [x] BUG-21 · Kritis · P1/P4 — hafalan ekstrem dan test tidak mencakup 30 arah *(lulus uji lokal 2×: `test_bug21_stratified_dev_test_30dirs_and_controlled_600_plus_120_generator`)*
 
-- **Lokasi:** `scripts/run_clkt_pilot.py`, `transformer/pretrain_dataset.cpp:398–489`, `eval_data/clkt/`.
-- **Bukti:** hanya 10 fakta, 20 grup bridge, tanpa general corpus independen. Rata-rata paparan per fakta dalam 110 batch: A 2.052, B 2.051, C 2.052, D 1.945. Proyeksi linear pada 100M token sekitar 430–460 ribu kali per fakta, bukan hasil training.
-- **Cakupan:** dev satu fakta per bahasa; test hanya KO/AR/ID/ZH, sehingga maksimal 20/30 arah dan tidak dapat menguji EN→JA maupun JA→EN. Dua fakta unseen memberi 12 pertanyaan; satu hit saja = 8,33%, melampaui batas 5%.
-- **Lulus bila:** gunakan fixture kecil hanya untuk smoke test. Tambahkan filler independen, batasi pengulangan, stratifikasi enam sumber di dev dan test, pisahkan grup sebelum rendering. Target awal 600 fakta terpapar dan 120 kontrol; laporkan denominator aktual dan interval ketidakpastian. Pertanyaan closed-book tidak boleh memuat bukti atau jawaban.
+- **Lokasi:** `scripts/build_crosslingual_holdout.py`, `scripts/run_clkt_pilot.py`, `eval_data/clkt/fixtures/manual_fictional_facts.jsonl`.
+- **Perbaikan:** Fixture smoke diperluas ke 18 fakta (6 dev 30/30 arah, 6 test 30/30 arah termasuk EN↔JA, 6 unseen = 36 query). Ditambahkan stratifikasi 6 bahasa independen di dev & test, generator terkontrol `--generate_controlled_n 600 --generate_unseen_n 120` (300 dev + 300 test + 120 unseen, nol bocor jawaban di pertanyaan), dan generator filler prosa independen `generate_general_filler_corpus()` + batas `fact_max_repeats`.
 
-### [ ] BUG-22 · Kritis · P4 — kuota 5D belum ditegakkan secara global (inspeksi kode)
+### [ ] BUG-22 · Kritis · P4 — kuota 5D belum ditegakkan secara global *(seleksi lintas shard berbasis defisit committed, validasi kapasitas/task produksi, transisi fase sama-panjang & tabel deviasi diterapkan di `pretrain_dataset.{h,cpp}` & `train_cuda.cu`; menunggu build & uji C++/GPU)*
 
-- **Lokasi:** `transformer/pretrain_dataset.cpp:365–395,1352–1386,1427–1456,1500–1534`.
-- **Bukti:** file dipilih sebelum defisit record dievaluasi dalam shard. Kuota task yang tidak terwakili dapat hanya memicu peringatan. Bobot bahasa dan pencatatan cell tidak menjamin alokasi global. Sampler maju ketika batch dibaca meski optimizer bisa melewatkan update.
-- **Lulus bila:** validasi kapasitas sebelum launch; pilih berdasarkan defisit lintas shard dan rekonsiliasi token non-PAD yang benar-benar dikomit lintas rank. Uji shard timpang, task kosong, langkah dilewati, resume dan transisi fase dengan panjang sama. Untuk kandidat 180B verifikasi general/knowledge/code/alignment 25/45/20/10%, serta parallel/wiki comparable/interleaved/anchor/QA/code-switch 6/4/3/2/2/1B. Gunakan target manifest masing-masing untuk kontrol dan 220B. Laporkan deviasi per fase, domain, bahasa, konteks, task dan arah.
+- **Lokasi:** `transformer/pretrain_dataset.{h,cpp}`, `transformer/train_cuda.cu`.
+- **Perbaikan:** `load_clkt_manifest_indexes()` mem-parse target 4-bucket & 6-subquota per fase serta menolak defisit kapasitas atau task kosong di mode produksi `"full"`. `select_clkt_file_by_deficit()` memilih bucket dan shard berindeks berdasarkan defisit committed lintas shard sebelum membuka file; `reconcile_committed_batch()` hanya merekonsiliasi non-PAD pada langkah optimizer yang tidak dilewati; `report_clkt_quotas()` melaporkan deviasi per fase, bucket, task, arah, dan fakta.
 
-### [ ] BUG-23 · Tinggi · P1 — nama saja lolos sebagai EN dan ID (direproduksi)
+### [x] BUG-23 · Tinggi · P1 — nama saja lolos sebagai EN dan ID *(lulus uji lokal 2×: `test_bug23_bare_names_and_swapped_en_id_language_compliance`)*
 
-- **Lokasi:** `scripts/eval_crosslingual_transfer.py:94–138`.
-- **Bukti:** `check_language_compliance("Nadia Darwish", lang)` menghasilkan `True` untuk `en` dan `id` ketika kedua hit kata penanda nol. Ini dapat menaikkan `combined_transfer` tanpa bukti bahasa jawaban.
-- **Lulus bila:** nama, angka, dan teks tanpa bukti bahasa memadai berstatus tidak dapat dinilai; nilai fakta tetap terpisah. Uji kalimat EN/ID yang benar, tertukar, dan jawaban ambigu di enam bahasa.
+- **Lokasi:** `scripts/eval_crosslingual_transfer.py::check_language_compliance`.
+- **Perbaikan:** Mensyaratkan bukti linguistik positif (kata fungsi EN/ID tidak ambigu, Hiragana untuk JA, panjang & struktur kata untuk KO/ZH/AR). Nama diri tanpa konteks (`"Nadia Darwish"`, `"ブラヴォス"`, angka) mengembalikan `None` (tidak dapat dinilai) di keenam bahasa sementara nilai fakta (`correct`) tetap dinilai terpisah.
 
-### [ ] BUG-24 · Tinggi · P1/P5 — jawaban kosong tersimpan sebagai sukses (direproduksi)
+### [x] BUG-24 · Tinggi · P1/P5 — jawaban kosong tersimpan sebagai sukses *(lulus uji lokal 2×: `test_bug24_empty_outputs_never_cached_as_ok_and_retried_on_resume`)*
 
-- **Lokasi:** `scripts/eval_crosslingual_transfer.py:238–255`.
-- **Bukti:** hasilkan 36 jawaban kosong dengan status `ok`, lalu ulangi dengan fungsi inferensi yang valid dan cache sama. Seluruh 36 tetap kosong; kedua evaluasi `incomplete`.
-- **Lulus bila:** resume hanya memakai hasil valid dan tidak kosong; ulangi baris kosong, whitespace, error atau timeout. Uji cache campuran dan pastikan baris valid tidak diinferensi ulang.
+- **Lokasi:** `scripts/eval_crosslingual_transfer.py::run_probe`.
+- **Perbaikan:** Keluaran kosong/whitespace selalu diberi `status="empty_output"` dan `gate_status="incomplete"` (exit 2). Resume cache hanya memakai ulang baris dengan `eval_cache_key` cocok, `status=="ok"`, DAN `raw_output.strip() != ""`; baris kosong/error/timeout diulang tanpa menginferensi ulang baris valid.
 
-### [ ] BUG-25 · Tinggi · P1 — audit hanya memeriksa keberadaan fakta (direproduksi)
+### [x] BUG-25 · Tinggi · P1 — audit hanya memeriksa keberadaan fakta *(lulus uji lokal 2×: `test_bug25_exact_disk_materialization_rejects_under_and_over_exposure`)*
 
-- **Lokasi:** `scripts/audit_crosslingual_leakage.py:472–504`.
-- **Bukti:** ubah satu `exposure_count` menjadi 999 pada salinan manifest, corpus berisi satu kemunculan. Audit baru dan freshness tetap lolos.
-- **Lulus bila:** cocokkan jumlah materialisasi per ID dan bahasa dengan kontrak, tolak kekurangan dan kelebihan, laporkan selisih. Catat paparan optimizer terpisah dari jumlah salinan di disk (BUG-19).
+- **Lokasi:** `scripts/audit_crosslingual_leakage.py::verify_exposures`.
+- **Perbaikan:** Mencocokkan jumlah materialisasi disk secara eksak (`actual == expected_count`) per `(fact_id, src_lang)`, menolak baik kekurangan (`missing_exposures`) maupun kelebihan (`excess_exposures`), melaporkan `exposure_deltas`, dan menandai cakupan `accounting_scope: "disk_materialization_only"` terpisah dari paparan optimizer.
 
-### [ ] BUG-26 · Tinggi · P5 — resume dapat melewati gate yang belum dibuat (risiko kode)
+### [ ] BUG-26 · Tinggi · P5 — resume dapat melewati gate yang belum dibuat *(persistensi atomik `clkt_pending_gate.txt` + `pending_gate_*` di `train_state.txt`, verifikasi `ckpt_gen`, dan dukungan fase sama-panjang diterapkan di `train_cuda.cu`; menunggu build NVCC & simulasi crash GPU)*
 
-- **Lokasi:** `transformer/train_cuda.cu:1919–1936,2035–2060,2430–2478`.
-- **Skenario:** proses berhenti sesudah checkpoint fase disimpan, sebelum atau selama NTP, sebelum marker CLKT dibuat. Resume menghitung fase dari token lalu hanya memeriksa marker yang ada.
-- **Lulus bila:** simpan kewajiban evaluasi bersama generasi checkpoint. Gate hilang, rusak, salah generasi atau belum lulus harus memblokir promosi sampai dievaluasi ulang. Simulasikan interupsi di setiap batas simpan, NTP dan CLKT, termasuk dua fase dengan panjang sama.
+- **Lokasi:** `transformer/train_cuda.cu`.
+- **Perbaikan:** Kewajiban evaluasi disimpan atomik (`clkt_pending_gate.txt` + `train_state.txt`) dengan `ckpt_gen` SEBELUM checkpoint & NTP/CLKT dijalankan, termasuk pada dua fase berurutan dengan `seq_len` sama (tag unik `p<idx>_seq<len>`, perbaikan bug `prev_phase`). Saat resume, gate yang hilang, rusak, salah generasi, atau belum `passed` wajib dievaluasi ulang dan memblokir promosi hingga lulus.
 
-### [ ] BUG-27 · Tinggi · P4 — risiko deadlock checkpoint DDP (belum diuji GPU)
+### [ ] BUG-27 · Tinggi · P4 — risiko deadlock checkpoint DDP *(konsensus kolektif `do_save`/`do_timed_upload`/`any_done`/`do_final_eval` + pemeriksaan kegagalan tulis `save_checkpoint` diterapkan di `train_cuda.cu`; menunggu build `USE_DDP` & uji 2-GPU)*
 
-- **Lokasi:** `transformer/train_cuda.cu:2340–2410,3259–3265`.
-- **Skenario:** waktu lokal rank 0 melewati `TW_UPLOAD_INTERVAL_SEC` lebih dahulu. Rank 0 masuk collective `save_generation`, rank lain melanjutkan training. Sinyal berhenti yang diterima satu rank juga bisa membedakan urutan collective.
-- **Lulus bila:** semua rank menyepakati keputusan simpan/berhenti sebelum bercabang. Uji dua GPU dengan jeda antar-rank, sinyal satu rank dan kegagalan tulis; semua selesai atau gagal bersama tanpa hang dan tanpa marker parsial.
+- **Lokasi:** `transformer/train_cuda.cu`.
+- **Perbaikan:** Seluruh rank menyepakati keputusan simpan (`do_save`, `do_timed_upload`), berhenti (`any_done`), dan evaluasi final (`do_final_eval`) melalui `allreduce_scalar_max` sebelum bercabang. `save_checkpoint()` mengembalikan `bool`; jika tulis model/optimizer atau `sampler_rank<r>.state` gagal di rank mana pun, `sampler_commit.txt` tidak diterbitkan dan semua rank berhenti bersama tanpa hang.
 
-### [ ] BUG-28 · Menengah · P0/P4 — auto-resume mengubah fingerprint (dry-run)
+### [x] BUG-28 · Menengah · P0/P4 — auto-resume mengubah fingerprint *(lulus uji lokal 2×: `test_bug28_auto_resume_keeps_experiment_fingerprint_and_requires_passed_gate`)*
 
-- **Lokasi:** `scripts/train_pipeline.py::build_pretrain_cmd`, `write_pipeline_run_json`, `stage_already_done`.
-- **Bukti:** simpan fingerprint dry-run pertama, buat placeholder `train_state.txt` dan checkpoint final di direktori sementara. Perintah identik berikutnya menambah `--resume` ke `effective_cli`; fingerprint berubah dan `[SKIP]` tidak muncul.
-- **Lulus bila:** pisahkan identitas eksperimen dari flag operasional. Run selesai dengan gate valid dilewati; perubahan seed, data, model atau konfigurasi eksperimen tetap terdeteksi.
+- **Lokasi:** `scripts/train_pipeline.py::canonical_experiment_cli`, `write_pipeline_run_json`, `stage_already_done`.
+- **Perbaikan:** Identitas eksperimen (`experiment_fingerprint`) dipisahkan dari flag operasional (`--resume`, `--checkpoint_dir`, `--log_every`, `--save_every`, `--upload_*`, `--run_json`, `--clkt_eval_out`). `[SKIP]` hanya aktif jika checkpoint final ada, `experiment_fingerprint` cocok, DAN `clkt_gate_final.txt` berstatus `passed`.
 
-### [ ] BUG-29 · Menengah · P0/P5 — seed dan evaluasi pilot tidak diwajibkan launcher (dry-run)
+### [x] BUG-29 · Menengah · P0/P5 — seed dan evaluasi pilot tidak diwajibkan launcher *(lulus uji lokal 2×: `test_bug29_launcher_enforces_seed_parity_dev_probes_unseen_and_diagnostic_flag`)*
 
-- **Lokasi:** `scripts/train_pipeline.py:521–578`, `scripts/run_clkt_pilot.py`.
-- **Bukti:** manifest B seed 42 diterima dengan `--seed 99`. Percobaan terpisah dengan `--clkt_eval_probes` dan `--clkt_eval_unseen` kosong juga exit 0. Generator normal meneruskan flag, tetapi launcher tidak menegakkan kontraknya.
-- **Lulus bila:** tolak seed berbeda dan evaluasi wajib yang hilang sebelum training pilot. Verifikasi hash input, split dev, kontrol unseen serta lokasi output unik. Pisahkan mode diagnostik tanpa evaluasi dari run yang boleh dipromosikan.
+- **Lokasi:** `scripts/train_pipeline.py`, `scripts/run_1b_opt.sh`, `scripts/run_clkt_pilot.py`.
+- **Perbaikan:** Launcher menolak `--seed` yang berbeda dari manifest, mewajibkan `--clkt_eval_probes` (harus `split='dev'`, menolak `test`), `--clkt_eval_unseen`, dan `--clkt_eval_out` terisolasi (mencatat SHA-256 & `promotable: true` di `run.json`), kecuali mode eksplisit `--diagnostic_no_eval` (`promotable: false`).
 
-### [ ] BUG-30 · Menengah · P5 — jawaban kosong dihitung sebagai kasus long-context valid (inspeksi kode)
+### [x] BUG-30 · Menengah · P5 — jawaban kosong dihitung sebagai kasus long-context valid *(lulus uji lokal 2×: `test_bug30_empty_and_whitespace_outputs_incomplete_and_nonzero`)*
 
-- **Lokasi:** `scripts/eval_ntp_phase.py:334–444`.
-- **Bukti:** `counts_full_length` hanya memeriksa mode original, status dan truncation. String kosong dapat dihitung sebagai kasus valid dan menghasilkan exit 0.
-- **Lulus bila:** keluaran kosong atau whitespace berstatus `incomplete`, tidak masuk penyebut valid dan menyebabkan exit nonzero. Uji original pada 10/50/90% serta kontrol removed/swapped. Pisahkan diagnostik dengan bukti dari transfer closed-book.
+- **Lokasi:** `scripts/eval_ntp_phase.py::run_clkt_evidence_eval`.
+- **Perbaikan:** Keluaran kosong atau whitespace diberi `status="incomplete"`, `counts_as_full_length=False`, tidak masuk penyebut valid, tercatat di `empty_output_cases`, dan mengembalikan exit code `2`.
 
 ## Prioritas setelah inspeksi ulang
 

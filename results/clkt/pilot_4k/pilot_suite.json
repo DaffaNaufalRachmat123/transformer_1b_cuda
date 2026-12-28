@@ -1,4 +1,11 @@
 {
+  "aborted_on_run_id": null,
+  "arms": [
+    "A",
+    "B",
+    "C",
+    "D"
+  ],
   "comparisons": [
     {
       "base": "A",
@@ -20,8 +27,11 @@
     }
   ],
   "executed": false,
+  "failed_exit_code": 0,
+  "last_batch_reserve_tokens": 4096,
+  "max_total_suite_tokens": 12500000,
   "mode": "generate_only",
-  "pilot_tokens": 100000000,
+  "pilot_tokens": 1000000,
   "runs": [
     {
       "cmd": [
@@ -39,10 +49,16 @@
         "vocab_10",
         "--clkt_manifest",
         "results/clkt/pilot_4k/pilot_A_seed42/manifest.json",
+        "--clkt_eval_probes",
+        "eval_data/clkt/dev_probes.jsonl",
+        "--clkt_eval_unseen",
+        "eval_data/clkt/unseen.jsonl",
+        "--clkt_eval_out",
+        "results/clkt/pilot_4k/pilot_A_seed42/clkt_eval",
         "--max_tokens",
-        "100000037",
+        "1000618",
         "--curriculum",
-        "4096:100000037@500000",
+        "4096:1000618@500000",
         "--lr_schedule",
         "wsd",
         "--seed",
@@ -53,14 +69,100 @@
       "code": "A",
       "corpus_dir": "results/clkt/pilot_4k/pilot_A_seed42/corpus",
       "directions_covered": 0,
-      "effective_total_tokens": 100000037,
+      "effective_total_tokens": 1000618,
+      "eval_out_dir": "results/clkt/pilot_4k/pilot_A_seed42/clkt_eval",
       "executed": false,
       "exit_code": null,
+      "fact_shards": [
+        {
+          "by_direction": {
+            "en->None": 2
+          },
+          "by_task": {
+            "source_only": 2
+          },
+          "index_path": "results/clkt/pilot_4k/pilot_A_seed42/indexes/fact_shard_en.idx.jsonl",
+          "index_sha256": "29e6dad006b27addb5b1de4ffe958ee83f98b9c7853d725209d88fceed9fd73e",
+          "records": 2,
+          "text_path": "results/clkt/pilot_4k/pilot_A_seed42/corpus/facts/english/source.txt",
+          "text_sha256": "5290dc4d50f0b03cb2dfdc6b6453316d5ac0b5c407e804006290fbe2607c0e03"
+        },
+        {
+          "by_direction": {
+            "ja->None": 2
+          },
+          "by_task": {
+            "source_only": 2
+          },
+          "index_path": "results/clkt/pilot_4k/pilot_A_seed42/indexes/fact_shard_ja.idx.jsonl",
+          "index_sha256": "4337306dc3adbb3250e1803c036430aeaa187eb5ed304bc4d4475fb7f0f70738",
+          "records": 2,
+          "text_path": "results/clkt/pilot_4k/pilot_A_seed42/corpus/facts/japanese/source.txt",
+          "text_sha256": "9ccd662b71033f44d9c01183aa4937cb8cc237fa8d82a029451cd6a1e3f1995d"
+        },
+        {
+          "by_direction": {
+            "id->None": 2
+          },
+          "by_task": {
+            "source_only": 2
+          },
+          "index_path": "results/clkt/pilot_4k/pilot_A_seed42/indexes/fact_shard_id.idx.jsonl",
+          "index_sha256": "670f7acf12bac01c1c2e5b3cd4b7808fa5f8d620d9ae9bb0a2d9e478acc38d5f",
+          "records": 2,
+          "text_path": "results/clkt/pilot_4k/pilot_A_seed42/corpus/facts/indonesian/source.txt",
+          "text_sha256": "d3a789832075ff63a9d47699727e0dd9b4b895fadd34fc312b4d866a1089bcf0"
+        },
+        {
+          "by_direction": {
+            "ko->None": 2
+          },
+          "by_task": {
+            "source_only": 2
+          },
+          "index_path": "results/clkt/pilot_4k/pilot_A_seed42/indexes/fact_shard_ko.idx.jsonl",
+          "index_sha256": "a360ddb9b8acd2fe254af45fcfe425d938bf38a9deb927d244da5f49bc36bb05",
+          "records": 2,
+          "text_path": "results/clkt/pilot_4k/pilot_A_seed42/corpus/facts/korean/source.txt",
+          "text_sha256": "698a8b4c5c6575000c24943342e145fa5b857964b3a709cd89b8b6dce4328a99"
+        },
+        {
+          "by_direction": {
+            "zh->None": 2
+          },
+          "by_task": {
+            "source_only": 2
+          },
+          "index_path": "results/clkt/pilot_4k/pilot_A_seed42/indexes/fact_shard_zh.idx.jsonl",
+          "index_sha256": "791d1c4d3c0888f90d4f00c5671215b455c1d2013e2ad6c4eeea2f6b37987a59",
+          "records": 2,
+          "text_path": "results/clkt/pilot_4k/pilot_A_seed42/corpus/facts/chinese/source.txt",
+          "text_sha256": "fd417e41397e9866ddf2f855c436bbc9653ad2ecb6a97f44cd748f8e31cda35c"
+        },
+        {
+          "by_direction": {
+            "ar->None": 2
+          },
+          "by_task": {
+            "source_only": 2
+          },
+          "index_path": "results/clkt/pilot_4k/pilot_A_seed42/indexes/fact_shard_ar.idx.jsonl",
+          "index_sha256": "e00702f526a5c85f22f79cb7c5184cc832053a85152b895f6c73495152ab3ad2",
+          "records": 2,
+          "text_path": "results/clkt/pilot_4k/pilot_A_seed42/corpus/facts/arabic/source.txt",
+          "text_sha256": "55a30029ef8b8e81438132e2f3ac112cd0f30ee9bd06d84a5757b71db1af1f83"
+        }
+      ],
       "indexed_shards": [],
       "label": "unpaired_control_5pct",
       "manifest_path": "results/clkt/pilot_4k/pilot_A_seed42/manifest.json",
       "paired": false,
-      "plan_fingerprint": "40216f4504742795119f95ba",
+      "pilot_stream_shares_pct": {
+        "alignment": 5.0,
+        "facts": 5.0,
+        "general_filler": 90.0
+      },
+      "plan_fingerprint": "087b5db0ab2159af7250c48c",
       "rotate_directions": false,
       "run_dir": "results/clkt/pilot_4k/pilot_A_seed42",
       "run_id": "pilot_A_seed42",
@@ -82,10 +184,16 @@
         "vocab_10",
         "--clkt_manifest",
         "results/clkt/pilot_4k/pilot_B_seed42/manifest.json",
+        "--clkt_eval_probes",
+        "eval_data/clkt/dev_probes.jsonl",
+        "--clkt_eval_unseen",
+        "eval_data/clkt/unseen.jsonl",
+        "--clkt_eval_out",
+        "results/clkt/pilot_4k/pilot_B_seed42/clkt_eval",
         "--max_tokens",
-        "100000000",
+        "1000000",
         "--curriculum",
-        "4096:100000000@500000",
+        "4096:1000000@500000",
         "--lr_schedule",
         "wsd",
         "--seed",
@@ -96,9 +204,90 @@
       "code": "B",
       "corpus_dir": "results/clkt/pilot_4k/pilot_B_seed42/corpus",
       "directions_covered": 5,
-      "effective_total_tokens": 100000000,
+      "effective_total_tokens": 1000000,
+      "eval_out_dir": "results/clkt/pilot_4k/pilot_B_seed42/clkt_eval",
       "executed": false,
       "exit_code": null,
+      "fact_shards": [
+        {
+          "by_direction": {
+            "en->None": 2
+          },
+          "by_task": {
+            "source_only": 2
+          },
+          "index_path": "results/clkt/pilot_4k/pilot_B_seed42/indexes/fact_shard_en.idx.jsonl",
+          "index_sha256": "29e6dad006b27addb5b1de4ffe958ee83f98b9c7853d725209d88fceed9fd73e",
+          "records": 2,
+          "text_path": "results/clkt/pilot_4k/pilot_B_seed42/corpus/facts/english/source.txt",
+          "text_sha256": "5290dc4d50f0b03cb2dfdc6b6453316d5ac0b5c407e804006290fbe2607c0e03"
+        },
+        {
+          "by_direction": {
+            "ja->None": 2
+          },
+          "by_task": {
+            "source_only": 2
+          },
+          "index_path": "results/clkt/pilot_4k/pilot_B_seed42/indexes/fact_shard_ja.idx.jsonl",
+          "index_sha256": "4337306dc3adbb3250e1803c036430aeaa187eb5ed304bc4d4475fb7f0f70738",
+          "records": 2,
+          "text_path": "results/clkt/pilot_4k/pilot_B_seed42/corpus/facts/japanese/source.txt",
+          "text_sha256": "9ccd662b71033f44d9c01183aa4937cb8cc237fa8d82a029451cd6a1e3f1995d"
+        },
+        {
+          "by_direction": {
+            "id->None": 2
+          },
+          "by_task": {
+            "source_only": 2
+          },
+          "index_path": "results/clkt/pilot_4k/pilot_B_seed42/indexes/fact_shard_id.idx.jsonl",
+          "index_sha256": "670f7acf12bac01c1c2e5b3cd4b7808fa5f8d620d9ae9bb0a2d9e478acc38d5f",
+          "records": 2,
+          "text_path": "results/clkt/pilot_4k/pilot_B_seed42/corpus/facts/indonesian/source.txt",
+          "text_sha256": "d3a789832075ff63a9d47699727e0dd9b4b895fadd34fc312b4d866a1089bcf0"
+        },
+        {
+          "by_direction": {
+            "ko->None": 2
+          },
+          "by_task": {
+            "source_only": 2
+          },
+          "index_path": "results/clkt/pilot_4k/pilot_B_seed42/indexes/fact_shard_ko.idx.jsonl",
+          "index_sha256": "a360ddb9b8acd2fe254af45fcfe425d938bf38a9deb927d244da5f49bc36bb05",
+          "records": 2,
+          "text_path": "results/clkt/pilot_4k/pilot_B_seed42/corpus/facts/korean/source.txt",
+          "text_sha256": "698a8b4c5c6575000c24943342e145fa5b857964b3a709cd89b8b6dce4328a99"
+        },
+        {
+          "by_direction": {
+            "zh->None": 2
+          },
+          "by_task": {
+            "source_only": 2
+          },
+          "index_path": "results/clkt/pilot_4k/pilot_B_seed42/indexes/fact_shard_zh.idx.jsonl",
+          "index_sha256": "791d1c4d3c0888f90d4f00c5671215b455c1d2013e2ad6c4eeea2f6b37987a59",
+          "records": 2,
+          "text_path": "results/clkt/pilot_4k/pilot_B_seed42/corpus/facts/chinese/source.txt",
+          "text_sha256": "fd417e41397e9866ddf2f855c436bbc9653ad2ecb6a97f44cd748f8e31cda35c"
+        },
+        {
+          "by_direction": {
+            "ar->None": 2
+          },
+          "by_task": {
+            "source_only": 2
+          },
+          "index_path": "results/clkt/pilot_4k/pilot_B_seed42/indexes/fact_shard_ar.idx.jsonl",
+          "index_sha256": "e00702f526a5c85f22f79cb7c5184cc832053a85152b895f6c73495152ab3ad2",
+          "records": 2,
+          "text_path": "results/clkt/pilot_4k/pilot_B_seed42/corpus/facts/arabic/source.txt",
+          "text_sha256": "55a30029ef8b8e81438132e2f3ac112cd0f30ee9bd06d84a5757b71db1af1f83"
+        }
+      ],
       "indexed_shards": [
         {
           "by_direction": {
@@ -114,7 +303,7 @@
             "parallel": 30
           },
           "index_path": "results/clkt/pilot_4k/pilot_B_seed42/indexes/arm_B_pairs.idx.jsonl",
-          "index_sha256": "7c945103659a020e974011e8a6869ff7946f2a205183e70445ec3224c9d4b0a0",
+          "index_sha256": "accc81f31c46c338a3292c93a38717a5d51e5da12ed333ddfffb116eec250fc7",
           "records": 60,
           "text_path": "results/clkt/pilot_4k/pilot_B_seed42/corpus/mixed/arm_B_pairs.txt",
           "text_sha256": "51329e8661c640e64299a8df9ce8e3a04ef78c8f78b792d8f2b128ea738344b0"
@@ -123,7 +312,12 @@
       "label": "paired_conventional_5pct",
       "manifest_path": "results/clkt/pilot_4k/pilot_B_seed42/manifest.json",
       "paired": true,
-      "plan_fingerprint": "dba6ba5e128b66daefa0f5ff",
+      "pilot_stream_shares_pct": {
+        "alignment": 5.0,
+        "facts": 5.0,
+        "general_filler": 90.0
+      },
+      "plan_fingerprint": "85ec9d33e9b0270c2fc5afb3",
       "rotate_directions": false,
       "run_dir": "results/clkt/pilot_4k/pilot_B_seed42",
       "run_id": "pilot_B_seed42",
@@ -145,10 +339,16 @@
         "vocab_10",
         "--clkt_manifest",
         "results/clkt/pilot_4k/pilot_C_seed42/manifest.json",
+        "--clkt_eval_probes",
+        "eval_data/clkt/dev_probes.jsonl",
+        "--clkt_eval_unseen",
+        "eval_data/clkt/unseen.jsonl",
+        "--clkt_eval_out",
+        "results/clkt/pilot_4k/pilot_C_seed42/clkt_eval",
         "--max_tokens",
-        "100000000",
+        "1000000",
         "--curriculum",
-        "4096:100000000@500000",
+        "4096:1000000@500000",
         "--lr_schedule",
         "wsd",
         "--seed",
@@ -159,9 +359,90 @@
       "code": "C",
       "corpus_dir": "results/clkt/pilot_4k/pilot_C_seed42/corpus",
       "directions_covered": 30,
-      "effective_total_tokens": 100000000,
+      "effective_total_tokens": 1000000,
+      "eval_out_dir": "results/clkt/pilot_4k/pilot_C_seed42/clkt_eval",
       "executed": false,
       "exit_code": null,
+      "fact_shards": [
+        {
+          "by_direction": {
+            "en->None": 2
+          },
+          "by_task": {
+            "source_only": 2
+          },
+          "index_path": "results/clkt/pilot_4k/pilot_C_seed42/indexes/fact_shard_en.idx.jsonl",
+          "index_sha256": "29e6dad006b27addb5b1de4ffe958ee83f98b9c7853d725209d88fceed9fd73e",
+          "records": 2,
+          "text_path": "results/clkt/pilot_4k/pilot_C_seed42/corpus/facts/english/source.txt",
+          "text_sha256": "5290dc4d50f0b03cb2dfdc6b6453316d5ac0b5c407e804006290fbe2607c0e03"
+        },
+        {
+          "by_direction": {
+            "ja->None": 2
+          },
+          "by_task": {
+            "source_only": 2
+          },
+          "index_path": "results/clkt/pilot_4k/pilot_C_seed42/indexes/fact_shard_ja.idx.jsonl",
+          "index_sha256": "4337306dc3adbb3250e1803c036430aeaa187eb5ed304bc4d4475fb7f0f70738",
+          "records": 2,
+          "text_path": "results/clkt/pilot_4k/pilot_C_seed42/corpus/facts/japanese/source.txt",
+          "text_sha256": "9ccd662b71033f44d9c01183aa4937cb8cc237fa8d82a029451cd6a1e3f1995d"
+        },
+        {
+          "by_direction": {
+            "id->None": 2
+          },
+          "by_task": {
+            "source_only": 2
+          },
+          "index_path": "results/clkt/pilot_4k/pilot_C_seed42/indexes/fact_shard_id.idx.jsonl",
+          "index_sha256": "670f7acf12bac01c1c2e5b3cd4b7808fa5f8d620d9ae9bb0a2d9e478acc38d5f",
+          "records": 2,
+          "text_path": "results/clkt/pilot_4k/pilot_C_seed42/corpus/facts/indonesian/source.txt",
+          "text_sha256": "d3a789832075ff63a9d47699727e0dd9b4b895fadd34fc312b4d866a1089bcf0"
+        },
+        {
+          "by_direction": {
+            "ko->None": 2
+          },
+          "by_task": {
+            "source_only": 2
+          },
+          "index_path": "results/clkt/pilot_4k/pilot_C_seed42/indexes/fact_shard_ko.idx.jsonl",
+          "index_sha256": "a360ddb9b8acd2fe254af45fcfe425d938bf38a9deb927d244da5f49bc36bb05",
+          "records": 2,
+          "text_path": "results/clkt/pilot_4k/pilot_C_seed42/corpus/facts/korean/source.txt",
+          "text_sha256": "698a8b4c5c6575000c24943342e145fa5b857964b3a709cd89b8b6dce4328a99"
+        },
+        {
+          "by_direction": {
+            "zh->None": 2
+          },
+          "by_task": {
+            "source_only": 2
+          },
+          "index_path": "results/clkt/pilot_4k/pilot_C_seed42/indexes/fact_shard_zh.idx.jsonl",
+          "index_sha256": "791d1c4d3c0888f90d4f00c5671215b455c1d2013e2ad6c4eeea2f6b37987a59",
+          "records": 2,
+          "text_path": "results/clkt/pilot_4k/pilot_C_seed42/corpus/facts/chinese/source.txt",
+          "text_sha256": "fd417e41397e9866ddf2f855c436bbc9653ad2ecb6a97f44cd748f8e31cda35c"
+        },
+        {
+          "by_direction": {
+            "ar->None": 2
+          },
+          "by_task": {
+            "source_only": 2
+          },
+          "index_path": "results/clkt/pilot_4k/pilot_C_seed42/indexes/fact_shard_ar.idx.jsonl",
+          "index_sha256": "e00702f526a5c85f22f79cb7c5184cc832053a85152b895f6c73495152ab3ad2",
+          "records": 2,
+          "text_path": "results/clkt/pilot_4k/pilot_C_seed42/corpus/facts/arabic/source.txt",
+          "text_sha256": "55a30029ef8b8e81438132e2f3ac112cd0f30ee9bd06d84a5757b71db1af1f83"
+        }
+      ],
       "indexed_shards": [
         {
           "by_direction": {
@@ -202,7 +483,7 @@
             "parallel": 30
           },
           "index_path": "results/clkt/pilot_4k/pilot_C_seed42/indexes/arm_C_pairs.idx.jsonl",
-          "index_sha256": "bbaa7c7c707b17605468e8b6c16f0753e8fc5231d8ce31fabc68921449c6f469",
+          "index_sha256": "ca5b3fd392a34b91940850264d57df6a11514a75929dd5575c82ed8c004c89c6",
           "records": 60,
           "text_path": "results/clkt/pilot_4k/pilot_C_seed42/corpus/mixed/arm_C_pairs.txt",
           "text_sha256": "c2f81efaf0267649537d9fc5043ee7a8a27cf809cc17a30139f6fa50092016fb"
@@ -211,7 +492,12 @@
       "label": "paired_rotated_5pct",
       "manifest_path": "results/clkt/pilot_4k/pilot_C_seed42/manifest.json",
       "paired": true,
-      "plan_fingerprint": "f6a1f31e3ed0db7533b2b3aa",
+      "pilot_stream_shares_pct": {
+        "alignment": 5.0,
+        "facts": 5.0,
+        "general_filler": 90.0
+      },
+      "plan_fingerprint": "1704f4c4004e35aa6b16db0c",
       "rotate_directions": true,
       "run_dir": "results/clkt/pilot_4k/pilot_C_seed42",
       "run_id": "pilot_C_seed42",
@@ -233,10 +519,16 @@
         "vocab_10",
         "--clkt_manifest",
         "results/clkt/pilot_4k/pilot_D_seed42/manifest.json",
+        "--clkt_eval_probes",
+        "eval_data/clkt/dev_probes.jsonl",
+        "--clkt_eval_unseen",
+        "eval_data/clkt/unseen.jsonl",
+        "--clkt_eval_out",
+        "results/clkt/pilot_4k/pilot_D_seed42/clkt_eval",
         "--max_tokens",
-        "100000000",
+        "1000000",
         "--curriculum",
-        "4096:100000000@500000",
+        "4096:1000000@500000",
         "--lr_schedule",
         "wsd",
         "--seed",
@@ -247,9 +539,90 @@
       "code": "D",
       "corpus_dir": "results/clkt/pilot_4k/pilot_D_seed42/corpus",
       "directions_covered": 30,
-      "effective_total_tokens": 100000000,
+      "effective_total_tokens": 1000000,
+      "eval_out_dir": "results/clkt/pilot_4k/pilot_D_seed42/clkt_eval",
       "executed": false,
       "exit_code": null,
+      "fact_shards": [
+        {
+          "by_direction": {
+            "en->None": 2
+          },
+          "by_task": {
+            "source_only": 2
+          },
+          "index_path": "results/clkt/pilot_4k/pilot_D_seed42/indexes/fact_shard_en.idx.jsonl",
+          "index_sha256": "29e6dad006b27addb5b1de4ffe958ee83f98b9c7853d725209d88fceed9fd73e",
+          "records": 2,
+          "text_path": "results/clkt/pilot_4k/pilot_D_seed42/corpus/facts/english/source.txt",
+          "text_sha256": "5290dc4d50f0b03cb2dfdc6b6453316d5ac0b5c407e804006290fbe2607c0e03"
+        },
+        {
+          "by_direction": {
+            "ja->None": 2
+          },
+          "by_task": {
+            "source_only": 2
+          },
+          "index_path": "results/clkt/pilot_4k/pilot_D_seed42/indexes/fact_shard_ja.idx.jsonl",
+          "index_sha256": "4337306dc3adbb3250e1803c036430aeaa187eb5ed304bc4d4475fb7f0f70738",
+          "records": 2,
+          "text_path": "results/clkt/pilot_4k/pilot_D_seed42/corpus/facts/japanese/source.txt",
+          "text_sha256": "9ccd662b71033f44d9c01183aa4937cb8cc237fa8d82a029451cd6a1e3f1995d"
+        },
+        {
+          "by_direction": {
+            "id->None": 2
+          },
+          "by_task": {
+            "source_only": 2
+          },
+          "index_path": "results/clkt/pilot_4k/pilot_D_seed42/indexes/fact_shard_id.idx.jsonl",
+          "index_sha256": "670f7acf12bac01c1c2e5b3cd4b7808fa5f8d620d9ae9bb0a2d9e478acc38d5f",
+          "records": 2,
+          "text_path": "results/clkt/pilot_4k/pilot_D_seed42/corpus/facts/indonesian/source.txt",
+          "text_sha256": "d3a789832075ff63a9d47699727e0dd9b4b895fadd34fc312b4d866a1089bcf0"
+        },
+        {
+          "by_direction": {
+            "ko->None": 2
+          },
+          "by_task": {
+            "source_only": 2
+          },
+          "index_path": "results/clkt/pilot_4k/pilot_D_seed42/indexes/fact_shard_ko.idx.jsonl",
+          "index_sha256": "a360ddb9b8acd2fe254af45fcfe425d938bf38a9deb927d244da5f49bc36bb05",
+          "records": 2,
+          "text_path": "results/clkt/pilot_4k/pilot_D_seed42/corpus/facts/korean/source.txt",
+          "text_sha256": "698a8b4c5c6575000c24943342e145fa5b857964b3a709cd89b8b6dce4328a99"
+        },
+        {
+          "by_direction": {
+            "zh->None": 2
+          },
+          "by_task": {
+            "source_only": 2
+          },
+          "index_path": "results/clkt/pilot_4k/pilot_D_seed42/indexes/fact_shard_zh.idx.jsonl",
+          "index_sha256": "791d1c4d3c0888f90d4f00c5671215b455c1d2013e2ad6c4eeea2f6b37987a59",
+          "records": 2,
+          "text_path": "results/clkt/pilot_4k/pilot_D_seed42/corpus/facts/chinese/source.txt",
+          "text_sha256": "fd417e41397e9866ddf2f855c436bbc9653ad2ecb6a97f44cd748f8e31cda35c"
+        },
+        {
+          "by_direction": {
+            "ar->None": 2
+          },
+          "by_task": {
+            "source_only": 2
+          },
+          "index_path": "results/clkt/pilot_4k/pilot_D_seed42/indexes/fact_shard_ar.idx.jsonl",
+          "index_sha256": "e00702f526a5c85f22f79cb7c5184cc832053a85152b895f6c73495152ab3ad2",
+          "records": 2,
+          "text_path": "results/clkt/pilot_4k/pilot_D_seed42/corpus/facts/arabic/source.txt",
+          "text_sha256": "55a30029ef8b8e81438132e2f3ac112cd0f30ee9bd06d84a5757b71db1af1f83"
+        }
+      ],
       "indexed_shards": [
         {
           "by_direction": {
@@ -290,7 +663,7 @@
             "parallel": 30
           },
           "index_path": "results/clkt/pilot_4k/pilot_D_seed42/indexes/arm_D_pairs.idx.jsonl",
-          "index_sha256": "d869a54473c849bd7d1e92d127ba3760c31dd92cab193f27d49a5c17f33fb2f0",
+          "index_sha256": "0424582a5b38c66724e5b2df57f5c33981f545346f040735a0c74d818e033783",
           "records": 60,
           "text_path": "results/clkt/pilot_4k/pilot_D_seed42/corpus/mixed/arm_D_pairs.txt",
           "text_sha256": "c2f81efaf0267649537d9fc5043ee7a8a27cf809cc17a30139f6fa50092016fb"
@@ -299,7 +672,12 @@
       "label": "paired_rotated_10pct",
       "manifest_path": "results/clkt/pilot_4k/pilot_D_seed42/manifest.json",
       "paired": true,
-      "plan_fingerprint": "e7aa78b5d6bcd592bcd00dd2",
+      "pilot_stream_shares_pct": {
+        "alignment": 10.0,
+        "facts": 5.0,
+        "general_filler": 85.0
+      },
+      "plan_fingerprint": "0f0b58a8d0ff2c05cf74bd98",
       "rotate_directions": true,
       "run_dir": "results/clkt/pilot_4k/pilot_D_seed42",
       "run_id": "pilot_D_seed42",
@@ -321,10 +699,16 @@
         "vocab_10",
         "--clkt_manifest",
         "results/clkt/pilot_4k/pilot_A_seed43/manifest.json",
+        "--clkt_eval_probes",
+        "eval_data/clkt/dev_probes.jsonl",
+        "--clkt_eval_unseen",
+        "eval_data/clkt/unseen.jsonl",
+        "--clkt_eval_out",
+        "results/clkt/pilot_4k/pilot_A_seed43/clkt_eval",
         "--max_tokens",
-        "100000037",
+        "1000618",
         "--curriculum",
-        "4096:100000037@500000",
+        "4096:1000618@500000",
         "--lr_schedule",
         "wsd",
         "--seed",
@@ -335,14 +719,100 @@
       "code": "A",
       "corpus_dir": "results/clkt/pilot_4k/pilot_A_seed43/corpus",
       "directions_covered": 0,
-      "effective_total_tokens": 100000037,
+      "effective_total_tokens": 1000618,
+      "eval_out_dir": "results/clkt/pilot_4k/pilot_A_seed43/clkt_eval",
       "executed": false,
       "exit_code": null,
+      "fact_shards": [
+        {
+          "by_direction": {
+            "en->None": 2
+          },
+          "by_task": {
+            "source_only": 2
+          },
+          "index_path": "results/clkt/pilot_4k/pilot_A_seed43/indexes/fact_shard_en.idx.jsonl",
+          "index_sha256": "29e6dad006b27addb5b1de4ffe958ee83f98b9c7853d725209d88fceed9fd73e",
+          "records": 2,
+          "text_path": "results/clkt/pilot_4k/pilot_A_seed43/corpus/facts/english/source.txt",
+          "text_sha256": "5290dc4d50f0b03cb2dfdc6b6453316d5ac0b5c407e804006290fbe2607c0e03"
+        },
+        {
+          "by_direction": {
+            "ja->None": 2
+          },
+          "by_task": {
+            "source_only": 2
+          },
+          "index_path": "results/clkt/pilot_4k/pilot_A_seed43/indexes/fact_shard_ja.idx.jsonl",
+          "index_sha256": "4337306dc3adbb3250e1803c036430aeaa187eb5ed304bc4d4475fb7f0f70738",
+          "records": 2,
+          "text_path": "results/clkt/pilot_4k/pilot_A_seed43/corpus/facts/japanese/source.txt",
+          "text_sha256": "9ccd662b71033f44d9c01183aa4937cb8cc237fa8d82a029451cd6a1e3f1995d"
+        },
+        {
+          "by_direction": {
+            "id->None": 2
+          },
+          "by_task": {
+            "source_only": 2
+          },
+          "index_path": "results/clkt/pilot_4k/pilot_A_seed43/indexes/fact_shard_id.idx.jsonl",
+          "index_sha256": "670f7acf12bac01c1c2e5b3cd4b7808fa5f8d620d9ae9bb0a2d9e478acc38d5f",
+          "records": 2,
+          "text_path": "results/clkt/pilot_4k/pilot_A_seed43/corpus/facts/indonesian/source.txt",
+          "text_sha256": "d3a789832075ff63a9d47699727e0dd9b4b895fadd34fc312b4d866a1089bcf0"
+        },
+        {
+          "by_direction": {
+            "ko->None": 2
+          },
+          "by_task": {
+            "source_only": 2
+          },
+          "index_path": "results/clkt/pilot_4k/pilot_A_seed43/indexes/fact_shard_ko.idx.jsonl",
+          "index_sha256": "a360ddb9b8acd2fe254af45fcfe425d938bf38a9deb927d244da5f49bc36bb05",
+          "records": 2,
+          "text_path": "results/clkt/pilot_4k/pilot_A_seed43/corpus/facts/korean/source.txt",
+          "text_sha256": "698a8b4c5c6575000c24943342e145fa5b857964b3a709cd89b8b6dce4328a99"
+        },
+        {
+          "by_direction": {
+            "zh->None": 2
+          },
+          "by_task": {
+            "source_only": 2
+          },
+          "index_path": "results/clkt/pilot_4k/pilot_A_seed43/indexes/fact_shard_zh.idx.jsonl",
+          "index_sha256": "791d1c4d3c0888f90d4f00c5671215b455c1d2013e2ad6c4eeea2f6b37987a59",
+          "records": 2,
+          "text_path": "results/clkt/pilot_4k/pilot_A_seed43/corpus/facts/chinese/source.txt",
+          "text_sha256": "fd417e41397e9866ddf2f855c436bbc9653ad2ecb6a97f44cd748f8e31cda35c"
+        },
+        {
+          "by_direction": {
+            "ar->None": 2
+          },
+          "by_task": {
+            "source_only": 2
+          },
+          "index_path": "results/clkt/pilot_4k/pilot_A_seed43/indexes/fact_shard_ar.idx.jsonl",
+          "index_sha256": "e00702f526a5c85f22f79cb7c5184cc832053a85152b895f6c73495152ab3ad2",
+          "records": 2,
+          "text_path": "results/clkt/pilot_4k/pilot_A_seed43/corpus/facts/arabic/source.txt",
+          "text_sha256": "55a30029ef8b8e81438132e2f3ac112cd0f30ee9bd06d84a5757b71db1af1f83"
+        }
+      ],
       "indexed_shards": [],
       "label": "unpaired_control_5pct",
       "manifest_path": "results/clkt/pilot_4k/pilot_A_seed43/manifest.json",
       "paired": false,
-      "plan_fingerprint": "3ab8694bf8ba53df11acd43a",
+      "pilot_stream_shares_pct": {
+        "alignment": 5.0,
+        "facts": 5.0,
+        "general_filler": 90.0
+      },
+      "plan_fingerprint": "2c4ffdaef8aba585d2e7ae88",
       "rotate_directions": false,
       "run_dir": "results/clkt/pilot_4k/pilot_A_seed43",
       "run_id": "pilot_A_seed43",
@@ -364,10 +834,16 @@
         "vocab_10",
         "--clkt_manifest",
         "results/clkt/pilot_4k/pilot_B_seed43/manifest.json",
+        "--clkt_eval_probes",
+        "eval_data/clkt/dev_probes.jsonl",
+        "--clkt_eval_unseen",
+        "eval_data/clkt/unseen.jsonl",
+        "--clkt_eval_out",
+        "results/clkt/pilot_4k/pilot_B_seed43/clkt_eval",
         "--max_tokens",
-        "100000000",
+        "1000000",
         "--curriculum",
-        "4096:100000000@500000",
+        "4096:1000000@500000",
         "--lr_schedule",
         "wsd",
         "--seed",
@@ -378,9 +854,90 @@
       "code": "B",
       "corpus_dir": "results/clkt/pilot_4k/pilot_B_seed43/corpus",
       "directions_covered": 5,
-      "effective_total_tokens": 100000000,
+      "effective_total_tokens": 1000000,
+      "eval_out_dir": "results/clkt/pilot_4k/pilot_B_seed43/clkt_eval",
       "executed": false,
       "exit_code": null,
+      "fact_shards": [
+        {
+          "by_direction": {
+            "en->None": 2
+          },
+          "by_task": {
+            "source_only": 2
+          },
+          "index_path": "results/clkt/pilot_4k/pilot_B_seed43/indexes/fact_shard_en.idx.jsonl",
+          "index_sha256": "29e6dad006b27addb5b1de4ffe958ee83f98b9c7853d725209d88fceed9fd73e",
+          "records": 2,
+          "text_path": "results/clkt/pilot_4k/pilot_B_seed43/corpus/facts/english/source.txt",
+          "text_sha256": "5290dc4d50f0b03cb2dfdc6b6453316d5ac0b5c407e804006290fbe2607c0e03"
+        },
+        {
+          "by_direction": {
+            "ja->None": 2
+          },
+          "by_task": {
+            "source_only": 2
+          },
+          "index_path": "results/clkt/pilot_4k/pilot_B_seed43/indexes/fact_shard_ja.idx.jsonl",
+          "index_sha256": "4337306dc3adbb3250e1803c036430aeaa187eb5ed304bc4d4475fb7f0f70738",
+          "records": 2,
+          "text_path": "results/clkt/pilot_4k/pilot_B_seed43/corpus/facts/japanese/source.txt",
+          "text_sha256": "9ccd662b71033f44d9c01183aa4937cb8cc237fa8d82a029451cd6a1e3f1995d"
+        },
+        {
+          "by_direction": {
+            "id->None": 2
+          },
+          "by_task": {
+            "source_only": 2
+          },
+          "index_path": "results/clkt/pilot_4k/pilot_B_seed43/indexes/fact_shard_id.idx.jsonl",
+          "index_sha256": "670f7acf12bac01c1c2e5b3cd4b7808fa5f8d620d9ae9bb0a2d9e478acc38d5f",
+          "records": 2,
+          "text_path": "results/clkt/pilot_4k/pilot_B_seed43/corpus/facts/indonesian/source.txt",
+          "text_sha256": "d3a789832075ff63a9d47699727e0dd9b4b895fadd34fc312b4d866a1089bcf0"
+        },
+        {
+          "by_direction": {
+            "ko->None": 2
+          },
+          "by_task": {
+            "source_only": 2
+          },
+          "index_path": "results/clkt/pilot_4k/pilot_B_seed43/indexes/fact_shard_ko.idx.jsonl",
+          "index_sha256": "a360ddb9b8acd2fe254af45fcfe425d938bf38a9deb927d244da5f49bc36bb05",
+          "records": 2,
+          "text_path": "results/clkt/pilot_4k/pilot_B_seed43/corpus/facts/korean/source.txt",
+          "text_sha256": "698a8b4c5c6575000c24943342e145fa5b857964b3a709cd89b8b6dce4328a99"
+        },
+        {
+          "by_direction": {
+            "zh->None": 2
+          },
+          "by_task": {
+            "source_only": 2
+          },
+          "index_path": "results/clkt/pilot_4k/pilot_B_seed43/indexes/fact_shard_zh.idx.jsonl",
+          "index_sha256": "791d1c4d3c0888f90d4f00c5671215b455c1d2013e2ad6c4eeea2f6b37987a59",
+          "records": 2,
+          "text_path": "results/clkt/pilot_4k/pilot_B_seed43/corpus/facts/chinese/source.txt",
+          "text_sha256": "fd417e41397e9866ddf2f855c436bbc9653ad2ecb6a97f44cd748f8e31cda35c"
+        },
+        {
+          "by_direction": {
+            "ar->None": 2
+          },
+          "by_task": {
+            "source_only": 2
+          },
+          "index_path": "results/clkt/pilot_4k/pilot_B_seed43/indexes/fact_shard_ar.idx.jsonl",
+          "index_sha256": "e00702f526a5c85f22f79cb7c5184cc832053a85152b895f6c73495152ab3ad2",
+          "records": 2,
+          "text_path": "results/clkt/pilot_4k/pilot_B_seed43/corpus/facts/arabic/source.txt",
+          "text_sha256": "55a30029ef8b8e81438132e2f3ac112cd0f30ee9bd06d84a5757b71db1af1f83"
+        }
+      ],
       "indexed_shards": [
         {
           "by_direction": {
@@ -396,7 +953,7 @@
             "parallel": 30
           },
           "index_path": "results/clkt/pilot_4k/pilot_B_seed43/indexes/arm_B_pairs.idx.jsonl",
-          "index_sha256": "7c945103659a020e974011e8a6869ff7946f2a205183e70445ec3224c9d4b0a0",
+          "index_sha256": "accc81f31c46c338a3292c93a38717a5d51e5da12ed333ddfffb116eec250fc7",
           "records": 60,
           "text_path": "results/clkt/pilot_4k/pilot_B_seed43/corpus/mixed/arm_B_pairs.txt",
           "text_sha256": "51329e8661c640e64299a8df9ce8e3a04ef78c8f78b792d8f2b128ea738344b0"
@@ -405,7 +962,12 @@
       "label": "paired_conventional_5pct",
       "manifest_path": "results/clkt/pilot_4k/pilot_B_seed43/manifest.json",
       "paired": true,
-      "plan_fingerprint": "138b9a4b5938a203fdccacb5",
+      "pilot_stream_shares_pct": {
+        "alignment": 5.0,
+        "facts": 5.0,
+        "general_filler": 90.0
+      },
+      "plan_fingerprint": "610d3a72bcf3250a2ecda9f8",
       "rotate_directions": false,
       "run_dir": "results/clkt/pilot_4k/pilot_B_seed43",
       "run_id": "pilot_B_seed43",
@@ -427,10 +989,16 @@
         "vocab_10",
         "--clkt_manifest",
         "results/clkt/pilot_4k/pilot_C_seed43/manifest.json",
+        "--clkt_eval_probes",
+        "eval_data/clkt/dev_probes.jsonl",
+        "--clkt_eval_unseen",
+        "eval_data/clkt/unseen.jsonl",
+        "--clkt_eval_out",
+        "results/clkt/pilot_4k/pilot_C_seed43/clkt_eval",
         "--max_tokens",
-        "100000000",
+        "1000000",
         "--curriculum",
-        "4096:100000000@500000",
+        "4096:1000000@500000",
         "--lr_schedule",
         "wsd",
         "--seed",
@@ -441,9 +1009,90 @@
       "code": "C",
       "corpus_dir": "results/clkt/pilot_4k/pilot_C_seed43/corpus",
       "directions_covered": 30,
-      "effective_total_tokens": 100000000,
+      "effective_total_tokens": 1000000,
+      "eval_out_dir": "results/clkt/pilot_4k/pilot_C_seed43/clkt_eval",
       "executed": false,
       "exit_code": null,
+      "fact_shards": [
+        {
+          "by_direction": {
+            "en->None": 2
+          },
+          "by_task": {
+            "source_only": 2
+          },
+          "index_path": "results/clkt/pilot_4k/pilot_C_seed43/indexes/fact_shard_en.idx.jsonl",
+          "index_sha256": "29e6dad006b27addb5b1de4ffe958ee83f98b9c7853d725209d88fceed9fd73e",
+          "records": 2,
+          "text_path": "results/clkt/pilot_4k/pilot_C_seed43/corpus/facts/english/source.txt",
+          "text_sha256": "5290dc4d50f0b03cb2dfdc6b6453316d5ac0b5c407e804006290fbe2607c0e03"
+        },
+        {
+          "by_direction": {
+            "ja->None": 2
+          },
+          "by_task": {
+            "source_only": 2
+          },
+          "index_path": "results/clkt/pilot_4k/pilot_C_seed43/indexes/fact_shard_ja.idx.jsonl",
+          "index_sha256": "4337306dc3adbb3250e1803c036430aeaa187eb5ed304bc4d4475fb7f0f70738",
+          "records": 2,
+          "text_path": "results/clkt/pilot_4k/pilot_C_seed43/corpus/facts/japanese/source.txt",
+          "text_sha256": "9ccd662b71033f44d9c01183aa4937cb8cc237fa8d82a029451cd6a1e3f1995d"
+        },
+        {
+          "by_direction": {
+            "id->None": 2
+          },
+          "by_task": {
+            "source_only": 2
+          },
+          "index_path": "results/clkt/pilot_4k/pilot_C_seed43/indexes/fact_shard_id.idx.jsonl",
+          "index_sha256": "670f7acf12bac01c1c2e5b3cd4b7808fa5f8d620d9ae9bb0a2d9e478acc38d5f",
+          "records": 2,
+          "text_path": "results/clkt/pilot_4k/pilot_C_seed43/corpus/facts/indonesian/source.txt",
+          "text_sha256": "d3a789832075ff63a9d47699727e0dd9b4b895fadd34fc312b4d866a1089bcf0"
+        },
+        {
+          "by_direction": {
+            "ko->None": 2
+          },
+          "by_task": {
+            "source_only": 2
+          },
+          "index_path": "results/clkt/pilot_4k/pilot_C_seed43/indexes/fact_shard_ko.idx.jsonl",
+          "index_sha256": "a360ddb9b8acd2fe254af45fcfe425d938bf38a9deb927d244da5f49bc36bb05",
+          "records": 2,
+          "text_path": "results/clkt/pilot_4k/pilot_C_seed43/corpus/facts/korean/source.txt",
+          "text_sha256": "698a8b4c5c6575000c24943342e145fa5b857964b3a709cd89b8b6dce4328a99"
+        },
+        {
+          "by_direction": {
+            "zh->None": 2
+          },
+          "by_task": {
+            "source_only": 2
+          },
+          "index_path": "results/clkt/pilot_4k/pilot_C_seed43/indexes/fact_shard_zh.idx.jsonl",
+          "index_sha256": "791d1c4d3c0888f90d4f00c5671215b455c1d2013e2ad6c4eeea2f6b37987a59",
+          "records": 2,
+          "text_path": "results/clkt/pilot_4k/pilot_C_seed43/corpus/facts/chinese/source.txt",
+          "text_sha256": "fd417e41397e9866ddf2f855c436bbc9653ad2ecb6a97f44cd748f8e31cda35c"
+        },
+        {
+          "by_direction": {
+            "ar->None": 2
+          },
+          "by_task": {
+            "source_only": 2
+          },
+          "index_path": "results/clkt/pilot_4k/pilot_C_seed43/indexes/fact_shard_ar.idx.jsonl",
+          "index_sha256": "e00702f526a5c85f22f79cb7c5184cc832053a85152b895f6c73495152ab3ad2",
+          "records": 2,
+          "text_path": "results/clkt/pilot_4k/pilot_C_seed43/corpus/facts/arabic/source.txt",
+          "text_sha256": "55a30029ef8b8e81438132e2f3ac112cd0f30ee9bd06d84a5757b71db1af1f83"
+        }
+      ],
       "indexed_shards": [
         {
           "by_direction": {
@@ -484,7 +1133,7 @@
             "parallel": 30
           },
           "index_path": "results/clkt/pilot_4k/pilot_C_seed43/indexes/arm_C_pairs.idx.jsonl",
-          "index_sha256": "de2e920477ab35586f02a0b2bed2a9e8a0955c1fae29c54573b49ac08b45e248",
+          "index_sha256": "84e6c04d1a7b7b01eced56f19f3cdaf0a7a2872679f89b83693e75e9e7989fac",
           "records": 60,
           "text_path": "results/clkt/pilot_4k/pilot_C_seed43/corpus/mixed/arm_C_pairs.txt",
           "text_sha256": "8f1bb0e3d458fe60dc6f31f3bdbfb311a0de5242b7b9ad2bce2409c7815b74b3"
@@ -493,7 +1142,12 @@
       "label": "paired_rotated_5pct",
       "manifest_path": "results/clkt/pilot_4k/pilot_C_seed43/manifest.json",
       "paired": true,
-      "plan_fingerprint": "1dedcad72249df550697f046",
+      "pilot_stream_shares_pct": {
+        "alignment": 5.0,
+        "facts": 5.0,
+        "general_filler": 90.0
+      },
+      "plan_fingerprint": "614a4558b8bea3ab32b44d21",
       "rotate_directions": true,
       "run_dir": "results/clkt/pilot_4k/pilot_C_seed43",
       "run_id": "pilot_C_seed43",
@@ -515,10 +1169,16 @@
         "vocab_10",
         "--clkt_manifest",
         "results/clkt/pilot_4k/pilot_D_seed43/manifest.json",
+        "--clkt_eval_probes",
+        "eval_data/clkt/dev_probes.jsonl",
+        "--clkt_eval_unseen",
+        "eval_data/clkt/unseen.jsonl",
+        "--clkt_eval_out",
+        "results/clkt/pilot_4k/pilot_D_seed43/clkt_eval",
         "--max_tokens",
-        "100000000",
+        "1000000",
         "--curriculum",
-        "4096:100000000@500000",
+        "4096:1000000@500000",
         "--lr_schedule",
         "wsd",
         "--seed",
@@ -529,9 +1189,90 @@
       "code": "D",
       "corpus_dir": "results/clkt/pilot_4k/pilot_D_seed43/corpus",
       "directions_covered": 30,
-      "effective_total_tokens": 100000000,
+      "effective_total_tokens": 1000000,
+      "eval_out_dir": "results/clkt/pilot_4k/pilot_D_seed43/clkt_eval",
       "executed": false,
       "exit_code": null,
+      "fact_shards": [
+        {
+          "by_direction": {
+            "en->None": 2
+          },
+          "by_task": {
+            "source_only": 2
+          },
+          "index_path": "results/clkt/pilot_4k/pilot_D_seed43/indexes/fact_shard_en.idx.jsonl",
+          "index_sha256": "29e6dad006b27addb5b1de4ffe958ee83f98b9c7853d725209d88fceed9fd73e",
+          "records": 2,
+          "text_path": "results/clkt/pilot_4k/pilot_D_seed43/corpus/facts/english/source.txt",
+          "text_sha256": "5290dc4d50f0b03cb2dfdc6b6453316d5ac0b5c407e804006290fbe2607c0e03"
+        },
+        {
+          "by_direction": {
+            "ja->None": 2
+          },
+          "by_task": {
+            "source_only": 2
+          },
+          "index_path": "results/clkt/pilot_4k/pilot_D_seed43/indexes/fact_shard_ja.idx.jsonl",
+          "index_sha256": "4337306dc3adbb3250e1803c036430aeaa187eb5ed304bc4d4475fb7f0f70738",
+          "records": 2,
+          "text_path": "results/clkt/pilot_4k/pilot_D_seed43/corpus/facts/japanese/source.txt",
+          "text_sha256": "9ccd662b71033f44d9c01183aa4937cb8cc237fa8d82a029451cd6a1e3f1995d"
+        },
+        {
+          "by_direction": {
+            "id->None": 2
+          },
+          "by_task": {
+            "source_only": 2
+          },
+          "index_path": "results/clkt/pilot_4k/pilot_D_seed43/indexes/fact_shard_id.idx.jsonl",
+          "index_sha256": "670f7acf12bac01c1c2e5b3cd4b7808fa5f8d620d9ae9bb0a2d9e478acc38d5f",
+          "records": 2,
+          "text_path": "results/clkt/pilot_4k/pilot_D_seed43/corpus/facts/indonesian/source.txt",
+          "text_sha256": "d3a789832075ff63a9d47699727e0dd9b4b895fadd34fc312b4d866a1089bcf0"
+        },
+        {
+          "by_direction": {
+            "ko->None": 2
+          },
+          "by_task": {
+            "source_only": 2
+          },
+          "index_path": "results/clkt/pilot_4k/pilot_D_seed43/indexes/fact_shard_ko.idx.jsonl",
+          "index_sha256": "a360ddb9b8acd2fe254af45fcfe425d938bf38a9deb927d244da5f49bc36bb05",
+          "records": 2,
+          "text_path": "results/clkt/pilot_4k/pilot_D_seed43/corpus/facts/korean/source.txt",
+          "text_sha256": "698a8b4c5c6575000c24943342e145fa5b857964b3a709cd89b8b6dce4328a99"
+        },
+        {
+          "by_direction": {
+            "zh->None": 2
+          },
+          "by_task": {
+            "source_only": 2
+          },
+          "index_path": "results/clkt/pilot_4k/pilot_D_seed43/indexes/fact_shard_zh.idx.jsonl",
+          "index_sha256": "791d1c4d3c0888f90d4f00c5671215b455c1d2013e2ad6c4eeea2f6b37987a59",
+          "records": 2,
+          "text_path": "results/clkt/pilot_4k/pilot_D_seed43/corpus/facts/chinese/source.txt",
+          "text_sha256": "fd417e41397e9866ddf2f855c436bbc9653ad2ecb6a97f44cd748f8e31cda35c"
+        },
+        {
+          "by_direction": {
+            "ar->None": 2
+          },
+          "by_task": {
+            "source_only": 2
+          },
+          "index_path": "results/clkt/pilot_4k/pilot_D_seed43/indexes/fact_shard_ar.idx.jsonl",
+          "index_sha256": "e00702f526a5c85f22f79cb7c5184cc832053a85152b895f6c73495152ab3ad2",
+          "records": 2,
+          "text_path": "results/clkt/pilot_4k/pilot_D_seed43/corpus/facts/arabic/source.txt",
+          "text_sha256": "55a30029ef8b8e81438132e2f3ac112cd0f30ee9bd06d84a5757b71db1af1f83"
+        }
+      ],
       "indexed_shards": [
         {
           "by_direction": {
@@ -572,7 +1313,7 @@
             "parallel": 30
           },
           "index_path": "results/clkt/pilot_4k/pilot_D_seed43/indexes/arm_D_pairs.idx.jsonl",
-          "index_sha256": "696d64c0dd1415c09db7d3736987d7eea0a9c98feb1f7892898f4e55226ae038",
+          "index_sha256": "6e2e5185512ab78b88a4e85119fcc46bda79e5affd0f87edf0e32fd161e59978",
           "records": 60,
           "text_path": "results/clkt/pilot_4k/pilot_D_seed43/corpus/mixed/arm_D_pairs.txt",
           "text_sha256": "8f1bb0e3d458fe60dc6f31f3bdbfb311a0de5242b7b9ad2bce2409c7815b74b3"
@@ -581,7 +1322,12 @@
       "label": "paired_rotated_10pct",
       "manifest_path": "results/clkt/pilot_4k/pilot_D_seed43/manifest.json",
       "paired": true,
-      "plan_fingerprint": "75f60811c9d2d9a4cb714f5a",
+      "pilot_stream_shares_pct": {
+        "alignment": 10.0,
+        "facts": 5.0,
+        "general_filler": 85.0
+      },
+      "plan_fingerprint": "36b6e6a61379acb41f727286",
       "rotate_directions": true,
       "run_dir": "results/clkt/pilot_4k/pilot_D_seed43",
       "run_id": "pilot_D_seed43",
@@ -603,10 +1349,16 @@
         "vocab_10",
         "--clkt_manifest",
         "results/clkt/pilot_4k/pilot_A_seed44/manifest.json",
+        "--clkt_eval_probes",
+        "eval_data/clkt/dev_probes.jsonl",
+        "--clkt_eval_unseen",
+        "eval_data/clkt/unseen.jsonl",
+        "--clkt_eval_out",
+        "results/clkt/pilot_4k/pilot_A_seed44/clkt_eval",
         "--max_tokens",
-        "100000037",
+        "1000618",
         "--curriculum",
-        "4096:100000037@500000",
+        "4096:1000618@500000",
         "--lr_schedule",
         "wsd",
         "--seed",
@@ -617,14 +1369,100 @@
       "code": "A",
       "corpus_dir": "results/clkt/pilot_4k/pilot_A_seed44/corpus",
       "directions_covered": 0,
-      "effective_total_tokens": 100000037,
+      "effective_total_tokens": 1000618,
+      "eval_out_dir": "results/clkt/pilot_4k/pilot_A_seed44/clkt_eval",
       "executed": false,
       "exit_code": null,
+      "fact_shards": [
+        {
+          "by_direction": {
+            "en->None": 2
+          },
+          "by_task": {
+            "source_only": 2
+          },
+          "index_path": "results/clkt/pilot_4k/pilot_A_seed44/indexes/fact_shard_en.idx.jsonl",
+          "index_sha256": "29e6dad006b27addb5b1de4ffe958ee83f98b9c7853d725209d88fceed9fd73e",
+          "records": 2,
+          "text_path": "results/clkt/pilot_4k/pilot_A_seed44/corpus/facts/english/source.txt",
+          "text_sha256": "5290dc4d50f0b03cb2dfdc6b6453316d5ac0b5c407e804006290fbe2607c0e03"
+        },
+        {
+          "by_direction": {
+            "ja->None": 2
+          },
+          "by_task": {
+            "source_only": 2
+          },
+          "index_path": "results/clkt/pilot_4k/pilot_A_seed44/indexes/fact_shard_ja.idx.jsonl",
+          "index_sha256": "4337306dc3adbb3250e1803c036430aeaa187eb5ed304bc4d4475fb7f0f70738",
+          "records": 2,
+          "text_path": "results/clkt/pilot_4k/pilot_A_seed44/corpus/facts/japanese/source.txt",
+          "text_sha256": "9ccd662b71033f44d9c01183aa4937cb8cc237fa8d82a029451cd6a1e3f1995d"
+        },
+        {
+          "by_direction": {
+            "id->None": 2
+          },
+          "by_task": {
+            "source_only": 2
+          },
+          "index_path": "results/clkt/pilot_4k/pilot_A_seed44/indexes/fact_shard_id.idx.jsonl",
+          "index_sha256": "670f7acf12bac01c1c2e5b3cd4b7808fa5f8d620d9ae9bb0a2d9e478acc38d5f",
+          "records": 2,
+          "text_path": "results/clkt/pilot_4k/pilot_A_seed44/corpus/facts/indonesian/source.txt",
+          "text_sha256": "d3a789832075ff63a9d47699727e0dd9b4b895fadd34fc312b4d866a1089bcf0"
+        },
+        {
+          "by_direction": {
+            "ko->None": 2
+          },
+          "by_task": {
+            "source_only": 2
+          },
+          "index_path": "results/clkt/pilot_4k/pilot_A_seed44/indexes/fact_shard_ko.idx.jsonl",
+          "index_sha256": "a360ddb9b8acd2fe254af45fcfe425d938bf38a9deb927d244da5f49bc36bb05",
+          "records": 2,
+          "text_path": "results/clkt/pilot_4k/pilot_A_seed44/corpus/facts/korean/source.txt",
+          "text_sha256": "698a8b4c5c6575000c24943342e145fa5b857964b3a709cd89b8b6dce4328a99"
+        },
+        {
+          "by_direction": {
+            "zh->None": 2
+          },
+          "by_task": {
+            "source_only": 2
+          },
+          "index_path": "results/clkt/pilot_4k/pilot_A_seed44/indexes/fact_shard_zh.idx.jsonl",
+          "index_sha256": "791d1c4d3c0888f90d4f00c5671215b455c1d2013e2ad6c4eeea2f6b37987a59",
+          "records": 2,
+          "text_path": "results/clkt/pilot_4k/pilot_A_seed44/corpus/facts/chinese/source.txt",
+          "text_sha256": "fd417e41397e9866ddf2f855c436bbc9653ad2ecb6a97f44cd748f8e31cda35c"
+        },
+        {
+          "by_direction": {
+            "ar->None": 2
+          },
+          "by_task": {
+            "source_only": 2
+          },
+          "index_path": "results/clkt/pilot_4k/pilot_A_seed44/indexes/fact_shard_ar.idx.jsonl",
+          "index_sha256": "e00702f526a5c85f22f79cb7c5184cc832053a85152b895f6c73495152ab3ad2",
+          "records": 2,
+          "text_path": "results/clkt/pilot_4k/pilot_A_seed44/corpus/facts/arabic/source.txt",
+          "text_sha256": "55a30029ef8b8e81438132e2f3ac112cd0f30ee9bd06d84a5757b71db1af1f83"
+        }
+      ],
       "indexed_shards": [],
       "label": "unpaired_control_5pct",
       "manifest_path": "results/clkt/pilot_4k/pilot_A_seed44/manifest.json",
       "paired": false,
-      "plan_fingerprint": "79b480e57906eaa1108464ac",
+      "pilot_stream_shares_pct": {
+        "alignment": 5.0,
+        "facts": 5.0,
+        "general_filler": 90.0
+      },
+      "plan_fingerprint": "79e123f3f01ca2d0f7adf5c7",
       "rotate_directions": false,
       "run_dir": "results/clkt/pilot_4k/pilot_A_seed44",
       "run_id": "pilot_A_seed44",
@@ -646,10 +1484,16 @@
         "vocab_10",
         "--clkt_manifest",
         "results/clkt/pilot_4k/pilot_B_seed44/manifest.json",
+        "--clkt_eval_probes",
+        "eval_data/clkt/dev_probes.jsonl",
+        "--clkt_eval_unseen",
+        "eval_data/clkt/unseen.jsonl",
+        "--clkt_eval_out",
+        "results/clkt/pilot_4k/pilot_B_seed44/clkt_eval",
         "--max_tokens",
-        "100000000",
+        "1000000",
         "--curriculum",
-        "4096:100000000@500000",
+        "4096:1000000@500000",
         "--lr_schedule",
         "wsd",
         "--seed",
@@ -660,9 +1504,90 @@
       "code": "B",
       "corpus_dir": "results/clkt/pilot_4k/pilot_B_seed44/corpus",
       "directions_covered": 5,
-      "effective_total_tokens": 100000000,
+      "effective_total_tokens": 1000000,
+      "eval_out_dir": "results/clkt/pilot_4k/pilot_B_seed44/clkt_eval",
       "executed": false,
       "exit_code": null,
+      "fact_shards": [
+        {
+          "by_direction": {
+            "en->None": 2
+          },
+          "by_task": {
+            "source_only": 2
+          },
+          "index_path": "results/clkt/pilot_4k/pilot_B_seed44/indexes/fact_shard_en.idx.jsonl",
+          "index_sha256": "29e6dad006b27addb5b1de4ffe958ee83f98b9c7853d725209d88fceed9fd73e",
+          "records": 2,
+          "text_path": "results/clkt/pilot_4k/pilot_B_seed44/corpus/facts/english/source.txt",
+          "text_sha256": "5290dc4d50f0b03cb2dfdc6b6453316d5ac0b5c407e804006290fbe2607c0e03"
+        },
+        {
+          "by_direction": {
+            "ja->None": 2
+          },
+          "by_task": {
+            "source_only": 2
+          },
+          "index_path": "results/clkt/pilot_4k/pilot_B_seed44/indexes/fact_shard_ja.idx.jsonl",
+          "index_sha256": "4337306dc3adbb3250e1803c036430aeaa187eb5ed304bc4d4475fb7f0f70738",
+          "records": 2,
+          "text_path": "results/clkt/pilot_4k/pilot_B_seed44/corpus/facts/japanese/source.txt",
+          "text_sha256": "9ccd662b71033f44d9c01183aa4937cb8cc237fa8d82a029451cd6a1e3f1995d"
+        },
+        {
+          "by_direction": {
+            "id->None": 2
+          },
+          "by_task": {
+            "source_only": 2
+          },
+          "index_path": "results/clkt/pilot_4k/pilot_B_seed44/indexes/fact_shard_id.idx.jsonl",
+          "index_sha256": "670f7acf12bac01c1c2e5b3cd4b7808fa5f8d620d9ae9bb0a2d9e478acc38d5f",
+          "records": 2,
+          "text_path": "results/clkt/pilot_4k/pilot_B_seed44/corpus/facts/indonesian/source.txt",
+          "text_sha256": "d3a789832075ff63a9d47699727e0dd9b4b895fadd34fc312b4d866a1089bcf0"
+        },
+        {
+          "by_direction": {
+            "ko->None": 2
+          },
+          "by_task": {
+            "source_only": 2
+          },
+          "index_path": "results/clkt/pilot_4k/pilot_B_seed44/indexes/fact_shard_ko.idx.jsonl",
+          "index_sha256": "a360ddb9b8acd2fe254af45fcfe425d938bf38a9deb927d244da5f49bc36bb05",
+          "records": 2,
+          "text_path": "results/clkt/pilot_4k/pilot_B_seed44/corpus/facts/korean/source.txt",
+          "text_sha256": "698a8b4c5c6575000c24943342e145fa5b857964b3a709cd89b8b6dce4328a99"
+        },
+        {
+          "by_direction": {
+            "zh->None": 2
+          },
+          "by_task": {
+            "source_only": 2
+          },
+          "index_path": "results/clkt/pilot_4k/pilot_B_seed44/indexes/fact_shard_zh.idx.jsonl",
+          "index_sha256": "791d1c4d3c0888f90d4f00c5671215b455c1d2013e2ad6c4eeea2f6b37987a59",
+          "records": 2,
+          "text_path": "results/clkt/pilot_4k/pilot_B_seed44/corpus/facts/chinese/source.txt",
+          "text_sha256": "fd417e41397e9866ddf2f855c436bbc9653ad2ecb6a97f44cd748f8e31cda35c"
+        },
+        {
+          "by_direction": {
+            "ar->None": 2
+          },
+          "by_task": {
+            "source_only": 2
+          },
+          "index_path": "results/clkt/pilot_4k/pilot_B_seed44/indexes/fact_shard_ar.idx.jsonl",
+          "index_sha256": "e00702f526a5c85f22f79cb7c5184cc832053a85152b895f6c73495152ab3ad2",
+          "records": 2,
+          "text_path": "results/clkt/pilot_4k/pilot_B_seed44/corpus/facts/arabic/source.txt",
+          "text_sha256": "55a30029ef8b8e81438132e2f3ac112cd0f30ee9bd06d84a5757b71db1af1f83"
+        }
+      ],
       "indexed_shards": [
         {
           "by_direction": {
@@ -678,7 +1603,7 @@
             "parallel": 30
           },
           "index_path": "results/clkt/pilot_4k/pilot_B_seed44/indexes/arm_B_pairs.idx.jsonl",
-          "index_sha256": "7c945103659a020e974011e8a6869ff7946f2a205183e70445ec3224c9d4b0a0",
+          "index_sha256": "accc81f31c46c338a3292c93a38717a5d51e5da12ed333ddfffb116eec250fc7",
           "records": 60,
           "text_path": "results/clkt/pilot_4k/pilot_B_seed44/corpus/mixed/arm_B_pairs.txt",
           "text_sha256": "51329e8661c640e64299a8df9ce8e3a04ef78c8f78b792d8f2b128ea738344b0"
@@ -687,7 +1612,12 @@
       "label": "paired_conventional_5pct",
       "manifest_path": "results/clkt/pilot_4k/pilot_B_seed44/manifest.json",
       "paired": true,
-      "plan_fingerprint": "ecce14710ec1c33d7052a6b9",
+      "pilot_stream_shares_pct": {
+        "alignment": 5.0,
+        "facts": 5.0,
+        "general_filler": 90.0
+      },
+      "plan_fingerprint": "c482b38797851631c631257e",
       "rotate_directions": false,
       "run_dir": "results/clkt/pilot_4k/pilot_B_seed44",
       "run_id": "pilot_B_seed44",
@@ -709,10 +1639,16 @@
         "vocab_10",
         "--clkt_manifest",
         "results/clkt/pilot_4k/pilot_C_seed44/manifest.json",
+        "--clkt_eval_probes",
+        "eval_data/clkt/dev_probes.jsonl",
+        "--clkt_eval_unseen",
+        "eval_data/clkt/unseen.jsonl",
+        "--clkt_eval_out",
+        "results/clkt/pilot_4k/pilot_C_seed44/clkt_eval",
         "--max_tokens",
-        "100000000",
+        "1000000",
         "--curriculum",
-        "4096:100000000@500000",
+        "4096:1000000@500000",
         "--lr_schedule",
         "wsd",
         "--seed",
@@ -723,9 +1659,90 @@
       "code": "C",
       "corpus_dir": "results/clkt/pilot_4k/pilot_C_seed44/corpus",
       "directions_covered": 30,
-      "effective_total_tokens": 100000000,
+      "effective_total_tokens": 1000000,
+      "eval_out_dir": "results/clkt/pilot_4k/pilot_C_seed44/clkt_eval",
       "executed": false,
       "exit_code": null,
+      "fact_shards": [
+        {
+          "by_direction": {
+            "en->None": 2
+          },
+          "by_task": {
+            "source_only": 2
+          },
+          "index_path": "results/clkt/pilot_4k/pilot_C_seed44/indexes/fact_shard_en.idx.jsonl",
+          "index_sha256": "29e6dad006b27addb5b1de4ffe958ee83f98b9c7853d725209d88fceed9fd73e",
+          "records": 2,
+          "text_path": "results/clkt/pilot_4k/pilot_C_seed44/corpus/facts/english/source.txt",
+          "text_sha256": "5290dc4d50f0b03cb2dfdc6b6453316d5ac0b5c407e804006290fbe2607c0e03"
+        },
+        {
+          "by_direction": {
+            "ja->None": 2
+          },
+          "by_task": {
+            "source_only": 2
+          },
+          "index_path": "results/clkt/pilot_4k/pilot_C_seed44/indexes/fact_shard_ja.idx.jsonl",
+          "index_sha256": "4337306dc3adbb3250e1803c036430aeaa187eb5ed304bc4d4475fb7f0f70738",
+          "records": 2,
+          "text_path": "results/clkt/pilot_4k/pilot_C_seed44/corpus/facts/japanese/source.txt",
+          "text_sha256": "9ccd662b71033f44d9c01183aa4937cb8cc237fa8d82a029451cd6a1e3f1995d"
+        },
+        {
+          "by_direction": {
+            "id->None": 2
+          },
+          "by_task": {
+            "source_only": 2
+          },
+          "index_path": "results/clkt/pilot_4k/pilot_C_seed44/indexes/fact_shard_id.idx.jsonl",
+          "index_sha256": "670f7acf12bac01c1c2e5b3cd4b7808fa5f8d620d9ae9bb0a2d9e478acc38d5f",
+          "records": 2,
+          "text_path": "results/clkt/pilot_4k/pilot_C_seed44/corpus/facts/indonesian/source.txt",
+          "text_sha256": "d3a789832075ff63a9d47699727e0dd9b4b895fadd34fc312b4d866a1089bcf0"
+        },
+        {
+          "by_direction": {
+            "ko->None": 2
+          },
+          "by_task": {
+            "source_only": 2
+          },
+          "index_path": "results/clkt/pilot_4k/pilot_C_seed44/indexes/fact_shard_ko.idx.jsonl",
+          "index_sha256": "a360ddb9b8acd2fe254af45fcfe425d938bf38a9deb927d244da5f49bc36bb05",
+          "records": 2,
+          "text_path": "results/clkt/pilot_4k/pilot_C_seed44/corpus/facts/korean/source.txt",
+          "text_sha256": "698a8b4c5c6575000c24943342e145fa5b857964b3a709cd89b8b6dce4328a99"
+        },
+        {
+          "by_direction": {
+            "zh->None": 2
+          },
+          "by_task": {
+            "source_only": 2
+          },
+          "index_path": "results/clkt/pilot_4k/pilot_C_seed44/indexes/fact_shard_zh.idx.jsonl",
+          "index_sha256": "791d1c4d3c0888f90d4f00c5671215b455c1d2013e2ad6c4eeea2f6b37987a59",
+          "records": 2,
+          "text_path": "results/clkt/pilot_4k/pilot_C_seed44/corpus/facts/chinese/source.txt",
+          "text_sha256": "fd417e41397e9866ddf2f855c436bbc9653ad2ecb6a97f44cd748f8e31cda35c"
+        },
+        {
+          "by_direction": {
+            "ar->None": 2
+          },
+          "by_task": {
+            "source_only": 2
+          },
+          "index_path": "results/clkt/pilot_4k/pilot_C_seed44/indexes/fact_shard_ar.idx.jsonl",
+          "index_sha256": "e00702f526a5c85f22f79cb7c5184cc832053a85152b895f6c73495152ab3ad2",
+          "records": 2,
+          "text_path": "results/clkt/pilot_4k/pilot_C_seed44/corpus/facts/arabic/source.txt",
+          "text_sha256": "55a30029ef8b8e81438132e2f3ac112cd0f30ee9bd06d84a5757b71db1af1f83"
+        }
+      ],
       "indexed_shards": [
         {
           "by_direction": {
@@ -766,7 +1783,7 @@
             "parallel": 30
           },
           "index_path": "results/clkt/pilot_4k/pilot_C_seed44/indexes/arm_C_pairs.idx.jsonl",
-          "index_sha256": "b9917bcc25300c748655f5775201f3e078d9dfa7de76eaf16695cb541d9254f6",
+          "index_sha256": "aa48cfd966bb25a0f73ed2c2c14128d7dd3903bda8f7d89508f627928d991818",
           "records": 60,
           "text_path": "results/clkt/pilot_4k/pilot_C_seed44/corpus/mixed/arm_C_pairs.txt",
           "text_sha256": "3f55bd766689b4455792d8c6dbb24ab03c62f95d9c8c907640807d5d8f43c276"
@@ -775,7 +1792,12 @@
       "label": "paired_rotated_5pct",
       "manifest_path": "results/clkt/pilot_4k/pilot_C_seed44/manifest.json",
       "paired": true,
-      "plan_fingerprint": "b7ddeb6deff602b6106fd411",
+      "pilot_stream_shares_pct": {
+        "alignment": 5.0,
+        "facts": 5.0,
+        "general_filler": 90.0
+      },
+      "plan_fingerprint": "ed152a0769f25670ae672271",
       "rotate_directions": true,
       "run_dir": "results/clkt/pilot_4k/pilot_C_seed44",
       "run_id": "pilot_C_seed44",
@@ -797,10 +1819,16 @@
         "vocab_10",
         "--clkt_manifest",
         "results/clkt/pilot_4k/pilot_D_seed44/manifest.json",
+        "--clkt_eval_probes",
+        "eval_data/clkt/dev_probes.jsonl",
+        "--clkt_eval_unseen",
+        "eval_data/clkt/unseen.jsonl",
+        "--clkt_eval_out",
+        "results/clkt/pilot_4k/pilot_D_seed44/clkt_eval",
         "--max_tokens",
-        "100000000",
+        "1000000",
         "--curriculum",
-        "4096:100000000@500000",
+        "4096:1000000@500000",
         "--lr_schedule",
         "wsd",
         "--seed",
@@ -811,9 +1839,90 @@
       "code": "D",
       "corpus_dir": "results/clkt/pilot_4k/pilot_D_seed44/corpus",
       "directions_covered": 30,
-      "effective_total_tokens": 100000000,
+      "effective_total_tokens": 1000000,
+      "eval_out_dir": "results/clkt/pilot_4k/pilot_D_seed44/clkt_eval",
       "executed": false,
       "exit_code": null,
+      "fact_shards": [
+        {
+          "by_direction": {
+            "en->None": 2
+          },
+          "by_task": {
+            "source_only": 2
+          },
+          "index_path": "results/clkt/pilot_4k/pilot_D_seed44/indexes/fact_shard_en.idx.jsonl",
+          "index_sha256": "29e6dad006b27addb5b1de4ffe958ee83f98b9c7853d725209d88fceed9fd73e",
+          "records": 2,
+          "text_path": "results/clkt/pilot_4k/pilot_D_seed44/corpus/facts/english/source.txt",
+          "text_sha256": "5290dc4d50f0b03cb2dfdc6b6453316d5ac0b5c407e804006290fbe2607c0e03"
+        },
+        {
+          "by_direction": {
+            "ja->None": 2
+          },
+          "by_task": {
+            "source_only": 2
+          },
+          "index_path": "results/clkt/pilot_4k/pilot_D_seed44/indexes/fact_shard_ja.idx.jsonl",
+          "index_sha256": "4337306dc3adbb3250e1803c036430aeaa187eb5ed304bc4d4475fb7f0f70738",
+          "records": 2,
+          "text_path": "results/clkt/pilot_4k/pilot_D_seed44/corpus/facts/japanese/source.txt",
+          "text_sha256": "9ccd662b71033f44d9c01183aa4937cb8cc237fa8d82a029451cd6a1e3f1995d"
+        },
+        {
+          "by_direction": {
+            "id->None": 2
+          },
+          "by_task": {
+            "source_only": 2
+          },
+          "index_path": "results/clkt/pilot_4k/pilot_D_seed44/indexes/fact_shard_id.idx.jsonl",
+          "index_sha256": "670f7acf12bac01c1c2e5b3cd4b7808fa5f8d620d9ae9bb0a2d9e478acc38d5f",
+          "records": 2,
+          "text_path": "results/clkt/pilot_4k/pilot_D_seed44/corpus/facts/indonesian/source.txt",
+          "text_sha256": "d3a789832075ff63a9d47699727e0dd9b4b895fadd34fc312b4d866a1089bcf0"
+        },
+        {
+          "by_direction": {
+            "ko->None": 2
+          },
+          "by_task": {
+            "source_only": 2
+          },
+          "index_path": "results/clkt/pilot_4k/pilot_D_seed44/indexes/fact_shard_ko.idx.jsonl",
+          "index_sha256": "a360ddb9b8acd2fe254af45fcfe425d938bf38a9deb927d244da5f49bc36bb05",
+          "records": 2,
+          "text_path": "results/clkt/pilot_4k/pilot_D_seed44/corpus/facts/korean/source.txt",
+          "text_sha256": "698a8b4c5c6575000c24943342e145fa5b857964b3a709cd89b8b6dce4328a99"
+        },
+        {
+          "by_direction": {
+            "zh->None": 2
+          },
+          "by_task": {
+            "source_only": 2
+          },
+          "index_path": "results/clkt/pilot_4k/pilot_D_seed44/indexes/fact_shard_zh.idx.jsonl",
+          "index_sha256": "791d1c4d3c0888f90d4f00c5671215b455c1d2013e2ad6c4eeea2f6b37987a59",
+          "records": 2,
+          "text_path": "results/clkt/pilot_4k/pilot_D_seed44/corpus/facts/chinese/source.txt",
+          "text_sha256": "fd417e41397e9866ddf2f855c436bbc9653ad2ecb6a97f44cd748f8e31cda35c"
+        },
+        {
+          "by_direction": {
+            "ar->None": 2
+          },
+          "by_task": {
+            "source_only": 2
+          },
+          "index_path": "results/clkt/pilot_4k/pilot_D_seed44/indexes/fact_shard_ar.idx.jsonl",
+          "index_sha256": "e00702f526a5c85f22f79cb7c5184cc832053a85152b895f6c73495152ab3ad2",
+          "records": 2,
+          "text_path": "results/clkt/pilot_4k/pilot_D_seed44/corpus/facts/arabic/source.txt",
+          "text_sha256": "55a30029ef8b8e81438132e2f3ac112cd0f30ee9bd06d84a5757b71db1af1f83"
+        }
+      ],
       "indexed_shards": [
         {
           "by_direction": {
@@ -854,7 +1963,7 @@
             "parallel": 30
           },
           "index_path": "results/clkt/pilot_4k/pilot_D_seed44/indexes/arm_D_pairs.idx.jsonl",
-          "index_sha256": "76381697c43491252843828816cddf24c37bfc2a479775e76266fdea168167da",
+          "index_sha256": "ef54773b175784f0c7cd2f239359b5dbd7d2904c81c86ccffd5158fbe300a6de",
           "records": 60,
           "text_path": "results/clkt/pilot_4k/pilot_D_seed44/corpus/mixed/arm_D_pairs.txt",
           "text_sha256": "3f55bd766689b4455792d8c6dbb24ab03c62f95d9c8c907640807d5d8f43c276"
@@ -863,7 +1972,12 @@
       "label": "paired_rotated_10pct",
       "manifest_path": "results/clkt/pilot_4k/pilot_D_seed44/manifest.json",
       "paired": true,
-      "plan_fingerprint": "67f07c194cf9dd932b869314",
+      "pilot_stream_shares_pct": {
+        "alignment": 10.0,
+        "facts": 5.0,
+        "general_filler": 85.0
+      },
+      "plan_fingerprint": "eac1cf5286ab226e44c838cc",
       "rotate_directions": true,
       "run_dir": "results/clkt/pilot_4k/pilot_D_seed44",
       "run_id": "pilot_D_seed44",
@@ -875,5 +1989,6 @@
     42,
     43,
     44
-  ]
+  ],
+  "total_planned_tokens_with_reserve": 12051006
 }

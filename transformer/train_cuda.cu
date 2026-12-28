@@ -131,6 +131,11 @@ static uint64_t g_clkt_pairs_complete   = 0; // P3.07: intact pairs consumed fro
 static uint64_t g_clkt_pairs_committed  = 0; // P3.07: intact pairs participating in committed optimizer steps
 static uint64_t g_seed                  = 42; // BUG-09: end-to-end base seed for weights, data, shuffle
 static uint64_t g_ckpt_generation       = 0;  // BUG-10: unified atomic checkpoint generation counter
+static std::string g_pending_gate_tag   = ""; // BUG-26: persisted phase/final gate obligation across crashes
+static uint64_t    g_pending_gate_gen   = 0;
+static int         g_pending_gate_seq   = 0;
+static int         g_pending_gate_step  = 0;
+static std::string g_pending_gate_model = "";
 
 static inline uint64_t clkt_mix64(uint64_t z) {
     z = (z ^ (z >> 30)) * 0xbf58476d1ce4e5b9ULL;
@@ -237,13 +242,69 @@ static inline uint64_t budget_progress() {
     return !g_clkt_manifest.empty() ? g_clkt_tokens_exposed : g_tokens_processed;
 }
 
-// BUG-06 / BUG-02 / P5.01-P5.02: Phase-end & final CLKT dev evaluation gate with atomic status file.
-// Returns 0 = passed, 1 = failed, 2 = incomplete (missing binary / subprocess error), 3 = inconclusive.
+// BUG-26: Atomic persistence for pending phase/final evaluation obligations across crashes.
+static bool write_pending_gate_file(const std::string& ckpt_dir,
+                                    const std::string& tag,
+                                    uint64_t ckpt_gen,
+                                    int seq, int step, uint64_t tokens,
+                                    const std::string& model_path) {
+    if (tag.empty()) return true;
+    const std::string ppath = ckpt_dir + "/clkt_pending_gate.txt";
+    const std::string ptmp  = ppath + ".tmp";
+    std::ofstream pf(ptmp, std::ios::binary | std::ios::trunc);
+    if (!pf) return false;
+    pf << "pending_gate_tag=" << tag << "\n"
+       << "pending_gate_gen=" << ckpt_gen << "\n"
+       << "pending_gate_seq=" << seq << "\n"
+       << "pending_gate_step=" << step << "\n"
+       << "pending_gate_tokens=" << tokens << "\n"
+       << "pending_gate_model=" << model_path << "\n";
+    pf.flush();
+    bool ok = pf.good();
+    pf.close();
+    if (!ok) return false;
+    std::error_code ec;
+    fs::rename(ptmp, ppath, ec);
+    return !ec;
+}
+
+static void clear_pending_gate_file(const std::string& ckpt_dir) {
+    g_pending_gate_tag.clear();
+    g_pending_gate_gen   = 0;
+    g_pending_gate_seq   = 0;
+    g_pending_gate_step  = 0;
+    g_pending_gate_model.clear();
+    std::error_code ec;
+    fs::remove(ckpt_dir + "/clkt_pending_gate.txt", ec);
+}
+
+static bool gate_file_passed_for_gen(const std::string& gate_path, uint64_t expected_gen) {
+    if (!fs::exists(gate_path)) return false;
+    std::ifstream gf(gate_path);
+    if (!gf) return false;
+    std::string line, status;
+    uint64_t file_gen = 0;
+    bool has_gen = false;
+    while (std::getline(gf, line)) {
+        while (!line.empty() && (line.back() == '\r' || line.back() == '\n')) line.pop_back();
+        if (line.rfind("status=", 0) == 0) status = line.substr(7);
+        else if (line.rfind("ckpt_gen=", 0) == 0) {
+            try { file_gen = std::stoull(line.substr(9)); has_gen = true; } catch (...) { return false; }
+        }
+    }
+    if (status != "passed") return false;
+    if (expected_gen > 0 && (!has_gen || file_gen != expected_gen)) return false;
+    return true;
+}
+
+// BUG-06 / BUG-02 / BUG-20 / BUG-26 / P5.01-P5.02: Phase-end & final CLKT dev evaluation gate with atomic status file.
+// Returns 0 = passed, 1 = failed, 2 = incomplete, 3 = inconclusive, 4 = failed_threshold.
 static int run_clkt_eval(const std::string& ckpt_dir,
                          const std::string& model_path,
                          const std::string& cfg_path,
                          int phase_seq, int step, uint64_t progress_tokens,
-                         const std::string& phase_tag) {
+                         const std::string& phase_tag,
+                         uint64_t ckpt_gen = 0) {
     if (g_clkt_eval_probes.empty()) return 0;
     const std::string gate_path = ckpt_dir + "/clkt_gate_" + phase_tag + ".txt";
     const std::string gate_tmp  = gate_path + ".tmp";
@@ -252,6 +313,7 @@ static int run_clkt_eval(const std::string& ckpt_dir,
         if (gf) {
             gf << "status=" << status << "\n"
                << "phase_tag=" << phase_tag << "\n"
+               << "ckpt_gen=" << ckpt_gen << "\n"
                << "phase_seq=" << phase_seq << "\n"
                << "step=" << step << "\n"
                << "tokens=" << progress_tokens << "\n"
@@ -315,10 +377,17 @@ static int run_clkt_eval(const std::string& ckpt_dir,
     }
     if (rc == 3) {
         write_gate("inconclusive", 3);
-        fprintf(stderr, "[CLKT-GATE] INCONCLUSIVE (%s, rc=3) — no valid denominators\n",
+        fprintf(stderr, "[CLKT-GATE] INCONCLUSIVE (%s, rc=3) — insufficient coverage/denominators\n",
                 phase_tag.c_str());
         fflush(stderr);
         return 3;
+    }
+    if (rc == 4) {
+        write_gate("failed_threshold", 4);
+        fprintf(stderr, "[CLKT-GATE] FAILED_THRESHOLD (%s, rc=4) — transfer or source acc below promotion threshold\n",
+                phase_tag.c_str());
+        fflush(stderr);
+        return 4;
     }
     write_gate("failed", rc);
     fprintf(stderr, "[CLKT-GATE] FAILED (%s, rc=%d) — blocking promotion to next phase\n",
@@ -679,7 +748,7 @@ static float cosine_lr_tokens(uint64_t tokens_done, uint64_t warmup_tokens,
 }
 
 // ─── Forward declarations ──────────────────────────────────────────────────
-void save_checkpoint(const std::string& dir,
+bool save_checkpoint(const std::string& dir,
                      const std::vector<cuda::CudaTensor>& params,
                      const std::vector<cuda::CudaTensor>& master_params,
                      const std::vector<cuda::CudaTensor>& optimizer_m,
@@ -886,8 +955,8 @@ void run_eval(const std::string& ckpt_dir,
     catch (...) { /* best effort */ }
 }
 
-// ─── Checkpoint save (overwrite mode) ──────────────────────────────────────
-void save_checkpoint(const std::string& dir,
+// ─── Checkpoint save (overwrite mode, returns false on I/O failure for BUG-27) ──
+bool save_checkpoint(const std::string& dir,
                      const std::vector<cuda::CudaTensor>& params,
                      const std::vector<cuda::CudaTensor>& master_params,
                      const std::vector<cuda::CudaTensor>& optimizer_m,
@@ -896,6 +965,7 @@ void save_checkpoint(const std::string& dir,
                      float ema_loss_val, float ema_local_min_val, float lr_decay_val,
                      const std::string& suffix,
                      bool save_optim) {
+  try {
     fs::create_directories(dir);
 
     std::string model_path = dir + "/ckpt_pretrain" + suffix + ".safetensors";
@@ -951,7 +1021,7 @@ void save_checkpoint(const std::string& dir,
     if (!save_optim) {
         printf("[CKPT] Saved weights-only: %s (%.1f MB)\n",
                model_path.c_str(), fs::file_size(model_path) / 1e6);
-        return;
+        return fs::exists(model_path) && fs::file_size(model_path) > 0;
     }
 
     // ─── Save optimizer states (FP32: m, v, AND FP32 master weights) ───────
@@ -1038,6 +1108,13 @@ void save_checkpoint(const std::string& dir,
         ss << "seed=" << g_seed << "\n";
         ss << "ckpt_gen=" << g_ckpt_generation << "\n";
         if (!g_clkt_manifest.empty()) ss << "clkt_manifest=" << g_clkt_manifest << "\n";
+        if (!g_pending_gate_tag.empty()) {
+            ss << "pending_gate_tag=" << g_pending_gate_tag << "\n";
+            ss << "pending_gate_gen=" << g_pending_gate_gen << "\n";
+            ss << "pending_gate_seq=" << g_pending_gate_seq << "\n";
+            ss << "pending_gate_step=" << g_pending_gate_step << "\n";
+            ss << "pending_gate_model=" << g_pending_gate_model << "\n";
+        }
 
         const std::string state_tmp = state_path + ".tmp";
         bool committed = false;
@@ -1046,23 +1123,30 @@ void save_checkpoint(const std::string& dir,
             if (sf) {
                 sf << ss.str();
                 sf.flush();
+                bool ok_w = sf.good();
                 sf.close();
-                std::error_code rec;
-                fs::rename(state_tmp, state_path, rec);
-                committed = !rec;
+                if (ok_w) {
+                    std::error_code rec;
+                    fs::rename(state_tmp, state_path, rec);
+                    committed = !rec;
+                }
             }
         }
         if (!committed) {
-            // Cadangan (perilaku lama): tulis langsung kalau tmp/rename gagal.
-            std::ofstream sf(state_path, std::ios::binary | std::ios::trunc);
-            sf << ss.str();
-            sf.close();
+            fprintf(stderr, "[ERR][CKPT] Failed atomic commit of %s\n", state_path.c_str());
+            return false;
         }
     }
 
     printf("[CKPT] Saved: %s (%.1f MB) | %s tokens\n",
            model_path.c_str(), fs::file_size(model_path) / 1e6,
            fmt_tok(tokens_done).c_str());
+    return fs::exists(model_path) && fs::file_size(model_path) > 0
+        && fs::exists(optim_path) && fs::file_size(optim_path) > 0;
+  } catch (const std::exception& e) {
+    fprintf(stderr, "[ERR][CKPT] save_checkpoint failed: %s\n", e.what());
+    return false;
+  }
 }
 
 // ─── RoPE table pre-computation (FP64 phase math for 128K accuracy) ────────
@@ -1723,6 +1807,22 @@ int main(int argc, char** argv) {
                         g_clkt_pairs_committed = parse_ull("clkt_pairs_committed", 21);
                     else if (line.find("ckpt_gen=") == 0)
                         g_ckpt_generation = parse_ull("ckpt_gen", 9);
+                    else if (line.find("pending_gate_tag=") == 0) {
+                        g_pending_gate_tag = line.substr(17);
+                        while (!g_pending_gate_tag.empty() && (g_pending_gate_tag.back() == '\r' || g_pending_gate_tag.back() == '\n'))
+                            g_pending_gate_tag.pop_back();
+                    }
+                    else if (line.find("pending_gate_gen=") == 0)
+                        g_pending_gate_gen = parse_ull("pending_gate_gen", 17);
+                    else if (line.find("pending_gate_seq=") == 0)
+                        g_pending_gate_seq = parse_int("pending_gate_seq", 17);
+                    else if (line.find("pending_gate_step=") == 0)
+                        g_pending_gate_step = parse_int("pending_gate_step", 18);
+                    else if (line.find("pending_gate_model=") == 0) {
+                        g_pending_gate_model = line.substr(19);
+                        while (!g_pending_gate_model.empty() && (g_pending_gate_model.back() == '\r' || g_pending_gate_model.back() == '\n'))
+                            g_pending_gate_model.pop_back();
+                    }
                     else if (line.find("extension_anchor=") == 0)
                         g_extension_anchor = parse_ull("extension_anchor", 17);
                     else if (line.find("step=") == 0)
@@ -1991,38 +2091,102 @@ int main(int argc, char** argv) {
                    my_rank, start_step, dataset.clkt_manifest_sha256().c_str());
         }
     }
-    // P5.02: On resume, check for any pending/failed CLKT phase gate before advancing phase!
+    // P5.02 / BUG-26: On resume, verify BOTH persisted pending gate obligations (even when crash
+    // occurred right after save_checkpoint and before NTP/CLKT created clkt_gate_<tag>.txt!) AND
+    // every existing clkt_gate_*.txt file matches ckpt_gen and status=passed before advancing!
     if (g_resume && !g_clkt_eval_probes.empty()) {
+        // Also inspect atomic clkt_pending_gate.txt in case crash occurred after writing it
+        std::string pfile = g_checkpoint_dir + "/clkt_pending_gate.txt";
+        if (fs::exists(pfile)) {
+            std::ifstream pf(pfile);
+            std::string pl;
+            while (std::getline(pf, pl)) {
+                while (!pl.empty() && (pl.back() == '\r' || pl.back() == '\n')) pl.pop_back();
+                if (pl.rfind("pending_gate_tag=", 0) == 0 && g_pending_gate_tag.empty()) g_pending_gate_tag = pl.substr(17);
+                else if (pl.rfind("pending_gate_gen=", 0) == 0 && g_pending_gate_gen == 0) g_pending_gate_gen = std::stoull(pl.substr(17));
+                else if (pl.rfind("pending_gate_seq=", 0) == 0 && g_pending_gate_seq == 0) g_pending_gate_seq = std::stoi(pl.substr(17));
+                else if (pl.rfind("pending_gate_step=", 0) == 0 && g_pending_gate_step == 0) g_pending_gate_step = std::stoi(pl.substr(18));
+                else if (pl.rfind("pending_gate_model=", 0) == 0 && g_pending_gate_model.empty()) g_pending_gate_model = pl.substr(19);
+            }
+        }
+        if (!g_pending_gate_tag.empty()) {
+            const std::string gpath = g_checkpoint_dir + "/clkt_gate_" + g_pending_gate_tag + ".txt";
+            if (!gate_file_passed_for_gen(gpath, g_pending_gate_gen)) {
+                int grc = 0;
+#ifdef USE_DDP
+                if (!g_use_ddp || cuda::ddp::is_main())
+#endif
+                {
+                    std::string model_p = g_pending_gate_model.empty()
+                        ? (g_checkpoint_dir + "/ckpt_pretrain_" + g_pending_gate_tag + ".safetensors")
+                        : g_pending_gate_model;
+                    if (!fs::exists(model_p)) model_p = g_checkpoint_dir + "/ckpt_pretrain.safetensors";
+                    std::string cfg_p = g_checkpoint_dir + "/config_phase_" + g_pending_gate_tag + ".json";
+                    if (!fs::exists(cfg_p)) g_arch.save(cfg_p);
+                    int pseq = g_pending_gate_seq > 0 ? g_pending_gate_seq : g_max_seq;
+                    int pstep = g_pending_gate_step > 0 ? g_pending_gate_step : start_step;
+                    printf("[CLKT-GATE] Resume detected unfulfilled gate obligation '%s' (gen=%llu) — re-evaluating...\n",
+                           g_pending_gate_tag.c_str(), (unsigned long long)g_pending_gate_gen);
+                    fflush(stdout);
+                    grc = run_clkt_eval(g_checkpoint_dir, model_p, cfg_p, pseq, pstep,
+                                        budget_progress(), g_pending_gate_tag, g_pending_gate_gen);
+                }
+#ifdef USE_DDP
+                if (g_use_ddp) grc = (int)cuda::ddp::allreduce_scalar_max((float)grc);
+#endif
+                if (grc != 0) {
+                    fprintf(stderr, "[CLKT-GATE] Resume blocked: pending gate '%s' (gen=%llu) failed (rc=%d).\n",
+                            g_pending_gate_tag.c_str(), (unsigned long long)g_pending_gate_gen, grc);
+                    return 1;
+                }
+#ifdef USE_DDP
+                if (!g_use_ddp || cuda::ddp::is_main())
+#endif
+                clear_pending_gate_file(g_checkpoint_dir);
+            } else {
+#ifdef USE_DDP
+                if (!g_use_ddp || cuda::ddp::is_main())
+#endif
+                clear_pending_gate_file(g_checkpoint_dir);
+            }
+        }
         for (const auto& entry : fs::directory_iterator(g_checkpoint_dir)) {
             std::string fn = entry.path().filename().string();
             if (fn.rfind("clkt_gate_", 0) == 0 && fn.size() > 14 && fn.substr(fn.size() - 4) == ".txt") {
+                std::string ptag_from_fn = fn.substr(10, fn.size() - 14);
                 std::ifstream gf(entry.path());
-                std::string line, status, model_p, ptag;
+                std::string line, status, model_p, ptag = ptag_from_fn;
                 int pseq = g_max_seq, pstep = start_step;
-                uint64_t ptok = budget_progress();
+                uint64_t ptok = budget_progress(), pgen = 0;
                 while (std::getline(gf, line)) {
+                    while (!line.empty() && (line.back() == '\r' || line.back() == '\n')) line.pop_back();
                     if (line.rfind("status=", 0) == 0) status = line.substr(7);
                     else if (line.rfind("model=", 0) == 0) model_p = line.substr(6);
-                    else if (line.rfind("phase_tag=", 0) == 0) ptag = line.substr(10);
-                    else if (line.rfind("phase_seq=", 0) == 0) pseq = std::stoi(line.substr(10));
-                    else if (line.rfind("step=", 0) == 0) pstep = std::stoi(line.substr(5));
-                    else if (line.rfind("tokens=", 0) == 0) ptok = std::stoull(line.substr(7));
+                    else if (line.rfind("phase_tag=", 0) == 0 && !line.substr(10).empty()) ptag = line.substr(10);
+                    else if (line.rfind("phase_seq=", 0) == 0) { try { pseq = std::stoi(line.substr(10)); } catch (...) {} }
+                    else if (line.rfind("step=", 0) == 0) { try { pstep = std::stoi(line.substr(5)); } catch (...) {} }
+                    else if (line.rfind("tokens=", 0) == 0) { try { ptok = std::stoull(line.substr(7)); } catch (...) {} }
+                    else if (line.rfind("ckpt_gen=", 0) == 0) { try { pgen = std::stoull(line.substr(9)); } catch (...) {} }
                 }
-                if (status != "passed" && !model_p.empty()) {
+                if (status != "passed") {
                     int grc = 0;
 #ifdef USE_DDP
                     if (!g_use_ddp || cuda::ddp::is_main())
 #endif
                     {
+                        if (model_p.empty() || !fs::exists(model_p)) {
+                            std::string cand = g_checkpoint_dir + "/ckpt_pretrain_" + ptag + ".safetensors";
+                            model_p = fs::exists(cand) ? cand : (g_checkpoint_dir + "/ckpt_pretrain.safetensors");
+                        }
                         std::string cfg_p = g_checkpoint_dir + "/config_phase_" + ptag + ".json";
                         if (!fs::exists(cfg_p)) g_arch.save(cfg_p);
-                        grc = run_clkt_eval(g_checkpoint_dir, model_p, cfg_p, pseq, pstep, ptok, ptag);
+                        grc = run_clkt_eval(g_checkpoint_dir, model_p, cfg_p, pseq, pstep, ptok, ptag, pgen);
                     }
 #ifdef USE_DDP
                     if (g_use_ddp) grc = (int)cuda::ddp::allreduce_scalar_max((float)grc);
 #endif
                     if (grc != 0) {
-                        fprintf(stderr, "[CLKT-GATE] Resume blocked: pending gate '%s' still failing (rc=%d).\n",
+                        fprintf(stderr, "[CLKT-GATE] Resume blocked: corrupted/failed gate '%s' still failing (rc=%d).\n",
                                 ptag.c_str(), grc);
                         return 1;
                     }
@@ -2298,7 +2462,23 @@ int main(int argc, char** argv) {
 
     bool uploaded_at_phase_stop = false;
 
-    while (budget_progress() < g_max_tokens && !g_stop_requested) {
+    while (true) {
+        // BUG-27: Synchronize loop stop/budget/signal decision unanimously across ALL DDP ranks
+        // BEFORE branching into phase gates, collectives, or exiting the loop!
+        {
+            const bool local_done = (budget_progress() >= g_max_tokens) || g_stop_requested || guard_stopping();
+            bool any_done = local_done;
+#ifdef USE_DDP
+            if (g_use_ddp) {
+                any_done = (cuda::ddp::allreduce_scalar_max(local_done ? 1.0f : 0.0f) > 0.5f);
+            }
+#endif
+            if (any_done) {
+                if (g_stop_requested || guard_stopping()) g_stop_requested = true;
+                break;
+            }
+        }
+
         // Update seq_len & global RoPE theta based on multi-stage curriculum phase
         const size_t new_phase_idx = get_phase_idx_for_tokens(budget_progress(), phases);
         const auto&  cur_phase_cfg = phases[new_phase_idx];
@@ -2307,39 +2487,54 @@ int main(int argc, char** argv) {
                                       std::fabs(cur_phase_cfg.rope_theta_global - ROPE_THETA_GLOBAL) > 1.0f);
         if (cur_seq != g_max_seq || (int)new_phase_idx != g_current_phase || theta_changed) {
             const int  prev_seq    = g_max_seq;
+            const int  prev_phase  = g_current_phase;
             const bool seq_changed = (cur_seq != prev_seq);
-            const bool escalating_context = (step > start_step && seq_changed && cur_seq > prev_seq);
+            const bool phase_changed = ((int)new_phase_idx != prev_phase);
+            // BUG-26: Gate BOTH escalating seq_len transitions AND consecutive phases with identical seq_len!
+            const bool phase_boundary = (step > start_step && (phase_changed || (seq_changed && cur_seq > prev_seq)));
 
-            // ── PHASE-BOUNDARY CHECKPOINT + SYNCHRONOUS UPLOAD + VRAM PROBE GATE ──
-            // Whenever a context phase finishes (e.g., 32K -> 64K or 64K -> 128K):
-            //   1. Save checkpoint for the completed context size.
-            //   2. Upload checkpoint synchronously and WAIT until upload completes.
-            //   3. Probe GPU VRAM for the next context size & target batch size.
-            //   4. If OOM / insufficient VRAM, stop gracefully without crashing.
-            if (escalating_context) {
+            if (phase_boundary) {
                 cuda::sync_compute();
-                printf("\n[PHASE-GATE] Completed context seq=%d at %s tokens (step=%d). "
-                       "Preparing transition -> seq=%d (%s)...\n",
-                       prev_seq, fmt_tok(g_tokens_processed).c_str(), step,
-                       cur_seq, cur_phase_cfg.label.c_str());
+                const std::string ptag = "p" + std::to_string(prev_phase) + "_seq" + std::to_string(prev_seq);
+                const std::string tag  = "_" + ptag;
+                printf("\n[PHASE-GATE] Completed phase %d (%s) at %s tokens (step=%d). "
+                       "Preparing transition -> phase %zu seq=%d (%s)...\n",
+                       prev_phase, ptag.c_str(), fmt_tok(g_tokens_processed).c_str(), step,
+                       new_phase_idx, cur_seq, cur_phase_cfg.label.c_str());
                 fflush(stdout);
 
+                g_ckpt_generation++;
+                const std::string phase_model = g_checkpoint_dir + "/ckpt_pretrain" + tag + ".safetensors";
+                const std::string phase_cfg   = g_checkpoint_dir + "/config_phase_" + ptag + ".json";
+                bool local_phase_ok = true;
 #ifdef USE_DDP
                 if (!g_use_ddp || cuda::ddp::is_main()) {
 #endif
-                    const std::string tag = "_seq" + std::to_string(prev_seq);
-                    save_checkpoint(g_checkpoint_dir, params, master_params, adamw_m, adamw_v,
-                                    g_tokens_processed, step,
-                                    ema_loss, ema_local_min, lr_decay_factor, tag);
-                    save_checkpoint(g_checkpoint_dir, params, master_params, adamw_m, adamw_v,
-                                    g_tokens_processed, step,
-                                    ema_loss, ema_local_min, lr_decay_factor);
-
-                    // Run 6-language x multi-domain NTP phase benchmark & upload result!
-                    {
-                        std::string phase_cfg = g_checkpoint_dir + "/config_phase_seq" + std::to_string(prev_seq) + ".json";
+                    // BUG-26: Record pending evaluation obligation BEFORE saving checkpoint so ANY crash
+                    // after checkpoint commit (before NTP, during NTP, or during CLKT) blocks promotion on resume!
+                    if (!g_clkt_eval_probes.empty()) {
+                        g_pending_gate_tag   = ptag;
+                        g_pending_gate_gen   = g_ckpt_generation;
+                        g_pending_gate_seq   = prev_seq;
+                        g_pending_gate_step  = step;
+                        g_pending_gate_model = phase_model;
+                        local_phase_ok = write_pending_gate_file(
+                            g_checkpoint_dir, ptag, g_ckpt_generation, prev_seq, step, budget_progress(), phase_model);
+                    }
+                    if (local_phase_ok) {
+                        local_phase_ok = save_checkpoint(g_checkpoint_dir, params, master_params, adamw_m, adamw_v,
+                                                         g_tokens_processed, step,
+                                                         ema_loss, ema_local_min, lr_decay_factor, tag);
+                    }
+                    if (local_phase_ok) {
+                        local_phase_ok = save_checkpoint(g_checkpoint_dir, params, master_params, adamw_m, adamw_v,
+                                                         g_tokens_processed, step,
+                                                         ema_loss, ema_local_min, lr_decay_factor);
+                    }
+                    int clkt_gate_rc = local_phase_ok ? 0 : 1;
+                    if (local_phase_ok) {
+                        // Run 6-language x multi-domain NTP phase benchmark & upload result!
                         g_arch.save(phase_cfg);
-                        std::string phase_model = g_checkpoint_dir + "/ckpt_pretrain" + tag + ".safetensors";
                         std::string ntp_cmd = "python3 scripts/eval_ntp_phase.py"
                             " --model " + shell_quote(phase_model)
                             + " --config " + shell_quote(phase_cfg)
@@ -2350,45 +2545,42 @@ int main(int argc, char** argv) {
                             + " --tokens " + std::to_string(g_tokens_processed)
                             + " --ckpt_dir " + shell_quote(g_checkpoint_dir)
                             + (g_upload_on_phase_end ? " --upload" : "");
-                        printf("[PHASE-GATE] Running 6-lang x multi-domain NTP benchmark for seq=%d...\n", prev_seq);
+                        printf("[PHASE-GATE] Running 6-lang x multi-domain NTP benchmark for %s...\n", ptag.c_str());
                         fflush(stdout);
                         int nrc = system(ntp_cmd.c_str());
                         printf("[PHASE-GATE] NTP benchmark finished (rc=%d).\n", nrc);
                         fflush(stdout);
-                    }
 
-                    // P5.01: Run CLKT closed-book dev gate alongside NTP at phase end (rank 0)
-                    int clkt_gate_rc = 0;
-                    if (!g_clkt_eval_probes.empty()) {
-                        std::string phase_cfg = g_checkpoint_dir + "/config_phase_seq" + std::to_string(prev_seq) + ".json";
-                        std::string phase_model = g_checkpoint_dir + "/ckpt_pretrain" + tag + ".safetensors";
-                        clkt_gate_rc = run_clkt_eval(g_checkpoint_dir, phase_model, phase_cfg,
-                                                     prev_seq, step, budget_progress(),
-                                                     "seq" + std::to_string(prev_seq));
-                    }
+                        // P5.01 / BUG-26: Run CLKT closed-book dev gate alongside NTP with matching ckpt_gen
+                        if (!g_clkt_eval_probes.empty()) {
+                            clkt_gate_rc = run_clkt_eval(g_checkpoint_dir, phase_model, phase_cfg,
+                                                         prev_seq, step, budget_progress(),
+                                                         ptag, g_ckpt_generation);
+                            if (clkt_gate_rc == 0) clear_pending_gate_file(g_checkpoint_dir);
+                        }
 
-                    if (g_upload_on_phase_end && !guard_stopping()) {
-                        std::string script = g_upload_script.empty()
-                            ? "python3 scripts/upload_gdrive.py"
-                            : g_upload_script;
-                        std::string cmd = script
-                            + " --ckpt_dir " + shell_quote(g_checkpoint_dir)
-                            + " --step " + std::to_string(step)
-                            + " --tokens " + std::to_string(g_tokens_processed)
-                            + " --stage pretrain_seq" + std::to_string(prev_seq)
-                            + " --zip"; // synchronous: wait until upload completes!
-                        printf("[PHASE-GATE] Uploading completed seq=%d checkpoint (waiting until done)...\n",
-                               prev_seq);
-                        fflush(stdout);
-                        int rc = system(cmd.c_str());
-                        printf("[PHASE-GATE] Upload finished (rc=%d).\n", rc);
-                        fflush(stdout);
+                        if (g_upload_on_phase_end && !guard_stopping()) {
+                            std::string script = g_upload_script.empty()
+                                ? "python3 scripts/upload_gdrive.py"
+                                : g_upload_script;
+                            std::string cmd = script
+                                + " --ckpt_dir " + shell_quote(g_checkpoint_dir)
+                                + " --step " + std::to_string(step)
+                                + " --tokens " + std::to_string(g_tokens_processed)
+                                + " --stage pretrain_" + ptag
+                                + " --zip";
+                            printf("[PHASE-GATE] Uploading completed %s checkpoint (waiting until done)...\n", ptag.c_str());
+                            fflush(stdout);
+                            int rc = system(cmd.c_str());
+                            printf("[PHASE-GATE] Upload finished (rc=%d).\n", rc);
+                            fflush(stdout);
+                        }
                     }
-                    if (clkt_gate_rc != 0) g_stop_requested = true;
+                    if (!local_phase_ok || clkt_gate_rc != 0) g_stop_requested = true;
 #ifdef USE_DDP
                 }
                 if (g_use_ddp) {
-                    // Propagate CLKT gate failure unanimously across all DDP ranks before promoting phase
+                    // BUG-27: Propagate save/gate failure unanimously across all DDP ranks before promoting phase!
                     float stop_any = cuda::ddp::allreduce_scalar_max(g_stop_requested ? 1.0f : 0.0f);
                     if (stop_any > 0.5f) g_stop_requested = true;
                 }
@@ -2398,7 +2590,7 @@ int main(int argc, char** argv) {
                     break;
                 }
 
-                if (g_vram_probe_on_switch) {
+                if (g_vram_probe_on_switch && seq_changed && cur_seq > prev_seq) {
                     int next_batch = g_batch_size;
                     if (const char* env_bs = std::getenv("TW_SEQ_SWITCH_BATCH"); env_bs && *env_bs) {
                         next_batch = std::max(1, std::atoi(env_bs));
@@ -2416,8 +2608,8 @@ int main(int argc, char** argv) {
 #endif
                     if (!all_ok) {
                         printf("\n[PHASE-GATE] STOP: GPU cannot fit next context seq=%d (batch=%d). "
-                               "Completed seq=%d checkpoint is already saved%s. Ending training cleanly.\n",
-                               cur_seq, next_batch, prev_seq,
+                               "Completed %s checkpoint is already saved%s. Ending training cleanly.\n",
+                               cur_seq, next_batch, ptag.c_str(),
                                g_upload_on_phase_end ? " and uploaded" : "");
                         fflush(stdout);
                         uploaded_at_phase_stop = g_upload_on_phase_end;
@@ -2454,8 +2646,8 @@ int main(int argc, char** argv) {
                 dims.B = g_batch_size;
                 dims.S = g_max_seq;
                 dataset.transition_phase((uint32_t)new_phase_idx, (uint32_t)g_max_seq);
-            } else if ((int)new_phase_idx != g_current_phase) {
-                // P4.05: Synchronize phase/quota change even when seq_len stays the same
+            } else if (phase_changed) {
+                // P4.05 / BUG-22 / BUG-26: Synchronize phase/quota change even when seq_len stays identical!
                 dataset.transition_phase((uint32_t)new_phase_idx, (uint32_t)g_max_seq);
             }
 
@@ -2546,7 +2738,10 @@ int main(int argc, char** argv) {
             step_clkt_pairs += clkt_meta.pairs_complete;
             if (want_clkt_meta) {
                 for (const auto& spv : clkt_meta.sample_spans) step_clkt_meta.sample_spans.push_back(spv);
+                for (const auto& bg  : clkt_meta.sample_budget_groups) step_clkt_meta.sample_budget_groups.push_back(bg);
+                for (uint32_t np     : clkt_meta.sample_non_pad_tokens) step_clkt_meta.sample_non_pad_tokens.push_back(np);
                 step_clkt_meta.pairs_complete += clkt_meta.pairs_complete;
+                step_clkt_meta.facts_emitted  += clkt_meta.facts_emitted;
             }
 
             // Build targets (shift left by 1), intra-document IDs/positions, and mask
@@ -3139,24 +3334,43 @@ int main(int argc, char** argv) {
 #endif
         }
 
-        // ─── CHECKPOINT ──────────────────────────────────────────────────
-        const bool timed_upload = upload_interval_sec > 0 &&
+        // ─── CHECKPOINT (BUG-27: Unanimous DDP consensus before branching!) ──
+        const bool local_timed_upload = upload_interval_sec > 0 &&
             Clock::now() - last_periodic_upload >= std::chrono::seconds(upload_interval_sec);
-        if (should_checkpoint(step) || timed_upload) {
-            // BUG-10: Unified atomic checkpoint generation:
-            //   1) Save model + optimizer + train_state.txt on rank 0 first
+        const bool local_do_save = should_checkpoint(step) || local_timed_upload;
+        bool do_save = local_do_save;
+        bool do_timed_upload = local_timed_upload;
+#ifdef USE_DDP
+        if (g_use_ddp) {
+            do_save         = (cuda::ddp::allreduce_scalar_max(local_do_save ? 1.0f : 0.0f) > 0.5f);
+            do_timed_upload = (cuda::ddp::allreduce_scalar_max(local_timed_upload ? 1.0f : 0.0f) > 0.5f);
+        }
+#endif
+        if (do_save) {
+            // BUG-10 / BUG-27: Unified atomic checkpoint generation across all ranks:
+            //   1) Save model + optimizer + train_state.txt on rank 0 & verify success across ALL ranks
             //   2) Save per-rank sampler state (with matching step, ckpt_gen, world_size, manifest_sha256)
-            //   3) Barrier across all ranks -> publish sampler_commit.txt LAST on rank 0!
+            //   3) Barrier across all ranks -> publish sampler_commit.txt LAST on rank 0 ONLY if ALL succeeded!
             g_ckpt_generation++;
+            bool local_model_saved = true;
 #ifdef USE_DDP
             if (!g_use_ddp || cuda::ddp::is_main())
 #endif
-            save_checkpoint(g_checkpoint_dir, params, master_params, adamw_m, adamw_v,
-                           g_tokens_processed, step,
-                           ema_loss, ema_local_min, lr_decay_factor);
+            local_model_saved = save_checkpoint(g_checkpoint_dir, params, master_params, adamw_m, adamw_v,
+                                                g_tokens_processed, step,
+                                                ema_loss, ema_local_min, lr_decay_factor);
+            bool all_model_saved = local_model_saved;
 #ifdef USE_DDP
-            if (g_use_ddp) (void)cuda::ddp::allreduce_scalar_max(0.0f); // wait until model ckpt ready
+            if (g_use_ddp) {
+                all_model_saved = (cuda::ddp::allreduce_scalar_max(local_model_saved ? 0.0f : 1.0f) < 0.5f);
+            }
 #endif
+            if (!all_model_saved) {
+                fprintf(stderr, "[ERR][CKPT] Model/optimizer checkpoint write failed at step=%d — "
+                                "skipping sampler_commit.txt and stopping all ranks unanimously.\n", step);
+                g_stop_requested = true;
+                break;
+            }
             if (!g_clkt_manifest.empty()) {
                 int my_rank = 0;
 #ifdef USE_DDP
@@ -3169,25 +3383,46 @@ int main(int argc, char** argv) {
                 if (g_use_ddp)
                     all_saved = (cuda::ddp::allreduce_scalar_max(local_saved ? 0.0f : 1.0f) < 0.5f);
 #endif
-                if (all_saved && my_rank == 0) {
+                if (!all_saved) {
+                    fprintf(stderr, "[ERR][CKPT] Sampler state write failed at step=%d — "
+                                    "withholding sampler_commit.txt and stopping all ranks unanimously.\n", step);
+                    g_stop_requested = true;
+                    break;
+                }
+                if (my_rank == 0) {
                     std::string tmp_m = g_checkpoint_dir + "/sampler_commit.txt.tmp";
                     std::ofstream mf(tmp_m, std::ios::binary | std::ios::trunc);
+                    bool ok_m = false;
                     if (mf) {
                         mf << "step=" << step << "\nckpt_gen=" << g_ckpt_generation
                            << "\nworld_size=" << effective_world
                            << "\nmanifest_sha256=" << dataset.clkt_manifest_sha256()
                            << "\nexposed_tokens=" << g_clkt_tokens_exposed << "\n";
                         mf.flush();
+                        ok_m = mf.good();
                         mf.close();
-                        std::error_code ec;
-                        fs::rename(tmp_m, g_checkpoint_dir + "/sampler_commit.txt", ec);
+                        if (ok_m) {
+                            std::error_code ec;
+                            fs::rename(tmp_m, g_checkpoint_dir + "/sampler_commit.txt", ec);
+                            ok_m = !ec;
+                        }
+                    }
+                    if (!ok_m) {
+                        fprintf(stderr, "[ERR][CKPT] Failed publishing sampler_commit.txt at step=%d\n", step);
+                        g_stop_requested = true;
                     }
                 }
+#ifdef USE_DDP
+                if (g_use_ddp && cuda::ddp::allreduce_scalar_max(g_stop_requested ? 1.0f : 0.0f) > 0.5f) {
+                    g_stop_requested = true;
+                    break;
+                }
+#endif
             }
 
             // ─── UPLOAD TO GOOGLE DRIVE (hard-link snapshot prevents overwrite race) ──
             if (!g_stop_requested && !guard_stopping() &&
-                (timed_upload || (upload_interval_sec == 0 && g_upload_every > 0 && step % g_upload_every == 0))) {
+                (do_timed_upload || (upload_interval_sec == 0 && g_upload_every > 0 && step % g_upload_every == 0))) {
                 last_periodic_upload = Clock::now();
 #ifdef USE_DDP
                 if (!g_use_ddp || cuda::ddp::is_main()) {
@@ -3214,13 +3449,34 @@ int main(int argc, char** argv) {
         }
     }
 
-    // ─── Final checkpoint ─────────────────────────────────────────────────
+    // ─── Final checkpoint + BUG-22 quota report + BUG-26 final gate obligation ───
+    g_ckpt_generation++;
+    const std::string final_model_path = g_checkpoint_dir + "/ckpt_pretrain_final.safetensors";
+    bool local_final_saved = true;
 #ifdef USE_DDP
-    if (!g_use_ddp || cuda::ddp::is_main())
+    if (!g_use_ddp || cuda::ddp::is_main()) {
 #endif
-    save_checkpoint(g_checkpoint_dir, params, master_params, adamw_m, adamw_v,
-                   g_tokens_processed, step,
-                   ema_loss, ema_local_min, lr_decay_factor, "_final");
+    if (!g_clkt_eval_probes.empty() && !guard_stopping() && !uploaded_at_phase_stop) {
+        g_pending_gate_tag   = "final";
+        g_pending_gate_gen   = g_ckpt_generation;
+        g_pending_gate_seq   = g_max_seq;
+        g_pending_gate_step  = step;
+        g_pending_gate_model = final_model_path;
+        (void)write_pending_gate_file(g_checkpoint_dir, "final", g_ckpt_generation,
+                                      g_max_seq, step, budget_progress(), final_model_path);
+    }
+    local_final_saved = save_checkpoint(g_checkpoint_dir, params, master_params, adamw_m, adamw_v,
+                                        g_tokens_processed, step,
+                                        ema_loss, ema_local_min, lr_decay_factor, "_final");
+    if (!g_clkt_manifest.empty()) {
+        dataset.report_clkt_quotas(std::cout);
+    }
+#ifdef USE_DDP
+    }
+    if (g_use_ddp) {
+        local_final_saved = (cuda::ddp::allreduce_scalar_max(local_final_saved ? 0.0f : 1.0f) < 0.5f);
+    }
+#endif
     printf("\n[DONE] Training complete. %s tokens in %d steps.\n",
            fmt_tok(g_tokens_processed).c_str(), step);
     cuda::arena.print_stats();
@@ -3229,14 +3485,21 @@ int main(int argc, char** argv) {
         g_upload_on_phase_end || g_upload_every > 0 || upload_interval_sec > 0 || !g_upload_script.empty();
 
     // ─── Final 6-lang x multi-domain NTP phase benchmark (e.g. 128K) ──────
-    int final_clkt_rc = 0;
-    if (!guard_stopping() && !uploaded_at_phase_stop) {
+    // BUG-27: Synchronize do_final_eval unanimously across all DDP ranks before collective!
+    bool do_final_eval = local_final_saved && !guard_stopping() && !uploaded_at_phase_stop;
+#ifdef USE_DDP
+    if (g_use_ddp) {
+        do_final_eval = (cuda::ddp::allreduce_scalar_max(do_final_eval ? 0.0f : 1.0f) < 0.5f);
+    }
+#endif
+    int final_clkt_rc = local_final_saved ? 0 : 1;
+    if (do_final_eval) {
 #ifdef USE_DDP
         if (!g_use_ddp || cuda::ddp::is_main()) {
 #endif
         std::string final_cfg = g_checkpoint_dir + "/config_phase_final.json";
         g_arch.save(final_cfg);
-        std::string final_model = g_checkpoint_dir + "/ckpt_pretrain_final.safetensors";
+        std::string final_model = final_model_path;
         std::string ntp_cmd = "python3 scripts/eval_ntp_phase.py"
             " --model " + shell_quote(final_model)
             + " --config " + shell_quote(final_cfg)
@@ -3252,7 +3515,8 @@ int main(int argc, char** argv) {
         (void)system(ntp_cmd.c_str());
         if (!g_clkt_eval_probes.empty()) {
             final_clkt_rc = run_clkt_eval(g_checkpoint_dir, final_model, final_cfg,
-                                          g_max_seq, step, budget_progress(), "final");
+                                          g_max_seq, step, budget_progress(), "final", g_ckpt_generation);
+            if (final_clkt_rc == 0) clear_pending_gate_file(g_checkpoint_dir);
         }
 #ifdef USE_DDP
         }

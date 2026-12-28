@@ -60,12 +60,29 @@ def compute_corpus_hash(corpus_root: Path) -> tuple[str, int]:
     return stable_sha256(entries), len(files)
 
 
+def _portable_rel(path: Optional[Path]) -> Optional[str]:
+    """BUG-17: Store POSIX relative path when inside repo root so audits stay valid across Windows/Linux."""
+    if path is None:
+        return None
+    try:
+        rel = path.resolve().relative_to(ROOT.resolve())
+        return str(rel).replace("\\", "/")
+    except Exception:
+        return str(path).replace("\\", "/")
+
+
+def _is_windows_drive_path(p_str: str) -> bool:
+    return bool(re.match(r"^[A-Za-z]:[\\/]", p_str))
+
+
 def verify_audit_report_freshness(
     report_path: Path,
     base_dir: Optional[Path] = None,
     expected_corpus: Optional[Path] = None,
+    expected_indexed_shards: Optional[list[dict[str, Any]]] = None,
+    require_portable_paths: Optional[bool] = None,
 ) -> tuple[bool, list[str]]:
-    """Verify a CLKT leakage audit JSON is valid, training-eligible, non-empty, and matches live hashes (BUG-01)."""
+    """Verify a CLKT leakage audit JSON is valid, training-eligible, non-empty, and matches live hashes (BUG-01/17/25)."""
     errs: list[str] = []
     if not report_path or not report_path.is_file():
         return False, [f"missing_audit_report:{report_path}"]
@@ -87,6 +104,8 @@ def verify_audit_report_freshness(
         errs.append(f"open_quarantine:{summary.get('quarantined_candidates')}")
     if int(summary.get("missing_exposures", 0)) > 0:
         errs.append(f"missing_exposures:{summary.get('missing_exposures')}")
+    if int(summary.get("excess_exposures", 0)) > 0:
+        errs.append(f"excess_exposures:{summary.get('excess_exposures')}")
     if int(summary.get("missing_probe_in_exposures", 0)) > 0:
         errs.append(f"missing_probe_in_exposures:{summary.get('missing_probe_in_exposures')}")
 
@@ -95,13 +114,32 @@ def verify_audit_report_freshness(
         errs.append("audit_missing_required_hashes")
         return False, errs
 
+    bdir = base_dir or ROOT
+    if require_portable_paths is None:
+        try:
+            report_path.resolve().relative_to(bdir.resolve())
+            require_portable_paths = True
+        except Exception:
+            require_portable_paths = False
+
+    # BUG-17: Reject non-portable Windows backslashes everywhere, and absolute/drive paths inside repo artifacts
+    for field in ("corpus_root", "probes_path", "unseen_path", "exposures_path"):
+        raw = rep.get(field)
+        if not raw:
+            continue
+        raw_s = str(raw)
+        if "\\" in raw_s:
+            errs.append(f"non_portable_backslash_path:{field}:{raw_s}")
+        elif require_portable_paths and (_is_windows_drive_path(raw_s) or raw_s.startswith("/")):
+            errs.append(f"non_portable_absolute_path:{field}:{raw_s}")
+
     def _resolve_p(p_str: Optional[str]) -> Optional[Path]:
         if not p_str:
             return None
         pp = Path(p_str)
-        if pp.is_absolute() or base_dir is None:
+        if pp.is_absolute():
             return pp
-        return base_dir / pp
+        return bdir / pp
 
     corpus_p = expected_corpus or _resolve_p(rep.get("corpus_root"))
     probes_p = _resolve_p(rep.get("probes_path"))
@@ -126,6 +164,24 @@ def verify_audit_report_freshness(
             errs.append(f"stale_missing_{label}:{p_obj}")
         elif file_sha256(p_obj) != hashes.get(hkey):
             errs.append(f"stale_audit_{label}_hash_mismatch")
+
+    # BUG-17: Verify live indexed shard text & companion index hashes when provided by manifest
+    for item in (expected_indexed_shards or []):
+        for key, hkey in (("text_path", "text_sha256"), ("index_path", "index_sha256")):
+            p_raw = item.get(key)
+            if not p_raw:
+                errs.append(f"missing_indexed_{key}_field")
+                continue
+            p_s = str(p_raw)
+            if "\\" in p_s:
+                errs.append(f"non_portable_indexed_{key}:{p_s}")
+            pp = _resolve_p(p_s)
+            if not pp or not pp.is_file():
+                errs.append(f"missing_indexed_{key}:{p_s}")
+            elif not item.get(hkey):
+                errs.append(f"missing_indexed_{hkey}:{p_s}")
+            elif file_sha256(pp) != item[hkey]:
+                errs.append(f"stale_indexed_{key}_hash_mismatch:{p_s}")
 
     return (len(errs) == 0, errs)
 
@@ -312,9 +368,11 @@ def _extract_ngrams(text: str, n: int = 8) -> set[str]:
 def _contains_term(haystack: str, needle: str) -> bool:
     if not needle or len(needle) < 2:
         return False
+    if needle not in haystack:
+        return False
     if re.fullmatch(r"[a-z0-9\- ]+", needle):
         return bool(re.search(r"(?<![a-z0-9])" + re.escape(needle) + r"(?![a-z0-9])", haystack))
-    return needle in haystack
+    return True
 
 
 def scan_free_text(
@@ -472,7 +530,11 @@ def scan_free_text(
 
 
 def verify_exposures(corpus_root: Path, exposures: list[dict[str, Any]]) -> dict[str, Any]:
-    """Verify every registered source_only fact appears in corpus_root in its assigned src_lang."""
+    """BUG-25: Verify exact disk materialization count per (fact_id, src_lang).
+
+    Rejects BOTH under-exposure (`actual < expected`) and over-exposure (`actual > expected`),
+    and keeps disk materialization distinct from runtime optimizer exposures (BUG-19).
+    """
     found_counts: dict[str, int] = defaultdict(int)
     by_norm: dict[tuple[str, str], list[str]] = defaultdict(list)
     for e in exposures:
@@ -485,21 +547,35 @@ def verify_exposures(corpus_root: Path, exposures: list[dict[str, Any]]) -> dict
             for fid in by_norm[(doc_lang, nd)]:
                 found_counts[fid] += 1
         elif doc_lang == "unknown":
-            # Check across langs only if folder had no lang directory
             for (lg, stmt_norm), fids in by_norm.items():
                 if nd == stmt_norm:
                     for fid in fids:
                         found_counts[fid] += 1
 
     missing = []
+    excess = []
+    deltas = []
+    exact_ok = 0
     for e in exposures:
         fid = e["fact_id"]
-        if found_counts.get(fid, 0) < 1:
-            missing.append({"fact_id": fid, "src_lang": e["src_lang"], "expected_exposures": e.get("exposure_count", 1)})
+        exp_n = int(e.get("exposure_count", 1))
+        act_n = int(found_counts.get(fid, 0))
+        delta = act_n - exp_n
+        if delta < 0:
+            missing.append({"fact_id": fid, "src_lang": e["src_lang"], "expected": exp_n, "actual": act_n, "delta": delta})
+            deltas.append({"fact_id": fid, "src_lang": e["src_lang"], "expected": exp_n, "actual": act_n, "delta": delta})
+        elif delta > 0:
+            excess.append({"fact_id": fid, "src_lang": e["src_lang"], "expected": exp_n, "actual": act_n, "delta": delta})
+            deltas.append({"fact_id": fid, "src_lang": e["src_lang"], "expected": exp_n, "actual": act_n, "delta": delta})
+        else:
+            exact_ok += 1
     return {
+        "accounting_scope": "disk_materialization_only",
         "expected_facts": len(exposures),
-        "verified_facts": len(exposures) - len(missing),
+        "verified_facts": exact_ok,
         "missing_exposures": missing,
+        "excess_exposures": excess,
+        "exposure_deltas": deltas,
         "counts_by_fact": dict(found_counts),
     }
 
@@ -544,7 +620,9 @@ def run_full_audit(
     corpus_sha, n_corpus_files = compute_corpus_hash(corpus_root)
     scan_res = scan_free_text(corpus_root, probes, unseen, exposures, ngram_size=ngram_size)
     exp_res = verify_exposures(corpus_root, exposures) if exposures else {
-        "expected_facts": 0, "verified_facts": 0, "missing_exposures": [], "counts_by_fact": {},
+        "accounting_scope": "disk_materialization_only",
+        "expected_facts": 0, "verified_facts": 0,
+        "missing_exposures": [], "excess_exposures": [], "exposure_deltas": [], "counts_by_fact": {},
     }
 
     # BUG-01: Compare exposure manifest coverage against ALL probe facts in probes.jsonl!
@@ -565,16 +643,18 @@ def run_full_audit(
         failure_reasons.append(f"quarantined_candidates:{len(scan_res['quarantined_candidates'])}")
     if require_exposures_present and exp_res["missing_exposures"]:
         failure_reasons.append(f"missing_exposures:{len(exp_res['missing_exposures'])}")
+    if require_exposures_present and exp_res["excess_exposures"]:
+        failure_reasons.append(f"excess_exposures:{len(exp_res['excess_exposures'])}")
 
     passed = len(failure_reasons) == 0
     eligible_for_training = bool(passed and (not diagnostic_only) and len(probes) > 0 and len(exposures) > 0)
 
     report = {
         "schema_version": SCHEMA_VERSION,
-        "corpus_root": str(corpus_root),
-        "probes_path": str(probes_path),
-        "unseen_path": str(unseen_path),
-        "exposures_path": str(exposures_path) if exposures_path else None,
+        "corpus_root": _portable_rel(corpus_root),
+        "probes_path": _portable_rel(probes_path),
+        "unseen_path": _portable_rel(unseen_path),
+        "exposures_path": _portable_rel(exposures_path) if exposures_path else None,
         "diagnostic_only": diagnostic_only,
         "passed": passed,
         "eligible_for_training": eligible_for_training,
@@ -594,6 +674,7 @@ def run_full_audit(
             "confirmed_leaks": len(scan_res["confirmed_leaks"]),
             "quarantined_candidates": len(scan_res["quarantined_candidates"]),
             "missing_exposures": len(exp_res["missing_exposures"]),
+            "excess_exposures": len(exp_res["excess_exposures"]),
         },
         "missing_probe_in_exposures": missing_probe_in_exposures,
         "confirmed_leaks": scan_res["confirmed_leaks"],

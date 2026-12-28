@@ -91,6 +91,309 @@ def group_facts(facts: list[dict[str, Any]]) -> dict[str, list[dict[str, Any]]]:
     return ordered
 
 
+def _portable_rel(path: Path) -> str:
+    try:
+        return str(path.resolve().relative_to(ROOT.resolve())).replace("\\", "/")
+    except Exception:
+        return str(path).replace("\\", "/")
+
+
+# Deterministic syllable banks for BUG-21 controlled 600+120 benchmark generator
+# (disjoint from real-world entities & from general filler prose vocabulary).
+_SYL_A = [
+    ("Kev", "ケヴ", "케브", "凯夫", "كيف"),
+    ("Dor", "ドル", "도르", "多尔", "دور"),
+    ("Vel", "ヴェル", "벨", "维尔", "فيل"),
+    ("Tal", "タル", "탈", "塔尔", "تال"),
+    ("Sor", "ソル", "소르", "索尔", "سور"),
+    ("Mir", "ミル", "미르", "米尔", "مير"),
+    ("Zan", "ザン", "잔", "赞", "زان"),
+    ("Bor", "ボル", "보르", "博尔", "بور"),
+    ("Cal", "カル", "칼", "卡尔", "كال"),
+    ("Ner", "ネル", "네르", "内尔", "نير"),
+    ("Fen", "フェン", "펜", "芬", "فين"),
+    ("Hal", "ハル", "할", "哈尔", "هال"),
+]
+_SYL_B = [
+    ("ora", "オラ", "오라", "奥拉", "ورا"),
+    ("ina", "イナ", "이나", "伊纳", "ينا"),
+    ("eth", "エス", "에스", "埃斯", "يث"),
+    ("on", "オン", "온", "翁", "ون"),
+    ("ar", "アル", "아르", "阿尔", "ار"),
+    ("is", "イス", "이스", "伊斯", "يس"),
+    ("um", "ウム", "움", "乌姆", "وم"),
+    ("el", "エル", "엘", "埃尔", "يل"),
+    ("ax", "アクス", "악스", "阿克斯", "اكس"),
+    ("en", "エン", "엔", "恩", "ين"),
+]
+_SYL_C = [
+    ("ta", "タ", "타", "塔", "تا"),
+    ("ri", "リ", "리", "里", "ري"),
+    ("no", "ノ", "노", "诺", "نو"),
+    ("ka", "カ", "카", "卡", "كا"),
+    ("ve", "ヴェ", "베", "维", "في"),
+    ("lu", "ル", "루", "卢", "لو"),
+    ("sa", "サ", "사", "萨", "سا"),
+    ("mi", "ミ", "미", "米", "مي"),
+]
+_CONTROLLED_DOMAINS = ("science", "history", "geography", "technology", "humanities", "fiction")
+_AR_DIGITS_MAP = str.maketrans("0123456789", "٠١٢٣٤٥٦٧٨٩")
+
+
+def generate_controlled_facts(
+    n_exposed: int = 600,
+    n_unseen: int = 120,
+    seed: int = 42,
+) -> list[dict[str, Any]]:
+    """BUG-21: Generate deterministic stratified 6-domain x 6-language fictional closed-book facts.
+
+    Produces `n_exposed + n_unseen` unique entity groups (default 600 exposed + 120 unseen = 720),
+    each with guaranteed zero answer-in-prompt leakage and distinct entity names across all 6 scripts.
+    """
+    total = int(n_exposed) + int(n_unseen)
+    if total <= 0:
+        raise ValueError("n_exposed + n_unseen must be > 0")
+    if total > len(_SYL_A) * len(_SYL_B) * len(_SYL_C):
+        raise ValueError(f"requested {total} controlled facts exceeds unique syllable bank")
+
+    rng = random.Random(seed ^ 0xC17B001)
+    combos = [(a, b, c) for a in _SYL_A for b in _SYL_B for c in _SYL_C]
+    rng.shuffle(combos)
+
+    facts: list[dict[str, Any]] = []
+    for idx in range(total):
+        a, b, c = combos[idx]
+        dom = _CONTROLLED_DOMAINS[idx % len(_CONTROLLED_DOMAINS)]
+        code_num = 100 + idx
+        en_ent = f"{a[0]}{b[0]}{c[0]}-{code_num}"
+        ja_ent = f"{a[1]}{b[1]}{c[1]}{code_num}"
+        ko_ent = f"{a[2]}{b[2]}{c[2]}{code_num}"
+        zh_ent = f"{a[3]}{b[3]}{c[3]}{code_num}号"
+        ar_ent = f"{a[4]}{b[4]}{c[4]}-{code_num}"
+        fid = f"cf-{idx + 1:04d}"
+        gid = f"ent:ctrl_{idx + 1:04d}"
+
+        kind = idx % 3
+        if kind == 0:
+            # Unique fictional founding year in [2310..3099] (never colliding with code_num)
+            val = str(2310 + idx)
+            ar_val = val.translate(_AR_DIGITS_MAP)
+            cat = "founding_year"
+            stmts = {
+                "en": f"The observatory of {en_ent} opened in {val}.",
+                "ja": f"{ja_ent}の観測館は{val}年に開館しました。",
+                "id": f"Observatorium {en_ent} dibuka pada tahun {val}.",
+                "ko": f"{ko_ent} 관측관은 {val}년에 개관했습니다.",
+                "zh": f"{zh_ent}观测馆于{val}年开馆。",
+                "ar": f"افتُتح مرصد {ar_ent} في عام {val}.",
+            }
+            qs = {
+                "en": f"In which year did the observatory of {en_ent} open? Answer in a full English sentence.",
+                "ja": f"{ja_ent}の観測館は何年に開館しましたか？日本語の完全な文で答えてください。",
+                "id": f"Pada tahun berapa Observatorium {en_ent} dibuka? Jawab dalam kalimat lengkap bahasa Indonesia.",
+                "ko": f"{ko_ent} 관측관은 몇 년에 개관했습니까? 완전한 한국어 문장으로 답하세요.",
+                "zh": f"{zh_ent}观测馆是在哪一年开馆的？请用完整的中文句子回答。",
+                "ar": f"في أي عام افتُتح مرصد {ar_ent}؟ أجب بجملة عربية كاملة.",
+            }
+            comps = {
+                "en": f"The observatory of {en_ent} opened in the year",
+                "ja": f"{ja_ent}の観測館が開館した年は",
+                "id": f"Observatorium {en_ent} dibuka pada tahun",
+                "ko": f"{ko_ent} 관측관이 개관한 연도는",
+                "zh": f"{zh_ent}观测馆的开馆年份是",
+                "ar": f"افتُتح مرصد {ar_ent} في عام",
+            }
+            ans = {
+                "en": [val], "ja": [val, f"{val}年"], "id": [val],
+                "ko": [val, f"{val}년"], "zh": [val, f"{val}年"], "ar": [val, ar_val],
+            }
+        elif kind == 1:
+            # Unique elevation in meters [5120..9990]
+            val = str(5120 + idx * 5)
+            ar_val = val.translate(_AR_DIGITS_MAP)
+            cat = "elevation"
+            stmts = {
+                "en": f"Peak {en_ent} rises to an elevation of {val} meters.",
+                "ja": f"{ja_ent}峰の標高は{val}メートルです。",
+                "id": f"Puncak {en_ent} memiliki ketinggian {val} meter.",
+                "ko": f"{ko_ent} 봉우리의 해발 고도는 {val}미터입니다.",
+                "zh": f"{zh_ent}峰的海拔高度为{val}米。",
+                "ar": f"يرتفع جبل {ar_ent} إلى علو {val} متراً.",
+            }
+            qs = {
+                "en": f"What is the elevation of Peak {en_ent} in meters? Answer in a full English sentence.",
+                "ja": f"{ja_ent}峰の標高は何メートルですか？日本語の完全な文で答えてください。",
+                "id": f"Berapa ketinggian Puncak {en_ent} dalam meter? Jawab dalam kalimat lengkap bahasa Indonesia.",
+                "ko": f"{ko_ent} 봉우리의 해발 고도는 몇 미터입니까? 완전한 한국어 문장으로 답하세요.",
+                "zh": f"{zh_ent}峰的海拔高度是多少米？请用完整的中文句子回答。",
+                "ar": f"ما هو ارتفاع جبل {ar_ent} بالمتر؟ أجب بجملة عربية كاملة.",
+            }
+            comps = {
+                "en": f"The elevation of Peak {en_ent} is",
+                "ja": f"{ja_ent}峰の標高は",
+                "id": f"Ketinggian Puncak {en_ent} adalah",
+                "ko": f"{ko_ent} 봉우리의 해발 고도는",
+                "zh": f"{zh_ent}峰的海拔高度是",
+                "ar": f"ارتفاع جبل {ar_ent} هو",
+            }
+            ans = {
+                "en": [val, f"{val} meters"], "ja": [val, f"{val}メートル"],
+                "id": [val, f"{val} meter"], "ko": [val, f"{val}미터"],
+                "zh": [val, f"{val}米"], "ar": [val, ar_val],
+            }
+        else:
+            # Unique river/canal length in km [1105..4995]
+            val = str(1105 + idx * 3)
+            ar_val = val.translate(_AR_DIGITS_MAP)
+            cat = "river_length"
+            stmts = {
+                "en": f"The {en_ent} River has a total length of {val} km.",
+                "ja": f"{ja_ent}川の全長は{val}キロメートルです。",
+                "id": f"Panjang total Sungai {en_ent} adalah {val} km.",
+                "ko": f"{ko_ent} 강의 전체 길이는 {val}km입니다.",
+                "zh": f"{zh_ent}河全长为{val}公里。",
+                "ar": f"يبلغ الطول الإجمالي لنهر {ar_ent} {val} كيلومتراً.",
+            }
+            qs = {
+                "en": f"How long is the {en_ent} River in km? Answer in a full English sentence.",
+                "ja": f"{ja_ent}川の全長は何キロメートルですか？日本語の完全な文で答えてください。",
+                "id": f"Berapa panjang total Sungai {en_ent} dalam km? Jawab dalam kalimat lengkap bahasa Indonesia.",
+                "ko": f"{ko_ent} 강의 전체 길이는 얼마입니까? 완전한 한국어 문장으로 답하세요.",
+                "zh": f"{zh_ent}河的全长是多少公里？请用完整的中文句子回答。",
+                "ar": f"ما هو الطول الإجمالي لنهر {ar_ent}؟ أجب بجملة عربية كاملة.",
+            }
+            comps = {
+                "en": f"The total length of the {en_ent} River is",
+                "ja": f"{ja_ent}川の全長は",
+                "id": f"Panjang total Sungai {en_ent} adalah",
+                "ko": f"{ko_ent} 강의 전체 길이는",
+                "zh": f"{zh_ent}河的全长是",
+                "ar": f"يبلغ الطول الإجمالي لنهر {ar_ent}",
+            }
+            ans = {
+                "en": [val, f"{val} km"], "ja": [val, f"{val}km", f"{val}キロメートル"],
+                "id": [val, f"{val} km"], "ko": [val, f"{val}km"],
+                "zh": [val, f"{val}公里"], "ar": [val, ar_val],
+            }
+
+        # Closed-book invariant: answer value NEVER appears in any language's question!
+        for lg in LANGS:
+            if val in qs[lg]:
+                raise AssertionError(f"answer {val} leaked into question for {fid}/{lg}")
+
+        facts.append({
+            "fact_id": fid,
+            "group_id": gid,
+            "domain": dom,
+            "category": cat,
+            "entity": en_ent,
+            "aliases": {
+                "en": [en_ent], "ja": [ja_ent], "id": [en_ent],
+                "ko": [ko_ent], "zh": [zh_ent], "ar": [ar_ent],
+            },
+            "statements": stmts,
+            "questions": qs,
+            "completions": comps,
+            "answers": ans,
+        })
+    return facts
+
+
+_FILLER_TOPICS = {
+    "en": [
+        "Coastal tidal marshes filter sediment and absorb wave energy during seasonal storms.",
+        "Acoustic waveguides direct sound waves through narrow ducts with minimal attenuation.",
+        "Distributed hash tables partition keyspaces across peers using consistent ring hashing.",
+        "Crystalline quartz resonators oscillate at stable frequencies under controlled thermal bias.",
+        "Agronomic crop rotation replenishes soil nitrogen and reduces root pathogen persistence.",
+        "Cartographic projections balance angular fidelity against planar area distortion.",
+        "Ceramic kilns regulate oxygen flow during firing to alter glaze mineral chemistry.",
+        "Benthic ocean currents transport cold dense water across deep abyssal basins.",
+    ],
+    "ja": [
+        "沿岸の干潟は季節風の嵐の際に堆積物を濾過し、波のエネルギーを和らげます。",
+        "音響導波管は減衰を抑えながら細い管路に沿って音波を伝搬させます。",
+        "分散ハッシュテーブルはコンシステントハッシュを用いて鍵空間を各ノードへ分割します。",
+        "水晶振動子は温度制御下で安定した周波数で発振し、時計や通信機器を支えます。",
+        "輪作農法は土壌の窒素を回復させ、連作障害や病原菌の定着を抑えます。",
+        "地図投影法は角度の正確さと面積の歪みのバランスを最適化します。",
+        "陶磁器の窯では焼成時の酸素供給量を調整し、釉薬の化学変化を制御します。",
+        "深層海流は冷たく密度の高い海水を海盆全体にゆっくりと輸送します。",
+    ],
+    "id": [
+        "Rawa pasang surut pesisir menyaring sedimen dan meredam energi gelombang saat badai musiman.",
+        "Pandu gelombang akustik mengarahkan rambatan suara melalui saluran sempit dengan redaman rendah.",
+        "Tabel hash terdistribusi membagi ruang kunci antar simpul menggunakan cincin hash konsisten.",
+        "Resonator kuarsa kristalin berosilasi pada frekuensi stabil dalam kondisi suhu terkendali.",
+        "Rotasi tanaman agronomi memulihkan nitrogen tanah dan menekan pertumbuhan patogen akar.",
+        "Proyeksi kartografi menyeimbangkan ketepatan sudut dengan distorsi luas pada bidang datar.",
+        "Tungku keramik mengatur aliran oksigen saat pembakaran untuk mengubah kimia glasir mineral.",
+        "Arus laut dalam mengangkut air dingin berdensitas tinggi melintasi cekungan abisal samudra.",
+    ],
+    "ko": [
+        "연안 조간대 습지는 계절 폭풍 동안 퇴적물을 여과하고 파도 에너지를 완화합니다.",
+        "음향 도파관은 좁은 통로를 따라 최소한의 감쇠로 음파를 전달합니다.",
+        "분산 해시 테이블은 일관된 링 해싱을 사용해 노드 전반에 키 공간을 분할합니다.",
+        "수정 발진기는 제어된 온도 조건에서 안정적인 주파수로 진동합니다.",
+        "윤작 농법은 토양의 질소를 보충하고 뿌리 병원균의 정착을 줄입니다.",
+        "지도 투영법은 각도 보존과 평면 면적 왜곡 사이의 균형을 맞춥니다.",
+        "도자기 가마는 소성 중 산소 흐름을 조절해 유약의 광물 화학을 변화시킵니다.",
+        "심해 해류는 차갑고 밀도가 높은 해수를 깊은 해저 분지로 운반합니다.",
+    ],
+    "zh": [
+        "沿海潮汐湿地在季节性风暴期间过滤沉积物并缓冲波浪能量。",
+        "声学波导能够在窄通道内以极低衰减引导声波定向传播。",
+        "分布式哈希表通过一致性哈希环将键空间均匀划分到各个节点。",
+        "晶体石英谐振器在恒温控制下以高度稳定的频率持续振荡。",
+        "轮作农艺可以补充土壤氮素并显著减少根部病原体的持续积累。",
+        "地图投影方法在保持角度准确与控制平面面积变形之间寻求平衡。",
+        "陶瓷窑炉在烧制过程中调节氧气流量，从而改变釉面矿物化学反应。",
+        "深海洋流将低温高密度海水缓慢输送至各大深渊海盆之间。",
+    ],
+    "ar": [
+        "تعمل الأهوار الساحلية المدّية على ترشيح الرواسب وامتصاص طاقة الأمواج أثناء العواصف الموسمية.",
+        "توجّه الأدلة الموجية الصوتية الموجات عبر قنوات ضيقة بأقل قدر ممكن من التوهين.",
+        "تقسّم جداول التجزئة الموزعة فضاء المفاتيح بين العقد باستخدام حلقة تجزئة متسقة.",
+        "تتذبذب مرنانات الكوارتز البلوري بترددات مستقرة تحت تحكم حراري دقيق.",
+        "يعيد تدوير المحاصيل الزراعية تجديد نيتروجين التربة ويقلل من تراكم مسببات أمراض الجذور.",
+        "توازن إسقاطات الخرائط بين دقة الزوايا وتشوه المساحة على السطح المستوي.",
+        "تنظّم أفران الخزف تدفق الأكسجين أثناء الحرق لتغيير كيمياء الطلاء المعدني.",
+        "تنقل التيارات البحرية العميقة المياه الباردة الكثيفة عبر الأحواض المحيطية السحيقة.",
+    ],
+}
+
+
+def generate_general_filler_corpus(
+    out_corpus_dir: Path,
+    seed: int = 42,
+    docs_per_lang: int = 60,
+    paragraphs_per_doc: int = 4,
+    use_bucket_names: bool = True,
+) -> dict[str, Any]:
+    """BUG-19 / BUG-21: Materialize independent benign general prose filler across all 6 languages.
+
+    Contains zero probe entities, zero unseen entities, and zero numeric probe targets so arms
+    never repeat a tiny 10-fact set thousands of times, and alignment 5% <-> 10% swaps ONLY filler.
+    """
+    rng = random.Random(seed ^ 0xF111E9)
+    written: dict[str, int] = {}
+    for lg in LANGS:
+        subdir = LANG_TO_BUCKET_DIR[lg] if use_bucket_names else lg
+        ldir = out_corpus_dir / subdir
+        ldir.mkdir(parents=True, exist_ok=True)
+        out_f = ldir / "general_filler.txt"
+        sents = _FILLER_TOPICS[lg]
+        with out_f.open("w", encoding="utf-8") as fh:
+            for d_idx in range(docs_per_lang):
+                paras = []
+                for p_idx in range(paragraphs_per_doc):
+                    chosen = [sents[(d_idx + p_idx * 3 + k + rng.randrange(len(sents))) % len(sents)] for k in range(3)]
+                    paras.append(" ".join(chosen))
+                fh.write("\n".join(paras) + "\n" + DOC_SEP + "\n")
+        written[lg] = docs_per_lang
+    return {"docs_per_lang": written, "total_docs": sum(written.values())}
+
+
 def assign_source(
     groups: dict[str, list[dict[str, Any]]],
     seed: int = 42,
@@ -98,7 +401,7 @@ def assign_source(
     dev_frac: float = 0.5,
     exposures_per_fact: int = 1,
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]]]:
-    """Deterministically split groups into dev / test / unseen and lock ONE src_lang per fact."""
+    """Deterministically split groups into dev / test / unseen and stratify ALL 6 src_langs in BOTH dev & test (BUG-21)."""
     rng = random.Random(seed)
     gids = sorted(groups.keys())
     # Stratify by primary domain of each group
@@ -108,6 +411,8 @@ def assign_source(
         by_dom[dom].append(gid)
 
     dev_gids, test_gids, unseen_gids = [], [], []
+    # Distribute remainder evenly across dev/test so total dev and test stay balanced!
+    odd_toggle = 0
     for dom in sorted(by_dom.keys()):
         dom_gids = list(by_dom[dom])
         rng.shuffle(dom_gids)
@@ -115,7 +420,17 @@ def assign_source(
         n_unseen = max(1, int(round(n * unseen_frac))) if n >= 3 and unseen_frac > 0 else (1 if n >= 2 and unseen_frac >= 0.4 else 0)
         rem = dom_gids[n_unseen:]
         unseen_gids.extend(dom_gids[:n_unseen])
-        n_dev = max(1, int(round(len(rem) * dev_frac))) if len(rem) >= 2 else len(rem)
+        if len(rem) >= 2:
+            exact_dev = len(rem) * dev_frac
+            n_dev = int(exact_dev)
+            frac = exact_dev - n_dev
+            if frac > 0.5 or (abs(frac - 0.5) < 1e-9 and (odd_toggle % 2 == 0)):
+                n_dev += 1
+            if abs(frac - 0.5) < 1e-9:
+                odd_toggle += 1
+            n_dev = max(1, min(len(rem) - 1, n_dev))
+        else:
+            n_dev = len(rem)
         dev_gids.extend(rem[:n_dev])
         test_gids.extend(rem[n_dev:])
 
@@ -126,14 +441,13 @@ def assign_source(
         elif len(dev_gids) > 1:
             unseen_gids.append(dev_gids.pop())
 
-    # Balanced round-robin src_lang assignment across all 6 languages (shuffled deterministically)
+    # BUG-21: Stratify ALL 6 source languages INDEPENDENTLY inside dev AND inside test!
     lang_order = list(LANGS)
     rng.shuffle(lang_order)
-    cursor = 0
 
-    def _materialize(target_gids: list[str], split_name: str) -> list[dict[str, Any]]:
-        nonlocal cursor
+    def _materialize(target_gids: list[str], split_name: str, lang_offset: int = 0) -> list[dict[str, Any]]:
         out = []
+        cursor = lang_offset
         for gid in sorted(target_gids):
             for fact in groups[gid]:
                 rec = dict(fact)
@@ -149,9 +463,9 @@ def assign_source(
                 out.append(rec)
         return out
 
-    dev_rows = _materialize(dev_gids, "dev")
-    test_rows = _materialize(test_gids, "test")
-    unseen_rows = _materialize(unseen_gids, "unseen")
+    dev_rows = _materialize(dev_gids, "dev", lang_offset=0)
+    test_rows = _materialize(test_gids, "test", lang_offset=0)
+    unseen_rows = _materialize(unseen_gids, "unseen", lang_offset=0)
     return dev_rows, test_rows, unseen_rows
 
 
@@ -235,6 +549,11 @@ def write_splits(
 
     _write_jsonl(manifest_out / "exposures.jsonl", exposure_rows)
 
+    dev_by_src = {lg: sum(1 for r in dev_rows if r["src_lang"] == lg) for lg in LANGS}
+    test_by_src = {lg: sum(1 for r in test_rows if r["src_lang"] == lg) for lg in LANGS}
+    dev_dirs_possible = sum(5 for lg in LANGS if dev_by_src[lg] > 0)
+    test_dirs_possible = sum(5 for lg in LANGS if test_by_src[lg] > 0)
+
     summary = {
         "schema_version": SCHEMA_VERSION,
         "seed": seed,
@@ -243,10 +562,15 @@ def write_splits(
         "unseen_facts": len(unseen_rows),
         "total_exposed_facts": len(probes),
         "by_src_lang": {lg: len(by_lang_docs.get(lg, [])) for lg in LANGS},
-        "probes_path": str(eval_out / "probes.jsonl"),
-        "unseen_path": str(eval_out / "unseen.jsonl"),
-        "exposures_path": str(manifest_out / "exposures.jsonl"),
-        "train_out": str(train_out),
+        "by_split_and_src_lang": {"dev": dev_by_src, "test": test_by_src},
+        "directions_possible_by_split": {"dev": dev_dirs_possible, "test": test_dirs_possible},
+        "unseen_queries": len(unseen_rows) * len(LANGS),
+        "probes_path": _portable_rel(eval_out / "probes.jsonl"),
+        "dev_probes_path": _portable_rel(eval_out / "dev_probes.jsonl"),
+        "test_probes_path": _portable_rel(eval_out / "test_probes.jsonl"),
+        "unseen_path": _portable_rel(eval_out / "unseen.jsonl"),
+        "exposures_path": _portable_rel(manifest_out / "exposures.jsonl"),
+        "train_out": _portable_rel(train_out),
     }
     (manifest_out / "holdout_manifest.json").write_text(
         json.dumps(summary, indent=2, ensure_ascii=False, sort_keys=True) + "\n",
@@ -256,9 +580,13 @@ def write_splits(
 
 
 def main() -> int:
-    ap = argparse.ArgumentParser(description="Build single-source-language CLKT holdout splits (P1.01)")
+    ap = argparse.ArgumentParser(description="Build single-source-language CLKT holdout splits (P1.01 / BUG-21)")
     ap.add_argument("--input", default="eval_data/clkt/fixtures/manual_fictional_facts.jsonl",
-                    help="Input 6-language fact JSONL")
+                    help="Input 6-language fact JSONL (ignored if --generate_controlled_n > 0)")
+    ap.add_argument("--generate_controlled_n", type=int, default=0,
+                    help="BUG-21: Generate N controlled unique exposed facts (e.g. 600 -> 300 dev + 300 test)")
+    ap.add_argument("--generate_unseen_n", type=int, default=120,
+                    help="BUG-21: Unseen negative control count when --generate_controlled_n > 0 (default: 120)")
     ap.add_argument("--out", default="eval_data/clkt",
                     help="Evaluation probe output directory (outside corpus_root)")
     ap.add_argument("--train-out", dest="train_out", default="data/clkt/train",
@@ -277,12 +605,22 @@ def main() -> int:
         pp = Path(p)
         return pp if pp.is_absolute() else (ROOT / pp)
 
-    facts = load_jsonl_facts(_r(args.input))
+    if args.generate_controlled_n > 0:
+        facts = generate_controlled_facts(
+            n_exposed=args.generate_controlled_n,
+            n_unseen=args.generate_unseen_n,
+            seed=args.seed,
+        )
+        eff_unseen_frac = args.generate_unseen_n / max(1, args.generate_controlled_n + args.generate_unseen_n)
+    else:
+        facts = load_jsonl_facts(_r(args.input))
+        eff_unseen_frac = args.unseen_frac
+
     groups = group_facts(facts)
     dev_rows, test_rows, unseen_rows = assign_source(
         groups,
         seed=args.seed,
-        unseen_frac=args.unseen_frac,
+        unseen_frac=eff_unseen_frac,
         dev_frac=args.dev_frac,
         exposures_per_fact=args.exposures,
     )
@@ -295,8 +633,10 @@ def main() -> int:
         use_bucket_names=args.bucket_dirs,
     )
     print(
-        f"[clkt_holdout] dev={summary['dev_facts']} test={summary['test_facts']} "
-        f"unseen={summary['unseen_facts']} by_src={summary['by_src_lang']}"
+        f"[clkt_holdout] dev={summary['dev_facts']} ({summary['directions_possible_by_split']['dev']}/30 dirs) "
+        f"test={summary['test_facts']} ({summary['directions_possible_by_split']['test']}/30 dirs) "
+        f"unseen={summary['unseen_facts']} ({summary['unseen_queries']} queries) "
+        f"by_src={summary['by_src_lang']}"
     )
     return 0
 

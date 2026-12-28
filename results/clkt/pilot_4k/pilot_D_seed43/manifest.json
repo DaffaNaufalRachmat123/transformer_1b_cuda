@@ -1,12 +1,12 @@
 {
   "alignment_pct": 10,
   "alignment_subquotas_total": {
-    "anchor": 1111111,
-    "code_switch": 555556,
-    "interleaved": 1666667,
-    "parallel": 3333333,
-    "qa": 1111111,
-    "wiki_comparable": 2222222
+    "anchor": 11111,
+    "code_switch": 5556,
+    "interleaved": 16667,
+    "parallel": 33333,
+    "qa": 11111,
+    "wiki_comparable": 22222
   },
   "arch_config": "config_1b_128k.json",
   "budget_shares_pct": {
@@ -16,13 +16,95 @@
     "knowledge": 45
   },
   "budget_totals": {
-    "alignment": 10000000,
-    "code": 20000000,
-    "general": 25000000,
-    "knowledge": 45000000
+    "alignment": 100000,
+    "code": 200000,
+    "general": 250000,
+    "knowledge": 450000
   },
   "budget_unit": "exposure_tokens",
-  "curriculum": "4096:100000000@500000",
+  "curriculum": "4096:1000000@500000",
+  "fact_budget_pct": 5.0,
+  "fact_max_repeats": 16,
+  "fact_shards": [
+    {
+      "by_direction": {
+        "en->None": 2
+      },
+      "by_task": {
+        "source_only": 2
+      },
+      "index_path": "results/clkt/pilot_4k/pilot_D_seed43/indexes/fact_shard_en.idx.jsonl",
+      "index_sha256": "29e6dad006b27addb5b1de4ffe958ee83f98b9c7853d725209d88fceed9fd73e",
+      "records": 2,
+      "text_path": "results/clkt/pilot_4k/pilot_D_seed43/corpus/facts/english/source.txt",
+      "text_sha256": "5290dc4d50f0b03cb2dfdc6b6453316d5ac0b5c407e804006290fbe2607c0e03"
+    },
+    {
+      "by_direction": {
+        "ja->None": 2
+      },
+      "by_task": {
+        "source_only": 2
+      },
+      "index_path": "results/clkt/pilot_4k/pilot_D_seed43/indexes/fact_shard_ja.idx.jsonl",
+      "index_sha256": "4337306dc3adbb3250e1803c036430aeaa187eb5ed304bc4d4475fb7f0f70738",
+      "records": 2,
+      "text_path": "results/clkt/pilot_4k/pilot_D_seed43/corpus/facts/japanese/source.txt",
+      "text_sha256": "9ccd662b71033f44d9c01183aa4937cb8cc237fa8d82a029451cd6a1e3f1995d"
+    },
+    {
+      "by_direction": {
+        "id->None": 2
+      },
+      "by_task": {
+        "source_only": 2
+      },
+      "index_path": "results/clkt/pilot_4k/pilot_D_seed43/indexes/fact_shard_id.idx.jsonl",
+      "index_sha256": "670f7acf12bac01c1c2e5b3cd4b7808fa5f8d620d9ae9bb0a2d9e478acc38d5f",
+      "records": 2,
+      "text_path": "results/clkt/pilot_4k/pilot_D_seed43/corpus/facts/indonesian/source.txt",
+      "text_sha256": "d3a789832075ff63a9d47699727e0dd9b4b895fadd34fc312b4d866a1089bcf0"
+    },
+    {
+      "by_direction": {
+        "ko->None": 2
+      },
+      "by_task": {
+        "source_only": 2
+      },
+      "index_path": "results/clkt/pilot_4k/pilot_D_seed43/indexes/fact_shard_ko.idx.jsonl",
+      "index_sha256": "a360ddb9b8acd2fe254af45fcfe425d938bf38a9deb927d244da5f49bc36bb05",
+      "records": 2,
+      "text_path": "results/clkt/pilot_4k/pilot_D_seed43/corpus/facts/korean/source.txt",
+      "text_sha256": "698a8b4c5c6575000c24943342e145fa5b857964b3a709cd89b8b6dce4328a99"
+    },
+    {
+      "by_direction": {
+        "zh->None": 2
+      },
+      "by_task": {
+        "source_only": 2
+      },
+      "index_path": "results/clkt/pilot_4k/pilot_D_seed43/indexes/fact_shard_zh.idx.jsonl",
+      "index_sha256": "791d1c4d3c0888f90d4f00c5671215b455c1d2013e2ad6c4eeea2f6b37987a59",
+      "records": 2,
+      "text_path": "results/clkt/pilot_4k/pilot_D_seed43/corpus/facts/chinese/source.txt",
+      "text_sha256": "fd417e41397e9866ddf2f855c436bbc9653ad2ecb6a97f44cd748f8e31cda35c"
+    },
+    {
+      "by_direction": {
+        "ar->None": 2
+      },
+      "by_task": {
+        "source_only": 2
+      },
+      "index_path": "results/clkt/pilot_4k/pilot_D_seed43/indexes/fact_shard_ar.idx.jsonl",
+      "index_sha256": "e00702f526a5c85f22f79cb7c5184cc832053a85152b895f6c73495152ab3ad2",
+      "records": 2,
+      "text_path": "results/clkt/pilot_4k/pilot_D_seed43/corpus/facts/arabic/source.txt",
+      "text_sha256": "55a30029ef8b8e81438132e2f3ac112cd0f30ee9bd06d84a5757b71db1af1f83"
+    }
+  ],
   "indexed_shards": [
     {
       "by_direction": {
@@ -63,7 +145,7 @@
         "parallel": 30
       },
       "index_path": "results/clkt/pilot_4k/pilot_D_seed43/indexes/arm_D_pairs.idx.jsonl",
-      "index_sha256": "696d64c0dd1415c09db7d3736987d7eea0a9c98feb1f7892898f4e55226ae038",
+      "index_sha256": "6e2e5185512ab78b88a4e85119fcc46bda79e5affd0f87edf0e32fd161e59978",
       "records": 60,
       "text_path": "results/clkt/pilot_4k/pilot_D_seed43/corpus/mixed/arm_D_pairs.txt",
       "text_sha256": "8f1bb0e3d458fe60dc6f31f3bdbfb311a0de5242b7b9ad2bce2409c7815b74b3"
@@ -113,24 +195,24 @@
   "phases": [
     {
       "alignment_subquotas": {
-        "anchor": 1111111,
-        "code_switch": 555556,
-        "interleaved": 1666667,
-        "parallel": 3333333,
-        "qa": 1111111,
-        "wiki_comparable": 2222222
+        "anchor": 11111,
+        "code_switch": 5556,
+        "interleaved": 16667,
+        "parallel": 33333,
+        "qa": 11111,
+        "wiki_comparable": 22222
       },
-      "alignment_tokens": 10000000,
+      "alignment_tokens": 100000,
       "budget_tokens": {
-        "alignment": 10000000,
-        "code": 20000000,
-        "general": 25000000,
-        "knowledge": 45000000
+        "alignment": 100000,
+        "code": 200000,
+        "general": 250000,
+        "knowledge": 450000
       },
       "label": "pilot_4096",
       "phase_idx": 0,
       "phase_pct": 100,
-      "phase_tokens": 100000000,
+      "phase_tokens": 1000000,
       "rope_theta_global": 500000,
       "seq_len": 4096
     }
@@ -139,18 +221,27 @@
     "bos_eos_compensation_tokens": 0,
     "code": "D",
     "directions_covered": 30,
-    "effective_total_tokens": 100000000,
+    "effective_total_tokens": 1000000,
+    "fact_budget_pct": 5.0,
+    "fact_max_repeats": 16,
+    "filler_docs": 240,
     "label": "paired_rotated_10pct",
     "n_docs": 60,
     "n_pairs": 60,
-    "nominal_content_tokens": 100000000,
+    "nominal_content_tokens": 1000000,
     "paired": true,
+    "per_pass_bos_eos_overhead_tokens": 0,
     "rotate_directions": true
   },
-  "plan_fingerprint": "75f60811c9d2d9a4cb714f5a",
+  "pilot_stream_shares_pct": {
+    "alignment": 10.0,
+    "facts": 5.0,
+    "general_filler": 85.0
+  },
+  "plan_fingerprint": "36b6e6a61379acb41f727286",
   "plan_name": "clkt_180b",
   "schema_version": "clkt.v1",
   "seed": 43,
-  "total_tokens": 100000000,
+  "total_tokens": 1000000,
   "vocab_dir": "vocab_10"
 }

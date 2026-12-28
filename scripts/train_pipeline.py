@@ -286,8 +286,34 @@ def build_dpo_cmd(args, _env):
     return cmd
 
 
-def stage_already_done(ckpt_dir, stage, expected_fingerprint=""):
-    """Check if a stage's final checkpoint already exists (and matches fingerprint when CLKT active)."""
+_OP_BOOL_FLAGS = frozenset((
+    "--resume", "--dry_run", "--upload_on_phase_end", "--vram_probe_on_switch",
+))
+_OP_VALUE_FLAGS = frozenset((
+    "--checkpoint_dir", "--log_every", "--save_every", "--upload_every",
+    "--upload_script", "--run_json", "--eval_infer_bin", "--clkt_eval_out",
+))
+
+
+def canonical_experiment_cli(cmd: list[str]) -> list[str]:
+    """BUG-28: Strip operational/runtime flags (like --resume) so experiment fingerprint is invariant."""
+    out: list[str] = []
+    i = 0
+    while i < len(cmd):
+        tok = cmd[i]
+        if tok in _OP_BOOL_FLAGS:
+            i += 1
+            continue
+        if tok in _OP_VALUE_FLAGS:
+            i += 2
+            continue
+        out.append(tok)
+        i += 1
+    return out
+
+
+def stage_already_done(ckpt_dir, stage, expected_fingerprint="", require_clkt_gate=False):
+    """Check if a stage's final checkpoint exists, matches experiment fingerprint, and passes CLKT gate (BUG-28)."""
     patterns = {
         "pretrain": "ckpt_pretrain_final.safetensors",
         "sft": "ckpt_sft_final.safetensors",
@@ -300,12 +326,24 @@ def stage_already_done(ckpt_dir, stage, expected_fingerprint=""):
         fp_file = Path(ckpt_dir) / f"run_fingerprint_{stage}.txt"
         if not fp_file.exists():
             return False
-        return fp_file.read_text(encoding="utf-8").strip() == expected_fingerprint
+        if fp_file.read_text(encoding="utf-8").strip() != expected_fingerprint:
+            return False
+    if require_clkt_gate and stage == "pretrain":
+        gate_file = Path(ckpt_dir) / "clkt_gate_final.txt"
+        if not gate_file.is_file():
+            return False
+        gate_kv = {}
+        for ln in gate_file.read_text(encoding="utf-8").splitlines():
+            if "=" in ln:
+                k, v = ln.split("=", 1)
+                gate_kv[k.strip()] = v.strip()
+        if gate_kv.get("status") != "passed":
+            return False
     return True
 
 
 def write_pipeline_run_json(args, cmd, work_dir, stage, run_json_path):
-    """P0.05 / P4.02: emit reproducible run.json before invoking trainer."""
+    """P0.05 / P4.02 / BUG-28 / BUG-29: emit reproducible run.json with operational flags separated from fingerprint."""
     repo_root = Path(__file__).resolve().parent.parent
     sys.path.insert(0, str(repo_root))
     from llm_data_pipeline.common.clkt_schema import (
@@ -333,30 +371,58 @@ def write_pipeline_run_json(args, cmd, work_dir, stage, run_json_path):
     bpe_path = _r(args.bpe)
     arch_path = _r(args.arch_config)
     manifest_path = _r(getattr(args, "clkt_manifest", ""))
-    payload = {
+    probes_path = _r(getattr(args, "clkt_eval_probes", ""))
+    unseen_path = _r(getattr(args, "clkt_eval_unseen", ""))
+    diag_no_eval = bool(getattr(args, "diagnostic_no_eval", False))
+    promotable = bool((not diag_no_eval) and (not manifest_path or (probes_path and unseen_path)))
+
+    experiment_identity = {
         "schema_version": SCHEMA_VERSION,
         "stage": stage,
         "git_revision": git_rev,
-        "data_dir": args.data_dir,
-        "checkpoint_dir": args.checkpoint_dir,
-        "vocab_dir": args.vocab_dir,
+        "data_dir": str(args.data_dir).replace("\\", "/"),
+        "vocab_dir": str(args.vocab_dir).replace("\\", "/"),
         "vocab_sha256": file_sha256(vocab_dir / "vocab.txt") if vocab_dir else None,
         "merges_sha256": file_sha256(vocab_dir / "merges.txt") if vocab_dir else None,
         "bpe_sha256": file_sha256(bpe_path) if bpe_path else None,
-        "arch_config": args.arch_config,
+        "arch_config": str(args.arch_config).replace("\\", "/"),
         "arch_config_sha256": file_sha256(arch_path) if arch_path else None,
-        "clkt_manifest": getattr(args, "clkt_manifest", "") or None,
+        "clkt_manifest": str(getattr(args, "clkt_manifest", "") or "").replace("\\", "/") or None,
         "clkt_manifest_sha256": file_sha256(manifest_path) if manifest_path else None,
+        "clkt_eval_probes_sha256": file_sha256(probes_path) if (probes_path and probes_path.is_file()) else None,
+        "clkt_eval_unseen_sha256": file_sha256(unseen_path) if (unseen_path and unseen_path.is_file()) else None,
         "max_tokens": args.max_tokens,
         "curriculum": args.curriculum,
         "lr_schedule": args.lr_schedule,
         "seed": getattr(args, "seed", 42),
         "world_size": args.num_gpus if args.ddp else 1,
-        "effective_cli": cmd,
+        "canonical_experiment_cli": canonical_experiment_cli(cmd),
         "tw_weight_overrides": collect_tw_overrides(),
         "token_count_mode": "tokenizer_manifest" if manifest_path else "byte_estimate",
     }
-    payload["config_fingerprint"] = compute_run_fingerprint(payload)
+    exp_fp = compute_run_fingerprint(experiment_identity)
+    def _portable_str(p):
+        if not p:
+            return None
+        pp = Path(p)
+        try:
+            return str(pp.resolve().relative_to(Path(work_dir).resolve())).replace("\\", "/")
+        except Exception:
+            return str(p).replace("\\", "/")
+
+    payload = dict(experiment_identity)
+    payload.update({
+        "checkpoint_dir": _portable_str(args.checkpoint_dir),
+        "clkt_eval_probes": _portable_str(getattr(args, "clkt_eval_probes", "")),
+        "clkt_eval_unseen": _portable_str(getattr(args, "clkt_eval_unseen", "")),
+        "clkt_eval_out": _portable_str(getattr(args, "clkt_eval_out", "")),
+        "diagnostic_no_eval": diag_no_eval,
+        "promotable": promotable,
+        "resume_enabled": "--resume" in cmd,
+        "effective_cli": cmd,
+        "experiment_fingerprint": exp_fp,
+        "config_fingerprint": exp_fp,
+    })
     out = Path(run_json_path)
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps(payload, indent=2, ensure_ascii=False, sort_keys=True) + "\n", encoding="utf-8")
@@ -426,7 +492,9 @@ def main():
     parser.add_argument("--clkt_eval_unseen", default="",
                         help="Optional CLKT unseen control JSONL for phase-end evaluation")
     parser.add_argument("--clkt_eval_out", default="",
-                        help="Optional CLKT phase-end eval output root")
+                        help="CLKT phase-end eval output root (required for promotable CLKT runs)")
+    parser.add_argument("--diagnostic_no_eval", action="store_true",
+                        help="Explicit non-promotable diagnostic CLKT run without eval probes/unseen (BUG-29)")
     parser.add_argument("--run_json", default="",
                         help="Path to write reproducible run.json before trainer launch (P0.05)")
     parser.add_argument("--seed", type=int, default=42)
@@ -540,7 +608,7 @@ def main():
                 f"curriculum ({mobj['curriculum']})."
             )
             sys.exit(1)
-        # BUG-01: Mandatory training-eligible & hash-fresh leakage audit report in CLKT mode
+        # BUG-01 / BUG-17: Mandatory training-eligible & hash-fresh leakage audit + indexed shard check
         audit_report = mobj.get("leakage_audit_report")
         if not audit_report:
             print("[CLKT] ERROR: CLKT manifest is missing mandatory 'leakage_audit_report'; refusing to launch.")
@@ -548,15 +616,76 @@ def main():
         apath = Path(audit_report)
         if not apath.is_absolute():
             apath = Path(work_dir) / apath
+        dpath = Path(args.data_dir)
+        if not dpath.is_absolute():
+            dpath = Path(work_dir) / dpath
+        indexed_shards = mobj.get("indexed_shards") or []
+        fact_shards = mobj.get("fact_shards") or []
         sys.path.insert(0, str(Path(__file__).resolve().parent))
         from audit_crosslingual_leakage import verify_audit_report_freshness
-        fresh_ok, fresh_errs = verify_audit_report_freshness(apath, base_dir=Path(work_dir))
+        fresh_ok, fresh_errs = verify_audit_report_freshness(
+            apath,
+            base_dir=Path(work_dir),
+            expected_corpus=(dpath if dpath.is_dir() else None),
+            expected_indexed_shards=list(indexed_shards) + list(fact_shards),
+        )
         if not fresh_ok:
             print(f"[CLKT] ERROR: leakage audit gate blocked launch: {'; '.join(fresh_errs)}")
             sys.exit(1)
+        # BUG-29: Enforce seed equality with CLKT manifest
+        manifest_seed = mobj.get("seed")
+        if manifest_seed is not None and int(args.seed) != int(manifest_seed):
+            print(
+                f"[CLKT] ERROR: --seed ({args.seed}) conflicts with manifest seed ({manifest_seed}). "
+                f"Pass --seed {manifest_seed} explicitly."
+            )
+            sys.exit(1)
+        # BUG-29: Require dev probes + unseen negative control + isolated eval_out unless --diagnostic_no_eval
+        if not args.diagnostic_no_eval:
+            missing_eval = []
+            if not args.clkt_eval_probes:
+                missing_eval.append("--clkt_eval_probes")
+            if not args.clkt_eval_unseen:
+                missing_eval.append("--clkt_eval_unseen")
+            if not args.clkt_eval_out:
+                missing_eval.append("--clkt_eval_out")
+            if missing_eval:
+                print(
+                    f"[CLKT] ERROR: promotable CLKT run missing required evaluation flags: {', '.join(missing_eval)}. "
+                    "Pass dev probes, unseen control, and isolated --clkt_eval_out (or --diagnostic_no_eval for non-promotable debug runs)."
+                )
+                sys.exit(1)
+            pr_p = Path(args.clkt_eval_probes)
+            if not pr_p.is_absolute():
+                pr_p = Path(work_dir) / pr_p
+            un_p = Path(args.clkt_eval_unseen)
+            if not un_p.is_absolute():
+                un_p = Path(work_dir) / un_p
+            if not pr_p.is_file():
+                print(f"[CLKT] ERROR: --clkt_eval_probes not found: {pr_p}")
+                sys.exit(1)
+            if not un_p.is_file():
+                print(f"[CLKT] ERROR: --clkt_eval_unseen not found: {un_p}")
+                sys.exit(1)
+            probe_rows = [json.loads(ln) for ln in pr_p.read_text(encoding="utf-8").splitlines() if ln.strip()]
+            unseen_rows = [json.loads(ln) for ln in un_p.read_text(encoding="utf-8").splitlines() if ln.strip()]
+            if not probe_rows:
+                print(f"[CLKT] ERROR: --clkt_eval_probes is empty: {pr_p}")
+                sys.exit(1)
+            if not unseen_rows:
+                print(f"[CLKT] ERROR: --clkt_eval_unseen is empty: {un_p}")
+                sys.exit(1)
+            bad_splits = sorted({str(r.get("split", "")) for r in probe_rows if str(r.get("split", "")).lower() != "dev"})
+            if bad_splits:
+                print(
+                    f"[CLKT] ERROR: --clkt_eval_probes must contain ONLY split='dev' probes (found {bad_splits}); "
+                    "never evaluate test probes during training gates."
+                )
+                sys.exit(1)
+        else:
+            print("[CLKT-DIAGNOSTIC] Running with --diagnostic_no_eval (recorded as promotable=false in run.json).")
         # BUG-04: Reject paired manifests with empty indexed_shards unless unpaired control explicitly declared
         paired_required = mobj.get("paired_required", True)
-        indexed_shards = mobj.get("indexed_shards") or []
         if paired_required and len(indexed_shards) == 0:
             print("[CLKT] ERROR: paired CLKT manifest has empty 'indexed_shards'; set paired_required=false only for unpaired control.")
             sys.exit(1)
@@ -589,7 +718,13 @@ def main():
             print(f"[RUN.JSON] {run_json_target} (fingerprint={run_fp})")
 
         skip = args.skip_done and not args.no_skip_done
-        if skip and stage_already_done(args.checkpoint_dir, stage, expected_fingerprint=run_fp if args.clkt_manifest else ""):
+        require_gate = bool(args.clkt_manifest and not args.diagnostic_no_eval and args.clkt_eval_probes)
+        if skip and stage_already_done(
+            args.checkpoint_dir,
+            stage,
+            expected_fingerprint=run_fp if args.clkt_manifest else "",
+            require_clkt_gate=require_gate,
+        ):
             print(f"\n[SKIP] {stage} already has *_final checkpoint — skipping.")
             results[stage] = 0
             continue

@@ -307,6 +307,7 @@ def run_clkt_evidence_eval(
 
     rows = []
     error_count = 0
+    empty_output_count = 0
     truncated_count = 0
     full_length_valid = 0
     full_length_hits = 0
@@ -346,6 +347,12 @@ def run_clkt_evidence_eval(
                         status = "error"
                         error_count += 1
                         gh, th = False, False
+                    elif not str(gen or "").strip():
+                        # BUG-30: Empty/whitespace output is incomplete, NEVER a valid full-length test!
+                        status = "incomplete"
+                        empty_output_count += 1
+                        error_count += 1
+                        gh, th = False, False
                     else:
                         gh, th = check_hit(gen, probs, expected_any)
                 except Exception as e:
@@ -370,11 +377,21 @@ def run_clkt_evidence_eval(
                     else:
                         error_count += 1
                     gh, th = False, False
+                elif not str(gen or "").strip():
+                    status = "incomplete"
+                    empty_output_count += 1
+                    error_count += 1
+                    gh, th = False, False
                 else:
                     gh, th = check_hit(gen, probs, expected_any)
 
-            # Truncated prompts NEVER count as valid full-length tests
-            counts_full_length = (mode == "original" and status == "ok" and not built["truncated"])
+            # BUG-30: Truncated, empty, or errored prompts NEVER count as valid full-length tests
+            counts_full_length = (
+                mode == "original"
+                and status == "ok"
+                and not built["truncated"]
+                and bool(str(gen or "").strip())
+            )
             if counts_full_length:
                 full_length_valid += 1
                 if gh:
@@ -414,7 +431,9 @@ def run_clkt_evidence_eval(
         "full_length_hits": full_length_hits,
         "full_length_hit_pct": round(100.0 * full_length_hits / max(1, full_length_valid), 2) if full_length_valid else None,
         "truncated_cases": truncated_count,
+        "empty_output_cases": empty_output_count,
         "error_cases": error_count,
+        "status": "incomplete" if (error_count > 0 or empty_output_count > 0) else "complete",
         "results": rows,
     }
     stem = f"clkt_evidence_seq{seq_len}_step{step}"

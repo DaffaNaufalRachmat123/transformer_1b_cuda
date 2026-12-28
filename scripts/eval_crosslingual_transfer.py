@@ -87,26 +87,40 @@ def compute_eval_cache_key(
     }
     return stable_sha256(payload)[:32]
 
-_EN_STOP = frozenset(("the", "is", "was", "in", "of", "by", "at", "to", "a", "an", "year", "length", "city"))
-_ID_STOP = frozenset(("yang", "di", "pada", "tahun", "adalah", "oleh", "dari", "dengan", "kota", "panjang"))
+_EN_STOP = frozenset((
+    "the", "is", "are", "was", "were", "be", "been", "being", "have", "has", "had",
+    "in", "of", "by", "at", "to", "for", "from", "with", "that", "this", "which", "who",
+    "a", "an", "and", "or", "not", "it", "its", "their", "year", "length", "city",
+    "opened", "founded", "designed", "signed", "rises", "mined", "inhibited", "called",
+    "established", "completed", "primary", "largest", "total", "elevation", "meters",
+))
+_ID_STOP = frozenset((
+    "yang", "di", "pada", "tahun", "adalah", "oleh", "dari", "dengan", "untuk", "ini",
+    "itu", "dan", "atau", "tidak", "ke", "sebagai", "kota", "panjang", "dibuka", "didirikan",
+    "dirancang", "ditandatangani", "memiliki", "terbesar", "bernama", "selesai", "dibangun",
+    "utama", "ditambang", "dihambat", "ketinggian", "mengorbit", "merupakan", "terletak",
+))
 
 
 def check_language_compliance(pred: str, expected_lang: str) -> Optional[bool]:
-    """Check whether `pred` is a genuine sentence in `expected_lang`.
+    """BUG-23: Check whether `pred` is a genuine sentence with positive linguistic evidence in `expected_lang`.
 
-    Bare numbers/punctuation without alphabetic/script words return None (unassessable, NOT auto-True).
+    Bare numbers, single words, or bare proper names (e.g. 'Nadia Darwish') without positive
+    grammatical/language evidence return None (unassessable, NEVER auto-True).
     """
     text = (pred or "").strip()
     if not text:
         return False
 
-    ja_kana = ko = han = ar = lat = 0
+    ja_hira = ja_kata = ko = han = ar = lat = 0
     for ch in text:
         o = ord(ch)
         if (0x41 <= o <= 0x5A) or (0x61 <= o <= 0x7A):
             lat += 1
-        elif 0x3040 <= o <= 0x30FF:
-            ja_kana += 1
+        elif 0x3040 <= o <= 0x309F:
+            ja_hira += 1
+        elif 0x30A0 <= o <= 0x30FF:
+            ja_kata += 1
         elif (0xAC00 <= o <= 0xD7AF) or (0x1100 <= o <= 0x11FF):
             ko += 1
         elif 0x4E00 <= o <= 0x9FFF:
@@ -114,19 +128,48 @@ def check_language_compliance(pred: str, expected_lang: str) -> Optional[bool]:
         elif 0x0600 <= o <= 0x06FF:
             ar += 1
 
+    ja_kana = ja_hira + ja_kata
     script_total = ja_kana + ko + han + ar + lat
     # Bare number or single symbol (e.g. "2143") cannot prove language compliance
-    if script_total < 3:
+    if script_total < 4:
         return None
 
+    # Bare Latin proper name (e.g. "Nadia Darwish", "Velorium") with zero EN/ID linguistic markers
+    # is unassessable across ALL 6 languages (distinguished from full wrong-language sentences!).
+    if lat == script_total:
+        lat_words = re.findall(r"[a-z]{2,}", text.lower())
+        en_hits_all = sum(1 for w in lat_words if w in _EN_STOP)
+        id_hits_all = sum(1 for w in lat_words if w in _ID_STOP)
+        if en_hits_all == 0 and id_hits_all == 0 and len(lat_words) <= 3:
+            return None
+
     if expected_lang == "ja":
-        return ja_kana >= 1 and (ja_kana + han) * 2 >= script_total
+        if (ja_kana + han) * 2 < script_total:
+            return False
+        # Pure Katakana proper name (e.g. "ブラヴォス") without Hiragana grammar particles -> unassessable
+        if ja_hira == 0:
+            return None
+        return True
     if expected_lang == "ko":
-        return ko >= 2 and ko * 2 >= script_total
+        if ko * 2 < script_total:
+            return False
+        ko_words = re.findall(r"[\uAC00-\uD7AF]+", text)
+        if ko < 5 or (len(ko_words) < 2 and ko < 8):
+            return None
+        return True
     if expected_lang == "zh":
-        return han >= 2 and ja_kana == 0 and han * 2 >= script_total
+        if ja_kana > 0 or han * 2 < script_total:
+            return False
+        if han < 5:
+            return None
+        return True
     if expected_lang == "ar":
-        return ar >= 3 and ar * 2 >= script_total
+        if ar * 2 < script_total:
+            return False
+        ar_words = re.findall(r"[\u0600-\u06FF]+", text)
+        if ar < 6 or len(ar_words) < 2:
+            return None
+        return True
     if expected_lang in ("en", "id"):
         if lat * 2 < script_total:
             return False
@@ -135,9 +178,14 @@ def check_language_compliance(pred: str, expected_lang: str) -> Optional[bool]:
             return None
         en_hits = sum(1 for w in words if w in _EN_STOP)
         id_hits = sum(1 for w in words if w in _ID_STOP)
+        # BUG-23: Require POSITIVE evidence (names like "Nadia Darwish" have 0/0 hits -> None!)
+        if en_hits == 0 and id_hits == 0:
+            return None
+        if en_hits == id_hits:
+            return None
         if expected_lang == "en":
-            return en_hits >= id_hits and (en_hits >= 1 or id_hits == 0)
-        return id_hits >= en_hits and (id_hits >= 1 or en_hits == 0)
+            return en_hits > id_hits
+        return id_hits > en_hits
     return None
 
 
@@ -232,7 +280,7 @@ def run_probe(
         checkpoint_hash_override=checkpoint_hash_override,
     )
 
-    # Load existing successful rows ONLY when eval_cache_key matches identically (reject legacy/stale cache!)
+    # Load existing successful rows ONLY when eval_cache_key matches AND output is valid non-empty (BUG-03/24!)
     existing_ok: dict[tuple[str, str], dict[str, Any]] = {}
     if resume and out_predictions.is_file():
         for ln in out_predictions.read_text(encoding="utf-8").splitlines():
@@ -243,7 +291,7 @@ def run_probe(
             if row.get("eval_cache_key") != eval_cache_key:
                 continue
             key = (row["fact_id"], row["tgt_lang"])
-            if row.get("status") == "ok":
+            if row.get("status") == "ok" and str(row.get("raw_output", "")).strip():
                 existing_ok[key] = row
 
     final_rows: list[dict[str, Any]] = []
@@ -278,6 +326,10 @@ def run_probe(
                 )
                 if raw_out.startswith("(infer_error:"):
                     status = "timeout" if "timed out" in raw_out.lower() else "error"
+
+            # BUG-24: Empty or whitespace-only outputs are NEVER recorded as status='ok'
+            if status == "ok" and not str(raw_out or "").strip():
+                status = "empty_output"
 
             if status == "ok":
                 graded = grade_prediction(probe, lg, raw_out)
@@ -478,31 +530,74 @@ def classify_eval_gate(
     summary: dict[str, Any],
     unseen_preds: Optional[list[dict[str, Any]]] = None,
     unseen_summary: Optional[dict[str, Any]] = None,
+    fact_rows: Optional[list[dict[str, Any]]] = None,
     max_unseen_guess_rate: float = 0.05,
+    min_known_per_src: int = 1,
+    min_valid_directions: int = 30,
+    min_acc_src: float = 0.25,
+    min_combined_transfer: float = 0.05,
 ) -> tuple[str, int, dict[str, Any]]:
-    """BUG-02: Separate technical failure (incomplete=2), no-denominator (inconclusive=3),
-    unseen leak (failed=1), and clean valid measurement (passed=0)."""
+    """BUG-02 / BUG-20 / BUG-24: Separate technical completion from promotion eligibility.
+
+    Returns `(gate_status, exit_code, health)`:
+      - `incomplete`       (2): technical failure (error, timeout, empty_output, or 0 queries)
+      - `failed`           (1): negative control (unseen) leaked above threshold
+      - `inconclusive`     (3): technically complete, but coverage/denominators below threshold
+      - `failed_threshold` (4): technically complete & sufficient coverage, but acc_src or combined_transfer below threshold
+      - `passed`           (0): technically complete AND all coverage/quality thresholds passed
+    """
     all_preds = list(predictions) + (list(unseen_preds) if unseen_preds else [])
     total_q = len(all_preds)
     err_q = sum(1 for p in all_preds if p.get("status") == "error")
     to_q = sum(1 for p in all_preds if p.get("status") == "timeout")
-    ok_q = sum(1 for p in all_preds if p.get("status") == "ok")
-    empty_q = sum(1 for p in all_preds if p.get("status") == "ok" and not str(p.get("raw_output", "")).strip())
+    empty_q = sum(
+        1 for p in all_preds
+        if p.get("status") == "empty_output" or (p.get("status") == "ok" and not str(p.get("raw_output", "")).strip())
+    )
+    ok_q = sum(1 for p in all_preds if p.get("status") == "ok" and str(p.get("raw_output", "")).strip())
 
+    known_by_src = {}
+    if fact_rows is not None:
+        known_by_src = {
+            lg: sum(1 for r in fact_rows if r.get("src_lang") == lg and r["correct"].get(lg))
+            for lg in LANGS
+        }
+    min_known_actual = min(known_by_src.values()) if known_by_src else 0
+
+    technical_ok = (total_q > 0 and err_q == 0 and to_q == 0 and empty_q == 0)
     health = {
+        "technical_ok": technical_ok,
         "total_queries": total_q,
         "ok_queries": ok_q,
         "error_queries": err_q,
         "timeout_queries": to_q,
         "empty_output_queries": empty_q,
+        "known_by_src": known_by_src,
+        "min_known_per_src_actual": min_known_actual,
+        "thresholds": {
+            "min_known_per_src": min_known_per_src,
+            "min_valid_directions": min_valid_directions,
+            "min_acc_src": min_acc_src,
+            "min_combined_transfer": min_combined_transfer,
+            "max_unseen_guess_rate": max_unseen_guess_rate,
+        },
     }
-    if total_q == 0 or err_q > 0 or to_q > 0 or (ok_q > 0 and empty_q == ok_q):
+    if not technical_ok:
         return "incomplete", 2, health
     if unseen_summary is not None and unseen_summary.get("guess_rate") is not None:
         if float(unseen_summary["guess_rate"]) > max_unseen_guess_rate:
             return "failed", 1, health
-    if int(summary.get("valid_directions_of_30", 0)) == 0:
+
+    valid_dirs = int(summary.get("valid_directions_of_30", 0))
+    if valid_dirs < int(min_valid_directions) or (fact_rows is not None and min_known_actual < int(min_known_per_src)):
         return "inconclusive", 3, health
+
+    acc_src = summary.get("macro_acc_src")
+    comb_tr = summary.get("macro_combined_transfer_30")
+    if (acc_src is None or float(acc_src) < float(min_acc_src)) or (
+        comb_tr is None or float(comb_tr) < float(min_combined_transfer)
+    ):
+        return "failed_threshold", 4, health
     return "passed", 0, health
 
 
@@ -514,8 +609,13 @@ def write_report(
     n_boot: int = 500,
     predictions: Optional[list[dict[str, Any]]] = None,
     unseen_predictions: Optional[list[dict[str, Any]]] = None,
+    min_known_per_src: int = 1,
+    min_valid_directions: int = 30,
+    min_acc_src: float = 0.25,
+    min_combined_transfer: float = 0.05,
+    baseline_fact_rows: Optional[list[dict[str, Any]]] = None,
 ) -> dict[str, Any]:
-    """Emit matrix.csv, summary.json, and report.md with explicit technical health & gate_status."""
+    """Emit matrix.csv, summary.json, and report.md with explicit technical health & promotion gate_status."""
     out_dir.mkdir(parents=True, exist_ok=True)
     mat = transfer_matrix(fact_rows)
     assert len(mat) == 30, f"expected 30 directions, got {len(mat)}"
@@ -540,28 +640,36 @@ def write_report(
             "guess_rate": (hits / total_q) if total_q else None,
         }
 
-    # Technical health + gate status (BUG-02)
+    # Technical health + promotion gate status (BUG-02 / BUG-20 / BUG-24)
     if predictions is not None:
         gate_status, gate_exit_code, health = classify_eval_gate(
-            predictions, summary, unseen_preds=unseen_predictions, unseen_summary=unseen_summary
+            predictions, summary,
+            unseen_preds=unseen_predictions,
+            unseen_summary=unseen_summary,
+            fact_rows=fact_rows,
+            min_known_per_src=min_known_per_src,
+            min_valid_directions=min_valid_directions,
+            min_acc_src=min_acc_src,
+            min_combined_transfer=min_combined_transfer,
         )
     else:
-        total_err = sum(
-            1 for r in fact_rows for lg in LANGS if (r.get("status") or {}).get(lg, "ok") != "ok"
+        synth_preds = [
+            {"status": (r.get("status") or {}).get(lg, "ok"), "raw_output": "synthetic"}
+            for r in fact_rows for lg in LANGS
+        ]
+        gate_status, gate_exit_code, health = classify_eval_gate(
+            synth_preds, summary,
+            unseen_summary=unseen_summary,
+            fact_rows=fact_rows,
+            min_known_per_src=min_known_per_src,
+            min_valid_directions=min_valid_directions,
+            min_acc_src=min_acc_src,
+            min_combined_transfer=min_combined_transfer,
         )
-        health = {
-            "total_queries": len(fact_rows) * len(LANGS),
-            "ok_queries": len(fact_rows) * len(LANGS) - total_err,
-            "error_queries": total_err,
-            "timeout_queries": 0,
-            "empty_output_queries": 0,
-        }
-        if total_err > 0 or len(fact_rows) == 0:
-            gate_status, gate_exit_code = "incomplete", 2
-        elif int(summary.get("valid_directions_of_30", 0)) == 0:
-            gate_status, gate_exit_code = "inconclusive", 3
-        else:
-            gate_status, gate_exit_code = "passed", 0
+
+    paired_vs_baseline = (
+        compare_on_shared_known(baseline_fact_rows, fact_rows) if baseline_fact_rows is not None else None
+    )
 
     # Write matrix.csv (exact 30 rows)
     csv_path = out_dir / "matrix.csv"
@@ -581,6 +689,7 @@ def write_report(
 
     full_summary = {
         "schema_version": SCHEMA_VERSION,
+        "technical_ok": health["technical_ok"],
         "gate_status": gate_status,
         "gate_exit_code": gate_exit_code,
         "health": health,
@@ -589,6 +698,7 @@ def write_report(
         "bootstrap": boot,
         "by_domain": domain_summaries,
         "unseen_control": unseen_summary,
+        "paired_vs_baseline": paired_vs_baseline,
         "matrix": mat,
     }
     (out_dir / "summary.json").write_text(
@@ -614,6 +724,14 @@ def write_report(
         md.append(
             f"- **Unseen Negative Control:** {unseen_summary['accidental_hits']}/{unseen_summary['total_queries']} "
             f"({_pct(unseen_summary['guess_rate'])})"
+        )
+    if health.get("known_by_src"):
+        ks = ", ".join(f"{lg}:{health['known_by_src'].get(lg, 0)}" for lg in LANGS)
+        md.append(f"- **Known Facts per Source Language:** `{ks}` (min={health['min_known_per_src_actual']})")
+    if paired_vs_baseline is not None:
+        md.append(
+            f"- **Paired Shared-Known vs Baseline:** `shared_known={paired_vs_baseline['shared_known_facts']}`, "
+            f"`delta_macro_transfer_30={paired_vs_baseline['delta_macro_transfer_30']}`"
         )
     md += [
         "",
@@ -651,8 +769,16 @@ def main() -> int:
     ap.add_argument("--timeout", type=int, default=120)
     ap.add_argument("--no_resume", action="store_true")
     ap.add_argument("--n_boot", type=int, default=500)
+    ap.add_argument("--min_known_per_src", type=int, default=1)
+    ap.add_argument("--min_valid_directions", type=int, default=30)
+    ap.add_argument("--min_acc_src", type=float, default=0.25)
+    ap.add_argument("--min_combined_transfer", type=float, default=0.05)
+    ap.add_argument("--compare_predictions", default="",
+                    help="Optional baseline predictions.jsonl for paired shared-known comparison")
     ap.add_argument("--strict_gate", action="store_true",
-                    help="Return nonzero exit code on incomplete(2)/inconclusive(3)/failed(1) gate status")
+                    help="(Default behavior) Return nonzero exit code on incomplete(2)/inconclusive(3)/failed_threshold(4)/failed(1)")
+    ap.add_argument("--allow_below_threshold", action="store_true",
+                    help="Measurement-only mode: return 0 on inconclusive(3)/failed_threshold(4); still nonzero on incomplete(2)/failed(1)")
     args = ap.parse_args()
 
     def _r(p: str) -> Path:
@@ -695,6 +821,10 @@ def main() -> int:
         )
         unseen_rows = collapse_predictions_to_fact_rows(unseen_preds)
 
+    base_rows = None
+    if args.compare_predictions:
+        base_rows = collapse_predictions_to_fact_rows(_load_jsonl(_r(args.compare_predictions)))
+
     rep = write_report(
         out_dir=out_dir,
         fact_rows=fact_rows,
@@ -709,23 +839,28 @@ def main() -> int:
         n_boot=args.n_boot,
         predictions=preds,
         unseen_predictions=unseen_preds,
+        min_known_per_src=args.min_known_per_src,
+        min_valid_directions=args.min_valid_directions,
+        min_acc_src=args.min_acc_src,
+        min_combined_transfer=args.min_combined_transfer,
+        baseline_fact_rows=base_rows,
     )
     ov = rep["overall"]
     gs = rep["gate_status"]
     g_rc = int(rep["gate_exit_code"])
     print(
-        f"[CLKT-EVAL] status={gs} valid={ov['valid_directions_of_30']}/30 "
-        f"macro30={ov['macro_transfer_30']} non_en={ov['macro_transfer_non_en_20']} "
+        f"[CLKT-EVAL] status={gs} technical_ok={rep['technical_ok']} valid={ov['valid_directions_of_30']}/30 "
+        f"macro30={ov['macro_transfer_30']} combined30={ov['macro_combined_transfer_30']} "
         f"errors={rep['health']['error_queries']} timeouts={rep['health']['timeout_queries']} "
-        f"out={out_dir}"
+        f"empty={rep['health']['empty_output_queries']} out={out_dir}"
     )
-    # BUG-02: Always return nonzero on technical failure (incomplete=2) or leak failure (failed=1);
-    # under --strict_gate also return 3 on inconclusive (zero valid denominators).
+    # BUG-02 / BUG-20: Default to returning gate_exit_code directly so 0% transfer (4) and
+    # insufficient coverage (3) NEVER exit 0 as "passed".
     if g_rc in (1, 2):
         return g_rc
-    if args.strict_gate and g_rc != 0:
-        return g_rc
-    return 0
+    if args.allow_below_threshold and not args.strict_gate:
+        return 0
+    return g_rc
 
 
 if __name__ == "__main__":
