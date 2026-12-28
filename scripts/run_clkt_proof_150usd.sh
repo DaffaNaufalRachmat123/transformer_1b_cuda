@@ -73,17 +73,27 @@ c++ -O3 -ffast-math -march=native -fopenmp -std=c++17 \
 python3 -m unittest discover -s scripts -p "test_clkt_*.py" | tee "$OUT_DIR/test_clkt_python.log"
 log_budget "stage0_build"
 
-echo "=== [STAGE 1] Prepare Real 6-Lang Prose, 30-Dir Bridges & ${N_EXPOSED}+${N_UNSEEN} Holdout Facts ==="
-python3 -m pip install -q --no-input datasets 2>/dev/null || python3 -m pip install -q --no-input --break-system-packages datasets 2>/dev/null || true
-python3 scripts/prepare_clkt_proof_data.py \
-    --work_root "$WORK_DATA" \
-    --mb_per_lang "$MB_PER_LANG" \
-    --n_exposed "$N_EXPOSED" \
-    --n_unseen "$N_UNSEEN" \
-    --fact_max_repeats "$FACT_MAX_REPEATS" \
-    --arm_tokens "$ARM_TOKENS" \
-    --seeds 42,43 \
-    --arch_config "$ARCH_CFG" | tee "$OUT_DIR/data_prep.log"
+echo "=== [STAGE 1] Prepare/Verify 6-Lang Prose, 30-Dir Bridges & Holdout Facts ==="
+if [ -f "$WORK_DATA/arm_A_seed42/manifest.json" ] && [ -f "$WORK_DATA/arm_C_seed42/manifest.json" ]; then
+    echo "[DATA] Using pre-built & pre-audited local Disk D: bundle in $WORK_DATA (0 HF streaming!)"
+    for arm in arm_A_seed42 arm_C_seed42; do
+        for b in english japanese indonesian korean chinese arabic; do
+            mkdir -p "$WORK_DATA/$arm/corpus/$b"
+            ln -sf "$(pwd)/$WORK_DATA/warmstart_corpus/$b/local_prose.txt" "$WORK_DATA/$arm/corpus/$b/local_prose.txt"
+        done
+    done
+else
+    python3 -m pip install -q --no-input datasets 2>/dev/null || python3 -m pip install -q --no-input --break-system-packages datasets 2>/dev/null || true
+    python3 scripts/prepare_clkt_proof_data.py \
+        --work_root "$WORK_DATA" \
+        --mb_per_lang "$MB_PER_LANG" \
+        --n_exposed "$N_EXPOSED" \
+        --n_unseen "$N_UNSEEN" \
+        --fact_max_repeats "$FACT_MAX_REPEATS" \
+        --arm_tokens "$ARM_TOKENS" \
+        --seeds 42,43 \
+        --arch_config "$ARCH_CFG" | tee "$OUT_DIR/data_prep.log"
+fi
 log_budget "stage1_data"
 
 echo "=== [STAGE 2] Shared Warm-Start (1x Base Model on 6-Lang General Prose) ==="
@@ -119,7 +129,7 @@ AUTO_WARM=$(python3 -c "print(min(int('$WARM_TOKENS'), max(12000000, int($TRAIN_
 AUTO_ARM=$(python3 -c "print(min(int('$ARM_TOKENS'), max(6000000, int($TRAIN_SEC * 0.24 * $MEASURED_TPS))))")
 echo "[AUTO-SIZE] rem_sec=${REM_SEC}s -> warm_tokens=${AUTO_WARM}, arm_tokens=${AUTO_ARM}" | tee -a "$OUT_DIR/budget.log"
 
-if [ "$AUTO_ARM" != "$ARM_TOKENS" ]; then
+if [ "$AUTO_ARM" != "$ARM_TOKENS" ] && [ ! -f "$WORK_DATA/warmstart_corpus/english/local_prose.txt" ]; then
     python3 scripts/prepare_clkt_proof_data.py \
         --work_root "$WORK_DATA" \
         --mb_per_lang "$MB_PER_LANG" \

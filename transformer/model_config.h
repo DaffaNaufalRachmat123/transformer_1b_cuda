@@ -39,6 +39,7 @@ struct ModelConfig {
     uint32_t global_attn_every = 4;          // Hybrid 3:1 (global every 4th + last layer; 0/1 = all global)
     bool     rope_scale        = false;
     bool     qk_norm           = true;       // per-head RMSNorm on Q & K before RoPE
+    float    rms_norm_eps      = 1e-6f;      // RMSNorm epsilon (matches train_cuda.cu)
 
     bool is_global_layer(uint32_t layer_idx) const {
         if (swa_window == 0 || global_attn_every <= 1) return true;
