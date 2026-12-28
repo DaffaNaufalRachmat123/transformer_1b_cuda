@@ -20,9 +20,13 @@ import argparse
 import csv
 import json
 import math
+import os
+import queue
 import random
 import re
+import subprocess
 import sys
+import threading
 import time
 from collections import defaultdict
 from itertools import permutations
@@ -250,6 +254,163 @@ def format_probe_prompt(probe: dict[str, Any], lang: str, prompt_mode: str = "in
     return f"<|user|>{q}<|assistant|>"
 
 
+def _run_persistent_infer_batch(
+    items: list[tuple[int, str]],
+    infer_bin: str,
+    model_path: str,
+    config_path: str,
+    vocab_dir: str,
+    max_tokens: int,
+    timeout: int,
+    workers: int = 1,
+    infer_ctx: int = 512,
+) -> dict[int, tuple[str, float, str]]:
+    """Run single-line prompts through persistent `./build_infer/infer --stdin --eot_marker` workers.
+
+    Each prompt triggers `model.reset_kv_cache()` inside `tools/infer.cpp` (keep_kv=false),
+    preserving 100% single-shot isolation while loading weights ONCE per worker.
+    """
+    if not items:
+        return {}
+    n_workers = max(1, min(int(workers), len(items)))
+    bpe_bin = ROOT / "bpe_v10.bin"
+    base_cmd = [
+        infer_bin,
+        "--model", model_path,
+        "--config", config_path,
+        "--stdin",
+        "--eot_marker",
+        "--max_tokens", str(max_tokens),
+        "--temperature", "0.0",
+        "--top_p", "1.0",
+        "--rep_penalty", "1.1",
+    ]
+    if bpe_bin.is_file() and Path(vocab_dir).name == "vocab_10":
+        base_cmd += ["--bpe", str(bpe_bin)]
+    else:
+        base_cmd += ["--vocab", vocab_dir]
+    if infer_ctx > 0:
+        base_cmd += ["--ctx", str(infer_ctx)]
+
+    q: queue.Queue[tuple[int, str]] = queue.Queue()
+    for idx, prompt in items:
+        q.put((idx, prompt))
+    results: dict[int, tuple[str, float, str]] = {}
+    lock = threading.Lock()
+    omp_threads = max(1, (os.cpu_count() or 4) // n_workers)
+
+    def _worker() -> None:
+        env = os.environ.copy()
+        env["OMP_NUM_THREADS"] = str(omp_threads)
+        proc = None
+
+        def _spawn():
+            return subprocess.Popen(
+                base_cmd,
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.DEVNULL,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                bufsize=1,
+                env=env,
+            )
+
+        try:
+            proc = _spawn()
+            while True:
+                try:
+                    idx, prompt = q.get_nowait()
+                except queue.Empty:
+                    break
+                t0 = time.time()
+                if "\n" in prompt or "\r" in prompt:
+                    raw_out, _p, lat = eval_ntp_phase.run_infer_one(
+                        infer_bin=infer_bin,
+                        model_path=model_path,
+                        config_path=config_path,
+                        vocab_dir=vocab_dir,
+                        prompt=prompt,
+                        max_tokens=max_tokens,
+                        timeout=timeout,
+                    )
+                    st = "ok"
+                    if raw_out.startswith("(infer_error:"):
+                        st = "timeout" if "timed out" in raw_out.lower() else "error"
+                    with lock:
+                        results[idx] = (raw_out, lat, st)
+                    continue
+
+                if proc is None or proc.poll() is not None:
+                    proc = _spawn()
+                try:
+                    assert proc.stdin is not None and proc.stdout is not None
+                    proc.stdin.write(prompt + "\n")
+                    proc.stdin.flush()
+                    lines: list[str] = []
+                    deadline = time.time() + max(10, timeout)
+                    eof = False
+                    while True:
+                        if time.time() > deadline:
+                            raise TimeoutError("persistent infer timed out")
+                        ln = proc.stdout.readline()
+                        if ln == "":
+                            eof = True
+                            break
+                        s = ln.rstrip("\r\n")
+                        if s == "<<<EOT>>>":
+                            break
+                        lines.append(s)
+                    lat = round(time.time() - t0, 3)
+                    if eof and not lines:
+                        st = "error"
+                        out_txt = "(infer_error: worker_eof)"
+                        proc.kill()
+                        proc = None
+                    else:
+                        out_txt = "\n".join(lines).strip()
+                        st = "ok"
+                    with lock:
+                        results[idx] = (out_txt, lat, st)
+                except TimeoutError:
+                    if proc is not None:
+                        try:
+                            proc.kill()
+                        except OSError:
+                            pass
+                        proc = None
+                    with lock:
+                        results[idx] = ("", round(time.time() - t0, 3), "timeout")
+                except Exception as e:
+                    if proc is not None:
+                        try:
+                            proc.kill()
+                        except OSError:
+                            pass
+                        proc = None
+                    with lock:
+                        results[idx] = (f"(infer_error: {e})", round(time.time() - t0, 3), "error")
+        finally:
+            if proc is not None:
+                try:
+                    if proc.stdin:
+                        proc.stdin.close()
+                    proc.wait(timeout=5)
+                except Exception:
+                    try:
+                        proc.kill()
+                    except OSError:
+                        pass
+
+    threads = [threading.Thread(target=_worker, daemon=True) for _ in range(n_workers)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    return results
+
+
 def run_probe(
     probes: list[dict[str, Any]],
     out_predictions: Path,
@@ -264,6 +425,9 @@ def run_probe(
     timeout: int = 120,
     resume: bool = True,
     checkpoint_hash_override: Optional[str] = None,
+    persistent_infer: bool = False,
+    workers: int = 1,
+    infer_ctx: int = 512,
 ) -> list[dict[str, Any]]:
     """Run closed-book single-shot queries (6 per fact), preserving timeouts and supporting safe content-keyed resume."""
     out_predictions.parent.mkdir(parents=True, exist_ok=True)
@@ -294,10 +458,36 @@ def run_probe(
             if row.get("status") == "ok" and str(row.get("raw_output", "")).strip():
                 existing_ok[key] = row
 
+    # Optional persistent --stdin batch execution (loads model ONCE per worker, resets KV per prompt)
+    batch_results: dict[int, tuple[str, float, str]] = {}
+    if infer_fn is None and persistent_infer:
+        pending_items: list[tuple[int, str]] = []
+        q_idx = 0
+        for probe in probes:
+            fid = probe["fact_id"]
+            for lg in LANGS:
+                if (fid, lg) not in existing_ok:
+                    pending_items.append((q_idx, format_probe_prompt(probe, lg, prompt_mode=prompt_mode)))
+                q_idx += 1
+        batch_results = _run_persistent_infer_batch(
+            items=pending_items,
+            infer_bin=infer_bin,
+            model_path=checkpoint,
+            config_path=config_path,
+            vocab_dir=vocab_dir,
+            max_tokens=max_tokens,
+            timeout=timeout,
+            workers=workers,
+            infer_ctx=infer_ctx,
+        )
+
     final_rows: list[dict[str, Any]] = []
+    q_idx = 0
     for probe in probes:
         fid = probe["fact_id"]
         for lg in LANGS:
+            cur_idx = q_idx
+            q_idx += 1
             key = (fid, lg)
             if key in existing_ok:
                 final_rows.append(existing_ok[key])
@@ -314,6 +504,8 @@ def run_probe(
                     raw_out, latency, status = "", round(time.time() - t0, 3), "timeout"
                 except Exception as e:
                     raw_out, latency, status = f"(error: {e})", round(time.time() - t0, 3), "error"
+            elif cur_idx in batch_results:
+                raw_out, latency, status = batch_results[cur_idx]
             else:
                 raw_out, _probs, latency = eval_ntp_phase.run_infer_one(
                     infer_bin=infer_bin,
@@ -767,6 +959,12 @@ def main() -> int:
     ap.add_argument("--prompt_version", default="v1")
     ap.add_argument("--max_tokens", type=int, default=48)
     ap.add_argument("--timeout", type=int, default=120)
+    ap.add_argument("--persistent_infer", action="store_true",
+                    help="Reuse persistent `--stdin --eot_marker` infer workers (resets KV per prompt)")
+    ap.add_argument("--workers", type=int, default=1,
+                    help="Number of parallel persistent infer workers (with --persistent_infer)")
+    ap.add_argument("--infer_ctx", type=int, default=512,
+                    help="KV-cache cap for persistent closed-book infer workers")
     ap.add_argument("--no_resume", action="store_true")
     ap.add_argument("--n_boot", type=int, default=500)
     ap.add_argument("--min_known_per_src", type=int, default=1)
@@ -799,6 +997,9 @@ def main() -> int:
         max_tokens=args.max_tokens,
         timeout=args.timeout,
         resume=not args.no_resume,
+        persistent_infer=args.persistent_infer,
+        workers=args.workers,
+        infer_ctx=args.infer_ctx,
     )
     fact_rows = collapse_predictions_to_fact_rows(preds)
 
@@ -818,6 +1019,9 @@ def main() -> int:
             max_tokens=args.max_tokens,
             timeout=args.timeout,
             resume=not args.no_resume,
+            persistent_infer=args.persistent_infer,
+            workers=args.workers,
+            infer_ctx=args.infer_ctx,
         )
         unseen_rows = collapse_predictions_to_fact_rows(unseen_preds)
 
