@@ -1,5 +1,7 @@
 # Audit dan panduan implementasi Cross-Lingual Knowledge Transfer
 
+**Urutan eksekusi terbaru:** [P0–P5, dependensi dan kriteria lulus](CROSS_LINGUAL_EXECUTION_PLAN.md). Label P0–P3 di bawah mengacu pada pengelompokan audit awal. Gunakan dokumen ini untuk contoh kode, bukan urutan rollout.
+
 **Kesimpulan: dukungan parsial.** Repo sudah bisa melatih model dengan dokumen terkait dalam beberapa bahasa. Belum ada bukti bahwa fakta yang hanya dipelajari dalam EN bisa dijawab dalam JA tanpa melihat sumbernya lagi. Prioritas pertama adalah mengukur kemampuan itu sebelum menaikkan anggaran alignment.
 
 Audit statis pada `a449a9d`. Tidak ada pengukuran checkpoint dalam audit ini. Semua file berlabel **baru**, skema, kode dan perintah di bawah adalah rancangan implementasi, bukan fitur yang sudah dijalankan. Anggaran: [5D_PLAN.md](5D_PLAN.md).
