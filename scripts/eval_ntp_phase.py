@@ -167,8 +167,10 @@ def run_infer_one(
             timeout=timeout,
         )
         raw = (res.stdout or "") + "\n" + (res.stderr or "")
-        if strict_context and res.returncode != 0:
-            return f"(infer_error: strict_context rc={res.returncode} {res.stderr.strip()})", [], round(time.time() - t0, 2)
+        # BUG-02: ALWAYS propagate nonzero exit codes from infer binary (not only under strict_context!)
+        if res.returncode != 0:
+            tag = "strict_context" if strict_context else "exit_nonzero"
+            return f"(infer_error: {tag} rc={res.returncode} {(res.stderr or '').strip()})", [], round(time.time() - t0, 2)
     except Exception as e:
         return f"(infer_error: {e})", [], round(time.time() - t0, 2)
     finally:
@@ -270,8 +272,181 @@ def upload_report_file(upload_script: str, filepath: Path, remote_name: str, ste
         print(f"[NTP-UPLOAD WARN] Failed uploading {remote_name}: {e}", flush=True)
 
 
+def run_clkt_evidence_eval(
+    items: list[dict],
+    seq_len: int,
+    vocab_dir: str,
+    out_dir: Path,
+    model_path: str,
+    config_path: str,
+    infer_bin: str = "./build_infer/infer",
+    max_tokens: int = 32,
+    step: int = 0,
+    tokens: int = 0,
+    positions: tuple[float, ...] = (0.10, 0.50, 0.90),
+    infer_fn=None,
+) -> tuple[dict, int]:
+    """BUG-12: Production cross-lingual long-context evidence-QA mode.
+
+    Evaluates 10%/50%/90% depth + removed + swapped controls using runtime BPE tokens,
+    --prompt_file, and --strict_context. Reports are stored completely separate from
+    NTP and closed-book transfer metrics. Truncated prompts never count as full-length passes.
+    """
+    repo_root = Path(__file__).resolve().parent.parent
+    if str(repo_root / "scripts") not in sys.path:
+        sys.path.insert(0, str(repo_root / "scripts"))
+    from bpe_reference import BPEReference
+
+    vpath = Path(vocab_dir)
+    if not vpath.is_absolute():
+        vpath = repo_root / vpath
+    enc = BPEReference(vpath)
+
+    ev_out_dir = out_dir / "clkt_evidence"
+    ev_out_dir.mkdir(parents=True, exist_ok=True)
+
+    rows = []
+    error_count = 0
+    truncated_count = 0
+    full_length_valid = 0
+    full_length_hits = 0
+
+    for idx, it in enumerate(items):
+        ev_text = it.get("evidence") or it.get("statement") or ""
+        q_text = it.get("question") or ""
+        ev_lang = it.get("evidence_lang") or it.get("src_lang") or "en"
+        q_lang = it.get("question_lang") or it.get("tgt_lang") or "ja"
+        expected_any = it.get("expected_any") or it.get("answers") or []
+        swapped = it.get("swapped_evidence") or "Unrelated archival record 9901 recorded in 1800."
+
+        cases = [("original", p) for p in positions] + [("removed", 0.50), ("swapped", 0.50)]
+        for mode, pos in cases:
+            built = build_clkt_evidence_prompt(
+                evidence_text=ev_text,
+                question_text=q_text,
+                evidence_lang=ev_lang,
+                question_lang=q_lang,
+                seq_len=seq_len,
+                tokenizer=enc,
+                position_frac=pos,
+                mode=mode,
+                swapped_evidence=swapped,
+                reserve_gen_tokens=max_tokens,
+            )
+            prompt = built["prompt"]
+            status = "ok"
+            if built["truncated"]:
+                truncated_count += 1
+                gen, probs, dt, gh, th = "(truncated_pre_infer)", [], 0.0, False, False
+                status = "truncated"
+            elif infer_fn is not None:
+                try:
+                    gen, probs, dt = infer_fn(prompt, built)
+                    if str(gen).startswith("(infer_error:"):
+                        status = "error"
+                        error_count += 1
+                        gh, th = False, False
+                    else:
+                        gh, th = check_hit(gen, probs, expected_any)
+                except Exception as e:
+                    gen, probs, dt, gh, th = f"(infer_error: {e})", [], 0.0, False, False
+                    status = "error"
+                    error_count += 1
+            else:
+                gen, probs, dt = run_infer_one(
+                    infer_bin=infer_bin,
+                    model_path=model_path,
+                    config_path=config_path,
+                    vocab_dir=vocab_dir,
+                    prompt=prompt,
+                    max_tokens=max_tokens,
+                    use_prompt_file=True,
+                    strict_context=True,
+                )
+                if gen.startswith("(infer_error:"):
+                    status = "truncated" if "strict_context" in gen else "error"
+                    if status == "truncated":
+                        truncated_count += 1
+                    else:
+                        error_count += 1
+                    gh, th = False, False
+                else:
+                    gh, th = check_hit(gen, probs, expected_any)
+
+            # Truncated prompts NEVER count as valid full-length tests
+            counts_full_length = (mode == "original" and status == "ok" and not built["truncated"])
+            if counts_full_length:
+                full_length_valid += 1
+                if gh:
+                    full_length_hits += 1
+
+            rows.append({
+                "id": it.get("id", f"ev-{idx:03d}"),
+                "direction": f"{ev_lang}->{q_lang}",
+                "evidence_lang": ev_lang,
+                "question_lang": q_lang,
+                "mode": mode,
+                "position_frac": pos,
+                "seq_len": seq_len,
+                "actual_prompt_tokens": built["actual_prompt_tokens"],
+                "reserve_gen_tokens": built["reserve_gen_tokens"],
+                "evidence_start_token": built["evidence_start_token"],
+                "evidence_distance_tokens": built["evidence_distance_tokens"],
+                "truncated": built["truncated"] or (status == "truncated"),
+                "counts_as_full_length": counts_full_length,
+                "status": status,
+                "gen_hit": gh,
+                "top5_hit": th,
+                "generated": gen,
+                "sec": dt,
+            })
+
+    report = {
+        "eval_type": "evidence_qa_longctx",
+        "timestamp": time.strftime("%Y-%m-%d %H:%M:%S"),
+        "seq": seq_len,
+        "step": step,
+        "tokens": tokens,
+        "model": model_path,
+        "config": config_path,
+        "total_cases": len(rows),
+        "full_length_valid": full_length_valid,
+        "full_length_hits": full_length_hits,
+        "full_length_hit_pct": round(100.0 * full_length_hits / max(1, full_length_valid), 2) if full_length_valid else None,
+        "truncated_cases": truncated_count,
+        "error_cases": error_count,
+        "results": rows,
+    }
+    stem = f"clkt_evidence_seq{seq_len}_step{step}"
+    json_p = ev_out_dir / f"{stem}.json"
+    md_p = ev_out_dir / f"{stem}.md"
+    json_p.write_text(json.dumps(report, indent=2, ensure_ascii=False, sort_keys=True) + "\n", encoding="utf-8")
+
+    md = [
+        f"# CLKT Long-Context Evidence-QA Report (Diagnostic — Separate from Closed-Book & NTP)",
+        "",
+        f"- **Seq / Step / Tokens:** `{seq_len}` / `{step}` / `{tokens:,}`",
+        f"- **Full-Length Valid Hits:** `{full_length_hits}/{full_length_valid}` ({report['full_length_hit_pct']}%)",
+        f"- **Truncated Cases (excluded from full-length):** `{truncated_count}` | **Errors:** `{error_count}`",
+        "",
+        "| ID | Dir | Mode | Pos | Prompt Toks | Gen Room | Ev Start | Ev Dist | Trunc | Status | Hit |",
+        "|---|---|---|---:|---:|---:|---:|---:|---|---|---|",
+    ]
+    for r in rows:
+        md.append(
+            f"| `{r['id']}` | `{r['direction']}` | `{r['mode']}` | {r['position_frac']:.2f} | "
+            f"{r['actual_prompt_tokens']} | {r['reserve_gen_tokens']} | {r['evidence_start_token']} | "
+            f"{r['evidence_distance_tokens']} | {r['truncated']} | `{r['status']}` | {r['gen_hit']} |"
+        )
+    md_p.write_text("\n".join(md) + "\n", encoding="utf-8")
+    rc = 2 if error_count > 0 else 0
+    return report, rc
+
+
 def main() -> int:
-    ap = argparse.ArgumentParser(description="Phase-aware 6-language x multi-domain NTP benchmark + Drive uploader")
+    ap = argparse.ArgumentParser(description="Phase-aware 6-language x multi-domain NTP & CLKT Evidence-QA benchmark")
+    ap.add_argument("--mode", choices=("ntp", "clkt_evidence"), default="ntp",
+                    help="'ntp' = legacy NTP benchmark; 'clkt_evidence' = BUG-12 token-accurate 10/50/90%% evidence QA")
     ap.add_argument("--model", required=True, help="Path to .safetensors checkpoint")
     ap.add_argument("--config", required=True, help="Path to model config JSON")
     ap.add_argument("--vocab", default="vocab_10")
@@ -292,10 +467,30 @@ def main() -> int:
         return 1
 
     items = [json.loads(ln) for ln in suite_p.read_text(encoding="utf-8").splitlines() if ln.strip()]
-    active = [it for it in items if int(it.get("min_seq", 4096)) <= args.seq]
-
     out_dir = Path(args.ckpt_dir) / "eval_reports"
     out_dir.mkdir(parents=True, exist_ok=True)
+
+    if args.mode == "clkt_evidence":
+        rep, rc = run_clkt_evidence_eval(
+            items=items,
+            seq_len=args.seq,
+            vocab_dir=args.vocab,
+            out_dir=out_dir,
+            model_path=args.model,
+            config_path=args.config,
+            infer_bin=args.infer_bin,
+            max_tokens=max(16, args.max_tokens),
+            step=args.step,
+            tokens=args.tokens,
+        )
+        print(
+            f"=== [CLKT-EVIDENCE] seq={args.seq} hits={rep['full_length_hits']}/{rep['full_length_valid']} "
+            f"truncated={rep['truncated_cases']} errors={rep['error_cases']} rc={rc} ===",
+            flush=True,
+        )
+        return rc
+
+    active = [it for it in items if int(it.get("min_seq", 4096)) <= args.seq]
 
     print(f"\n=== [NTP-PHASE-EVAL] seq={args.seq} | step={args.step} | tokens={args.tokens:,} | probes={len(active)} ===", flush=True)
     infer_exists = Path(args.infer_bin).exists()

@@ -67,6 +67,46 @@ class TestP5EvidenceQAAndSFTBuilder(unittest.TestCase):
         self.assertIn("Mount Alvor", swp["prompt"])
         self.assertNotIn("Neral-47", swp["prompt"])
 
+    def test_bug12_production_clkt_evidence_mode_reports_positions_and_excludes_truncated(self):
+        items = [{
+            "id": "ev-001",
+            "evidence_lang": "en",
+            "question_lang": "ja",
+            "evidence": "The archive of Neral-47 opened in 2143.",
+            "question": "ネラル47の資料館は何年に開館しましたか？",
+            "expected_any": ["2143"],
+            "swapped_evidence": "Mount Alvor rises to 4725 meters.",
+        }]
+        with tempfile.TemporaryDirectory() as td:
+            out_dir = Path(td)
+            rep, rc = eval_ntp_phase.run_clkt_evidence_eval(
+                items=items, seq_len=512, vocab_dir="vocab_10", out_dir=out_dir,
+                model_path="m.st", config_path="config_1b_128k.json", max_tokens=32,
+                infer_fn=lambda prompt, built: ("2143年です。" if "2143" in prompt else "不明です。", [], 0.01),
+            )
+            self.assertEqual(rc, 0)
+            self.assertEqual(rep["eval_type"], "evidence_qa_longctx")
+            self.assertEqual(rep["total_cases"], 5)  # 10%, 50%, 90%, removed, swapped
+            self.assertEqual(rep["full_length_valid"], 3)
+            self.assertEqual(rep["full_length_hits"], 3)
+            self.assertEqual(rep["truncated_cases"], 0)
+            # Removed and swapped controls did NOT hit
+            ctrl = [r for r in rep["results"] if r["mode"] in ("removed", "swapped")]
+            self.assertEqual(len(ctrl), 2)
+            self.assertTrue(all(not r["gen_hit"] for r in ctrl))
+            # Verify separate report files created
+            self.assertTrue((out_dir / "clkt_evidence" / "clkt_evidence_seq512_step0.json").is_file())
+            self.assertTrue((out_dir / "clkt_evidence" / "clkt_evidence_seq512_step0.md").is_file())
+
+            # Truncated prompt (seq_len=32, reserve=32) MUST NOT count as full_length_valid!
+            rep_tr, _ = eval_ntp_phase.run_clkt_evidence_eval(
+                items=items, seq_len=32, vocab_dir="vocab_10", out_dir=out_dir / "trunc",
+                model_path="m.st", config_path="config_1b_128k.json", max_tokens=32,
+                infer_fn=lambda prompt, built: ("2143", [], 0.01),
+            )
+            self.assertEqual(rep_tr["full_length_valid"], 0)
+            self.assertEqual(rep_tr["truncated_cases"], 5)
+
     def test_build_crosslingual_qa_blocks_probe_leak_and_validates_mask(self):
         facts = [
             {
@@ -155,6 +195,26 @@ class TestP5DecisionGate(unittest.TestCase):
         c = self._base_meta("cand_10pct", _make_fact_rows(10, 0.9, 0.65), probe_version="v2")
         with self.assertRaises(ValueError):
             report_clkt.decide_scale_gate(b, c)
+
+    def test_bug13_missing_audit_or_unseen_or_control_proof_never_issues_go(self):
+        # Missing leakage_audit_passed -> INCONCLUSIVE (NEVER GO!)
+        b = self._base_meta("control_5pct", _make_fact_rows(120, 0.9, 0.40))
+        c = self._base_meta("cand_10pct", _make_fact_rows(120, 0.9, 0.70))
+        del c["leakage_audit_passed"]
+        res = report_clkt.decide_scale_gate(b, c, min_known_per_src=100, n_boot=50)
+        self.assertEqual(res["decision"], "INCONCLUSIVE")
+
+        # Missing unseen_guess_rate -> INCONCLUSIVE
+        c2 = self._base_meta("cand_10pct", _make_fact_rows(120, 0.9, 0.70))
+        c2["unseen_guess_rate"] = None
+        res2 = report_clkt.decide_scale_gate(b, c2, min_known_per_src=100, n_boot=50)
+        self.assertEqual(res2["decision"], "INCONCLUSIVE")
+
+        # Candidate doesn't beat control AND control_beats_unpaired proof missing -> INCONCLUSIVE (not GO!)
+        b3 = self._base_meta("control_5pct", _make_fact_rows(120, 0.9, 0.60))
+        c3 = self._base_meta("cand_10pct", _make_fact_rows(120, 0.9, 0.59))
+        res3 = report_clkt.decide_scale_gate(b3, c3, min_known_per_src=100, n_boot=50)
+        self.assertEqual(res3["decision"], "INCONCLUSIVE")
 
 
 if __name__ == "__main__":

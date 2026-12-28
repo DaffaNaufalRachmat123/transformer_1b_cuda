@@ -472,15 +472,27 @@ def main() -> int:
     grand_bytes += b; grand_docs += d
 
     # 9. MIXED / CROSS-LINGUAL 6-LANGUAGE BRIDGES (MDN Parallel + Wiki QID 6-Lang)
+    # BUG-04: Export companion byte-offset index outside corpus dir & emit clkt_indexed_shards.json
+    mixed_out = args.out_dir / "mixed" / "crosslingual_mdn_wiki_128k.txt"
+    idx_dir = args.out_dir.parent / "clkt_indexes"
+    mixed_idx = idx_dir / "crosslingual_mdn_wiki_128k.idx.jsonl"
     b, d = pack_fresh_text_files_to_128k(
-        args.out_dir / "mixed" / "crosslingual_mdn_wiki_128k.txt",
+        mixed_out,
         "mixed",
         [
             fresh / "bridges" / "mixed" / "mdn_parallel_en_ja_ko_zh.txt",
             fresh / "bridges" / "mixed" / "wiki_qid_comparable_6lang.txt",
         ],
+        index_out=mixed_idx,
     )
     grand_bytes += b; grand_docs += d
+    if d > 0 and mixed_idx.is_file():
+        idx_manifest = idx_dir / "clkt_indexed_shards.json"
+        idx_manifest.write_text(
+            json.dumps({"indexed_shards": [{"text_path": str(mixed_out), "index_path": str(mixed_idx)}]}, indent=2) + "\n",
+            encoding="utf-8",
+        )
+        print(f"  [CLKT-INDEX] wrote {idx_manifest}", flush=True)
 
     print(f"\n=== 128K LONG-CONTEXT CORPUS COMPLETE in {time.time() - t0:.1f}s ===", flush=True)
     print(f"  Total size: {grand_bytes/MB:.2f} MiB ({grand_bytes/1024**3:.2f} GiB) | {grand_docs:,} coherent 64K-128K documents", flush=True)

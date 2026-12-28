@@ -270,6 +270,7 @@ case "$MODE" in
             --curriculum "$CLKT_CURRIC"
             --optimizer muon
             --lr_schedule wsd
+            --seed "${SEED:-42}"
             --batch_size "$BATCH_SIZE"
             --global_batch_tokens 262144
             --grad_ckpt auto

@@ -150,15 +150,51 @@ def decide_scale_gate(
     gain_pts = (100.0 * delta_combined) if (delta_combined is not None and delta_combined > 0) else 0.0
     cost_per_pt = round(extra_cost / gain_pts, 4) if gain_pts > 0 else None
 
-    # Decision tree (P5.07 strict order!)
+    # Decision tree (BUG-13 / P5.07 strict order — NEVER assume missing audit proof is True!)
+    def _extract_audit_state(run: dict[str, Any]) -> tuple[Optional[bool], str]:
+        """Return (True=verified pass, False=explicit failure, None=missing evidence)."""
+        if "leakage_audit_report" in run and run["leakage_audit_report"]:
+            from audit_crosslingual_leakage import verify_audit_report_freshness
+            ok, errs = verify_audit_report_freshness(Path(run["leakage_audit_report"]), base_dir=ROOT)
+            if ok:
+                return True, "verified_report"
+            # Distinguish missing/stale proof vs confirmed leak
+            if any(e.startswith(("confirmed_leaks:", "open_quarantine:", "audit_not_passed:")) for e in errs):
+                return False, "; ".join(errs)
+            return None, "; ".join(errs)
+        if "leakage_audit_passed" not in run or run["leakage_audit_passed"] is None:
+            return None, "missing_leakage_audit_proof"
+        return (bool(run["leakage_audit_passed"]), "explicit_flag")
+
+    base_audit, base_audit_note = _extract_audit_state(baseline)
+    cand_audit, cand_audit_note = _extract_audit_state(candidate)
+
+    base_unseen_rate = baseline.get("unseen_guess_rate")
+    cand_unseen_rate = candidate.get("unseen_guess_rate")
     unseen_leaked = (
         bool(candidate.get("unseen_leaked", False))
         or bool(baseline.get("unseen_leaked", False))
-        or (candidate.get("unseen_guess_rate") is not None and float(candidate["unseen_guess_rate"]) > max_unseen_guess_rate)
-        or (baseline.get("unseen_guess_rate") is not None and float(baseline["unseen_guess_rate"]) > max_unseen_guess_rate)
+        or (cand_unseen_rate is not None and float(cand_unseen_rate) > max_unseen_guess_rate)
+        or (base_unseen_rate is not None and float(base_unseen_rate) > max_unseen_guess_rate)
     )
-    audit_failed = (not candidate.get("leakage_audit_passed", True)) or (not baseline.get("leakage_audit_passed", True))
-    control_ok = bool(baseline.get("control_beats_unpaired", True))
+    audit_failed = (base_audit is False) or (cand_audit is False)
+
+    missing_evidence: list[str] = []
+    if base_audit is None:
+        missing_evidence.append(f"baseline_audit_missing({base_audit_note})")
+    if cand_audit is None:
+        missing_evidence.append(f"candidate_audit_missing({cand_audit_note})")
+    if base_unseen_rate is None and not baseline.get("unseen_leaked", False):
+        missing_evidence.append("baseline_unseen_control_missing")
+    if cand_unseen_rate is None and not candidate.get("unseen_leaked", False):
+        missing_evidence.append("candidate_unseen_control_missing")
+
+    known_by_src_base = {
+        lg: sum(1 for r in b_rows if r.get("src_lang") == lg and r["correct"].get(lg))
+        for lg in LANGS
+    }
+    min_known_base = min(known_by_src_base.values()) if known_by_src_base else 0
+    control_beats = baseline.get("control_beats_unpaired")  # None = missing proof (NOT default True!)
 
     reasons: list[str] = []
     return_phase = None
@@ -170,16 +206,21 @@ def decide_scale_gate(
         if unseen_leaked:
             reasons.append("Negative control (unseen facts) shows leakage above threshold — blocks promotion even if scores rise.")
         if audit_failed:
-            reasons.append("Leakage audit failed.")
-    elif min_known < min_known_per_src:
+            reasons.append(f"Leakage audit explicitly failed (base={base_audit_note}, cand={cand_audit_note}).")
+    elif missing_evidence:
+        decision = "INCONCLUSIVE"
+        selected = "none"
+        return_phase = "P1"
+        reasons.append(f"Required audit/unseen evidence missing: {', '.join(missing_evidence)}.")
+    elif min_known < min_known_per_src or min_known_base < min_known_per_src:
         decision = "INCONCLUSIVE"
         selected = "none"
         return_phase = "P1/P4"
         reasons.append(
-            f"Minimum known source facts per language is {min_known} (< required {min_known_per_src}); "
-            "increase source fact coverage before deciding."
+            f"Insufficient known source facts per language (base min={min_known_base}, cand min={min_known}, "
+            f"required={min_known_per_src}); increase source fact coverage before deciding."
         )
-    elif not control_ok:
+    elif control_beats is False:
         decision = "HOLD"
         selected = "none"
         return_phase = "P1-P3"
@@ -188,16 +229,24 @@ def decide_scale_gate(
         decision = "GO"
         selected = candidate.get("label") or candidate.get("run_id") or "candidate_10pct"
         reasons.append(
-            f"Candidate beats control with 95% CI lower bound {ci_comb[0]:+.4f} > 0, "
+            f"Candidate beats control with verified audit proofs, 95% CI lower bound {ci_comb[0]:+.4f} > 0, "
             f"transfer delta {100*delta_transfer:+.2f}pp, mono reg {mono_reg_pp:.2f}pp <= {max_regression_pp}pp."
         )
-    else:
-        # Candidate 10% did not beat control 5% -> select 5% control ONLY if control quality checks pass
+    elif control_beats is True:
+        # Candidate 10% did not beat control 5% -> retain 5% ONLY when control's own unpaired-beat proof is present & True!
         decision = "GO"
         selected = baseline.get("label") or baseline.get("run_id") or "control_5pct"
         reasons.append(
             "Candidate did not statistically outperform control without exceeding regression tolerance; "
-            f"retaining control '{selected}' (control quality checks passed)."
+            f"retaining verified control '{selected}' (audit, unseen, and paired>unpaired checks all passed)."
+        )
+    else:
+        decision = "INCONCLUSIVE"
+        selected = "none"
+        return_phase = "P4"
+        reasons.append(
+            "Candidate did not beat control AND control_beats_unpaired proof is missing; "
+            "cannot issue GO for control without paired-vs-unpaired evidence."
         )
 
     return {

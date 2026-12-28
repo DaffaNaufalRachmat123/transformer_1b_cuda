@@ -38,10 +38,54 @@ from llm_data_pipeline.common.clkt_schema import (  # noqa: E402
     LANGS,
     NON_EN_20_DIRECTIONS,
     SCHEMA_VERSION,
+    file_sha256,
+    stable_sha256,
 )
 from audit_crosslingual_leakage import normalize_for_audit  # noqa: E402
 import eval_facts  # noqa: E402
 import eval_ntp_phase  # noqa: E402
+
+
+def compute_eval_cache_key(
+    checkpoint: str,
+    probes: list[dict[str, Any]],
+    vocab_dir: str,
+    config_path: str,
+    prompt_mode: str,
+    prompt_version: str,
+    max_tokens: int,
+    decoding: Optional[dict[str, Any]] = None,
+    checkpoint_hash_override: Optional[str] = None,
+) -> str:
+    """BUG-03: Full content-bound cache key preventing cross-checkpoint/config cache contamination."""
+    def _hash_or_label(p_str: str) -> str:
+        if not p_str:
+            return "none"
+        pp = Path(p_str)
+        if not pp.is_absolute():
+            cand = ROOT / pp
+            if cand.exists():
+                pp = cand
+        if pp.is_file():
+            return f"sha256:{file_sha256(pp)}"
+        return f"path:{p_str}"
+
+    vdir = Path(vocab_dir)
+    if not vdir.is_absolute() and (ROOT / vdir).exists():
+        vdir = ROOT / vdir
+    payload = {
+        "schema_version": SCHEMA_VERSION,
+        "checkpoint": (f"sha256:{checkpoint_hash_override}" if checkpoint_hash_override else _hash_or_label(checkpoint)),
+        "probes_sha256": stable_sha256(probes),
+        "vocab_sha256": file_sha256(vdir / "vocab.txt") if (vdir / "vocab.txt").is_file() else f"path:{vocab_dir}",
+        "merges_sha256": file_sha256(vdir / "merges.txt") if (vdir / "merges.txt").is_file() else None,
+        "config_sha256": _hash_or_label(config_path),
+        "prompt_mode": prompt_mode,
+        "prompt_version": prompt_version,
+        "max_tokens": int(max_tokens),
+        "decoding": decoding or {"temperature": 0.0, "top_p": 1.0, "rep_penalty": 1.1},
+    }
+    return stable_sha256(payload)[:32]
 
 _EN_STOP = frozenset(("the", "is", "was", "in", "of", "by", "at", "to", "a", "an", "year", "length", "city"))
 _ID_STOP = frozenset(("yang", "di", "pada", "tahun", "adalah", "oleh", "dari", "dengan", "kota", "panjang"))
@@ -171,11 +215,24 @@ def run_probe(
     max_tokens: int = 48,
     timeout: int = 120,
     resume: bool = True,
+    checkpoint_hash_override: Optional[str] = None,
 ) -> list[dict[str, Any]]:
-    """Run closed-book single-shot queries (6 per fact), preserving timeouts and supporting clean resume."""
+    """Run closed-book single-shot queries (6 per fact), preserving timeouts and supporting safe content-keyed resume."""
     out_predictions.parent.mkdir(parents=True, exist_ok=True)
 
-    # Load existing successful rows on resume (retry timeouts/errors without duplicating ok rows)
+    # BUG-03: Cache key binds checkpoint content hash + probes + tokenizer + config + prompt + decoding
+    eval_cache_key = compute_eval_cache_key(
+        checkpoint=checkpoint,
+        probes=probes,
+        vocab_dir=vocab_dir,
+        config_path=config_path,
+        prompt_mode=prompt_mode,
+        prompt_version=prompt_version,
+        max_tokens=max_tokens,
+        checkpoint_hash_override=checkpoint_hash_override,
+    )
+
+    # Load existing successful rows ONLY when eval_cache_key matches identically (reject legacy/stale cache!)
     existing_ok: dict[tuple[str, str], dict[str, Any]] = {}
     if resume and out_predictions.is_file():
         for ln in out_predictions.read_text(encoding="utf-8").splitlines():
@@ -183,6 +240,8 @@ def run_probe(
             if not ln:
                 continue
             row = json.loads(ln)
+            if row.get("eval_cache_key") != eval_cache_key:
+                continue
             key = (row["fact_id"], row["tgt_lang"])
             if row.get("status") == "ok":
                 existing_ok[key] = row
@@ -230,6 +289,7 @@ def run_probe(
 
             rec = {
                 "schema_version": SCHEMA_VERSION,
+                "eval_cache_key": eval_cache_key,
                 "fact_id": fid,
                 "group_id": probe.get("group_id", fid),
                 "domain": probe.get("domain", "general"),
@@ -413,14 +473,49 @@ def compare_on_shared_known(
     }
 
 
+def classify_eval_gate(
+    predictions: list[dict[str, Any]],
+    summary: dict[str, Any],
+    unseen_preds: Optional[list[dict[str, Any]]] = None,
+    unseen_summary: Optional[dict[str, Any]] = None,
+    max_unseen_guess_rate: float = 0.05,
+) -> tuple[str, int, dict[str, Any]]:
+    """BUG-02: Separate technical failure (incomplete=2), no-denominator (inconclusive=3),
+    unseen leak (failed=1), and clean valid measurement (passed=0)."""
+    all_preds = list(predictions) + (list(unseen_preds) if unseen_preds else [])
+    total_q = len(all_preds)
+    err_q = sum(1 for p in all_preds if p.get("status") == "error")
+    to_q = sum(1 for p in all_preds if p.get("status") == "timeout")
+    ok_q = sum(1 for p in all_preds if p.get("status") == "ok")
+    empty_q = sum(1 for p in all_preds if p.get("status") == "ok" and not str(p.get("raw_output", "")).strip())
+
+    health = {
+        "total_queries": total_q,
+        "ok_queries": ok_q,
+        "error_queries": err_q,
+        "timeout_queries": to_q,
+        "empty_output_queries": empty_q,
+    }
+    if total_q == 0 or err_q > 0 or to_q > 0 or (ok_q > 0 and empty_q == ok_q):
+        return "incomplete", 2, health
+    if unseen_summary is not None and unseen_summary.get("guess_rate") is not None:
+        if float(unseen_summary["guess_rate"]) > max_unseen_guess_rate:
+            return "failed", 1, health
+    if int(summary.get("valid_directions_of_30", 0)) == 0:
+        return "inconclusive", 3, health
+    return "passed", 0, health
+
+
 def write_report(
     out_dir: Path,
     fact_rows: list[dict[str, Any]],
     unseen_rows: Optional[list[dict[str, Any]]] = None,
     meta: Optional[dict[str, Any]] = None,
     n_boot: int = 500,
+    predictions: Optional[list[dict[str, Any]]] = None,
+    unseen_predictions: Optional[list[dict[str, Any]]] = None,
 ) -> dict[str, Any]:
-    """Emit matrix.csv, summary.json, and report.md."""
+    """Emit matrix.csv, summary.json, and report.md with explicit technical health & gate_status."""
     out_dir.mkdir(parents=True, exist_ok=True)
     mat = transfer_matrix(fact_rows)
     assert len(mat) == 30, f"expected 30 directions, got {len(mat)}"
@@ -445,6 +540,29 @@ def write_report(
             "guess_rate": (hits / total_q) if total_q else None,
         }
 
+    # Technical health + gate status (BUG-02)
+    if predictions is not None:
+        gate_status, gate_exit_code, health = classify_eval_gate(
+            predictions, summary, unseen_preds=unseen_predictions, unseen_summary=unseen_summary
+        )
+    else:
+        total_err = sum(
+            1 for r in fact_rows for lg in LANGS if (r.get("status") or {}).get(lg, "ok") != "ok"
+        )
+        health = {
+            "total_queries": len(fact_rows) * len(LANGS),
+            "ok_queries": len(fact_rows) * len(LANGS) - total_err,
+            "error_queries": total_err,
+            "timeout_queries": 0,
+            "empty_output_queries": 0,
+        }
+        if total_err > 0 or len(fact_rows) == 0:
+            gate_status, gate_exit_code = "incomplete", 2
+        elif int(summary.get("valid_directions_of_30", 0)) == 0:
+            gate_status, gate_exit_code = "inconclusive", 3
+        else:
+            gate_status, gate_exit_code = "passed", 0
+
     # Write matrix.csv (exact 30 rows)
     csv_path = out_dir / "matrix.csv"
     with csv_path.open("w", encoding="utf-8", newline="") as cfh:
@@ -463,6 +581,9 @@ def write_report(
 
     full_summary = {
         "schema_version": SCHEMA_VERSION,
+        "gate_status": gate_status,
+        "gate_exit_code": gate_exit_code,
+        "health": health,
         "meta": meta or {},
         "overall": summary,
         "bootstrap": boot,
@@ -479,8 +600,9 @@ def write_report(
         return "N/A" if v is None else f"{100.0 * v:.1f}%"
 
     md = [
-        "# Cross-Lingual Knowledge Transfer — Closed-Book Report",
+        f"# Cross-Lingual Knowledge Transfer — Closed-Book Report (`{gate_status.upper()}`)",
         "",
+        f"- **Gate Status:** `{gate_status}` (exit={gate_exit_code}) | Health: ok={health['ok_queries']}/{health['total_queries']} errors={health['error_queries']} timeouts={health['timeout_queries']} empty={health['empty_output_queries']}",
         f"- **Valid Directions:** {summary['valid_directions_of_30']}/30 (non-EN: {summary['valid_non_en_of_20']}/20)",
         f"- **Macro Transfer (30-dir):** {_pct(summary['macro_transfer_30'])} (95% CI: {boot['macro_transfer_30_ci95']})",
         f"- **Macro Transfer (20 non-EN):** {_pct(summary['macro_transfer_non_en_20'])} (95% CI: {boot['macro_non_en_ci95']})",
@@ -529,6 +651,8 @@ def main() -> int:
     ap.add_argument("--timeout", type=int, default=120)
     ap.add_argument("--no_resume", action="store_true")
     ap.add_argument("--n_boot", type=int, default=500)
+    ap.add_argument("--strict_gate", action="store_true",
+                    help="Return nonzero exit code on incomplete(2)/inconclusive(3)/failed(1) gate status")
     args = ap.parse_args()
 
     def _r(p: str) -> Path:
@@ -553,6 +677,7 @@ def main() -> int:
     fact_rows = collapse_predictions_to_fact_rows(preds)
 
     unseen_rows = None
+    unseen_preds = None
     if args.unseen:
         unseen_probes = _load_jsonl(_r(args.unseen))
         unseen_preds = run_probe(
@@ -582,13 +707,24 @@ def main() -> int:
             "prompt_version": args.prompt_version,
         },
         n_boot=args.n_boot,
+        predictions=preds,
+        unseen_predictions=unseen_preds,
     )
     ov = rep["overall"]
+    gs = rep["gate_status"]
+    g_rc = int(rep["gate_exit_code"])
     print(
-        f"[CLKT-EVAL] valid={ov['valid_directions_of_30']}/30 "
+        f"[CLKT-EVAL] status={gs} valid={ov['valid_directions_of_30']}/30 "
         f"macro30={ov['macro_transfer_30']} non_en={ov['macro_transfer_non_en_20']} "
+        f"errors={rep['health']['error_queries']} timeouts={rep['health']['timeout_queries']} "
         f"out={out_dir}"
     )
+    # BUG-02: Always return nonzero on technical failure (incomplete=2) or leak failure (failed=1);
+    # under --strict_gate also return 3 on inconclusive (zero valid denominators).
+    if g_rc in (1, 2):
+        return g_rc
+    if args.strict_gate and g_rc != 0:
+        return g_rc
     return 0
 
 

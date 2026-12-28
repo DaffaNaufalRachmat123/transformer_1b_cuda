@@ -100,16 +100,112 @@ static bool clkt_json_get_u64(const std::string& line, const std::string& key, u
     return true;
 }
 
+// Portable zero-dependency FIPS 180-4 SHA-256 for BUG-05 / BUG-10 verification
+static std::string clkt_sha256_hex(const uint8_t* data, size_t len) {
+    static constexpr uint32_t K[64] = {
+        0x428a2f98u,0x71374491u,0xb5c0fbcfu,0xe9b5dba5u,0x3956c25bu,0x59f111f1u,0x923f82a4u,0xab1c5ed5u,
+        0xd807aa98u,0x12835b01u,0x243185beu,0x550c7dc3u,0x72be5d74u,0x80deb1feu,0x9bdc06a7u,0xc19bf174u,
+        0xe49b69c1u,0xefbe4786u,0x0fc19dc6u,0x240ca1ccu,0x2de92c6fu,0x4a7484aau,0x5cb0a9dcu,0x76f988dau,
+        0x983e5152u,0xa831c66du,0xb00327c8u,0xbf597fc7u,0xc6e00bf3u,0xd5a79147u,0x06ca6351u,0x14292967u,
+        0x27b70a85u,0x2e1b2138u,0x4d2c6dfcu,0x53380d13u,0x650a7354u,0x766a0abbu,0x81c2c92eu,0x92722c85u,
+        0xa2bfe8a1u,0xa81a664bu,0xc24b8b70u,0xc76c51a3u,0xd192e819u,0xd6990624u,0xf40e3585u,0x106aa070u,
+        0x19a4c116u,0x1e376c08u,0x2748774cu,0x34b0bcb5u,0x391c0cb3u,0x4ed8aa4au,0x5b9cca4fu,0x682e6ff3u,
+        0x748f82eeu,0x78a5636fu,0x84c87814u,0x8cc70208u,0x90befffau,0xa4506cebu,0xbef9a3f7u,0xc67178f2u
+    };
+    uint32_t h[8] = {
+        0x6a09e667u, 0xbb67ae85u, 0x3c6ef372u, 0xa54ff53au,
+        0x510e527fu, 0x9b05688cu, 0x1f83d9abu, 0x5be0cd19u
+    };
+    auto rotr = [](uint32_t x, uint32_t n) -> uint32_t { return (x >> n) | (x << (32u - n)); };
+    auto compress = [&](const uint8_t blk[64]) {
+        uint32_t w[64];
+        for (int i = 0; i < 16; ++i) {
+            w[i] = ((uint32_t)blk[i*4] << 24) | ((uint32_t)blk[i*4+1] << 16)
+                 | ((uint32_t)blk[i*4+2] << 8) | (uint32_t)blk[i*4+3];
+        }
+        for (int i = 16; i < 64; ++i) {
+            uint32_t s0 = rotr(w[i-15], 7) ^ rotr(w[i-15], 18) ^ (w[i-15] >> 3);
+            uint32_t s1 = rotr(w[i-2], 17) ^ rotr(w[i-2], 19) ^ (w[i-2] >> 10);
+            w[i] = w[i-16] + s0 + w[i-7] + s1;
+        }
+        uint32_t a=h[0], b=h[1], c=h[2], d=h[3], e=h[4], f=h[5], g=h[6], hh=h[7];
+        for (int i = 0; i < 64; ++i) {
+            uint32_t S1 = rotr(e, 6) ^ rotr(e, 11) ^ rotr(e, 25);
+            uint32_t ch = (e & f) ^ ((~e) & g);
+            uint32_t t1 = hh + S1 + ch + K[i] + w[i];
+            uint32_t S0 = rotr(a, 2) ^ rotr(a, 13) ^ rotr(a, 22);
+            uint32_t maj = (a & b) ^ (a & c) ^ (b & c);
+            uint32_t t2 = S0 + maj;
+            hh = g; g = f; f = e; e = d + t1;
+            d = c; c = b; b = a; a = t1 + t2;
+        }
+        h[0]+=a; h[1]+=b; h[2]+=c; h[3]+=d; h[4]+=e; h[5]+=f; h[6]+=g; h[7]+=hh;
+    };
+
+    size_t pos = 0;
+    while (pos + 64 <= len) { compress(data + pos); pos += 64; }
+    uint8_t tail[128] = {0};
+    size_t rem = len - pos;
+    if (rem > 0) std::memcpy(tail, data + pos, rem);
+    tail[rem] = 0x80u;
+    size_t total_tail = (rem < 56) ? 64 : 128;
+    uint64_t bit_len = (uint64_t)len * 8ULL;
+    for (int i = 0; i < 8; ++i) tail[total_tail - 1 - i] = (uint8_t)((bit_len >> (i * 8)) & 0xFFu);
+    compress(tail);
+    if (total_tail == 128) compress(tail + 64);
+
+    static const char* kHex = "0123456789abcdef";
+    std::string out;
+    out.reserve(64);
+    for (int i = 0; i < 8; ++i) {
+        for (int s = 28; s >= 0; s -= 4) out.push_back(kHex[(h[i] >> s) & 0xFu]);
+    }
+    return out;
+}
+
+static std::string clkt_sha256_str(const std::string& s) {
+    return clkt_sha256_hex(reinterpret_cast<const uint8_t*>(s.data()), s.size());
+}
+
+static bool clkt_json_get_bool(const std::string& text, const std::string& key, bool& out) {
+    std::string pat = "\"" + key + "\":";
+    size_t p = text.find(pat);
+    if (p == std::string::npos) return false;
+    p += pat.size();
+    while (p < text.size() && (text[p] == ' ' || text[p] == '\t')) ++p;
+    if (text.compare(p, 4, "true") == 0)  { out = true;  return true; }
+    if (text.compare(p, 5, "false") == 0) { out = false; return true; }
+    return false;
+}
+
 bool PretrainDataset::load_clkt_manifest_indexes() {
-    std::ifstream mf(cfg_.manifest_path);
+    std::ifstream mf(cfg_.manifest_path, std::ios::binary);
     if (!mf) {
         std::cerr << "[Dataset][CLKT] Cannot open manifest: " << cfg_.manifest_path << "\n";
         return false;
     }
     std::string content((std::istreambuf_iterator<char>(mf)), std::istreambuf_iterator<char>());
+    clkt_manifest_sha256_ = clkt_sha256_str(content);
+
+    // BUG-04 / BUG-08: Parse manifest paired_required, alignment_pct, max_group_repeats, total_tokens
+    bool paired_req = true;
+    (void)clkt_json_get_bool(content, "paired_required", paired_req);
+    clkt_paired_required_ = paired_req;
+
+    uint64_t align_pct = 0;
+    if (clkt_json_get_u64(content, "alignment_pct", align_pct) && align_pct <= 50) {
+        clkt_alignment_weight_override_ = (float)align_pct / 100.0f;
+    }
+    uint64_t max_rep = 0;
+    if (clkt_json_get_u64(content, "max_group_repeats", max_rep) && max_rep > 0) {
+        cfg_.clkt_max_group_repeats = (uint32_t)max_rep;
+    }
+    (void)clkt_json_get_u64(content, "total_tokens", clkt_total_budget_tokens_);
+
     // Scan manifest for {"text_path": "...", "index_path": "..."} entries in indexed_shards array.
-    // Every declared indexed shard is validated strictly before prefetch starts (no silent fallback!).
+    // Every declared indexed shard is validated strictly (offsets + SHA-256!) BEFORE prefetch starts.
     size_t pos = 0;
+    size_t shards_loaded = 0;
     while ((pos = content.find("\"text_path\"", pos)) != std::string::npos) {
         size_t obj_start = content.rfind('{', pos);
         size_t obj_end   = content.find('}', pos);
@@ -134,7 +230,8 @@ bool PretrainDataset::load_clkt_manifest_indexes() {
         }
 
         std::ifstream idx_f(ipath);
-        if (!idx_f) return false;
+        std::ifstream txt_f(tpath, std::ios::binary);
+        if (!idx_f || !txt_f) return false;
         std::vector<IndexedRecordEntry> entries;
         std::string ln;
         while (std::getline(idx_f, ln)) {
@@ -155,14 +252,46 @@ bool PretrainDataset::load_clkt_manifest_indexes() {
             e.token_count = (uint32_t)tc;
             if (!ok_off || !ok_len || e.byte_length == 0 || e.byte_offset + e.byte_length > fsize) {
                 std::cerr << "[Dataset][CLKT] Out-of-bounds index record in " << ipath
-                          << " (offset=" << e.byte_offset << " len=" << e.byte_length
-                          << " file_size=" << fsize << ")\n";
+                          << " (record_id=" << e.record_id << " offset=" << e.byte_offset
+                          << " len=" << e.byte_length << " file_size=" << fsize << ")\n";
                 return false;
             }
-            if (e.target_byte_offset > e.byte_length) {
-                std::cerr << "[Dataset][CLKT] Invalid target_byte_offset in " << ipath << "\n";
+            if (e.target_byte_offset >= e.byte_length) {
+                std::cerr << "[Dataset][CLKT] Invalid target_byte_offset in " << ipath
+                          << " (record_id=" << e.record_id << ")\n";
                 return false;
             }
+            // BUG-05: Strict SHA-256 byte-slice verification before ANY batch can be emitted!
+            if (e.checksum.size() != 64) {
+                std::cerr << "[Dataset][CLKT] Missing/invalid 64-hex SHA-256 checksum in " << ipath
+                          << " (record_id=" << e.record_id << ")\n";
+                clkt_checksum_failures_.fetch_add(1, std::memory_order_relaxed);
+                return false;
+            }
+            std::string slice(e.byte_length, '\0');
+            txt_f.seekg(static_cast<std::streamoff>(e.byte_offset));
+            txt_f.read(&slice[0], static_cast<std::streamsize>(e.byte_length));
+            if ((uint64_t)txt_f.gcount() != e.byte_length) {
+                std::cerr << "[Dataset][CLKT] Short read verifying " << tpath
+                          << " record_id=" << e.record_id << "\n";
+                clkt_checksum_failures_.fetch_add(1, std::memory_order_relaxed);
+                return false;
+            }
+            std::string actual_sha = clkt_sha256_str(slice);
+            if (actual_sha != e.checksum) {
+                std::cerr << "[Dataset][CLKT] CHECKSUM MISMATCH in " << tpath
+                          << " record_id=" << e.record_id
+                          << " expected=" << e.checksum << " actual=" << actual_sha << "\n";
+                clkt_checksum_failures_.fetch_add(1, std::memory_order_relaxed);
+                return false;
+            }
+
+            // Register 5D cell quota key (task|src_lang|tgt_lang)
+            std::string ckey = e.task + "|" + e.src_lang + "|" + e.tgt_lang;
+            auto& cell = clkt_cell_quotas_[ckey];
+            cell.task = e.task;
+            cell.src_lang = e.src_lang;
+            cell.tgt_lang = e.tgt_lang;
             entries.push_back(std::move(e));
         }
         if (entries.empty()) {
@@ -196,8 +325,59 @@ bool PretrainDataset::load_clkt_manifest_indexes() {
             cf.index_entries = std::move(entries);
             files_.push_back(std::move(cf));
         }
+        shards_loaded++;
+    }
+
+    // BUG-04: Reject paired manifest with zero indexed shards!
+    if (clkt_paired_required_ && shards_loaded == 0) {
+        std::cerr << "[Dataset][CLKT] Manifest requires paired indexed_shards (paired_required=true) "
+                  << "but zero valid indexed shards were declared in: " << cfg_.manifest_path << "\n";
+        return false;
+    }
+
+    // Initialize equal per-cell alignment non-PAD token targets across populated cells (BUG-08)
+    if (!clkt_cell_quotas_.empty()) {
+        uint64_t align_budget = (clkt_total_budget_tokens_ > 0 && clkt_alignment_weight_override_ > 0.0f)
+            ? (uint64_t)((double)clkt_total_budget_tokens_ * (double)clkt_alignment_weight_override_)
+            : 1'000'000ULL;
+        uint64_t per_cell = std::max<uint64_t>(1ULL, align_budget / (uint64_t)clkt_cell_quotas_.size());
+        for (auto& kv : clkt_cell_quotas_) kv.second.target_tokens = per_cell;
     }
     return true;
+}
+
+void PretrainDataset::reconcile_committed_batch(const ClktBatchMeta& meta, uint64_t non_pad_tokens) {
+    clkt_committed_total_tokens_.fetch_add(non_pad_tokens, std::memory_order_relaxed);
+    std::lock_guard<std::mutex> lock(clkt_quota_mtx_);
+    for (const auto& spans : meta.sample_spans) {
+        for (const auto& sp : spans) {
+            uint64_t span_toks = (sp.end > sp.begin) ? (uint64_t)(sp.end - sp.begin) : 0ULL;
+            clkt_committed_align_tokens_.fetch_add(span_toks, std::memory_order_relaxed);
+            std::string ckey = sp.task + "|" + sp.src_lang + "|" + sp.tgt_lang;
+            auto it = clkt_cell_quotas_.find(ckey);
+            if (it != clkt_cell_quotas_.end()) {
+                it->second.committed_tokens += span_toks;
+            }
+        }
+    }
+}
+
+void PretrainDataset::report_clkt_quotas(std::ostream& os) const {
+    std::lock_guard<std::mutex> lock(clkt_quota_mtx_);
+    uint64_t tot = clkt_committed_total_tokens_.load(std::memory_order_relaxed);
+    uint64_t aln = clkt_committed_align_tokens_.load(std::memory_order_relaxed);
+    os << "[CLKT-QUOTA] total_committed_nonpad=" << tot
+       << " alignment_committed=" << aln
+       << " share=" << (tot > 0 ? (100.0 * (double)aln / (double)tot) : 0.0) << "%"
+       << " target_align_weight=" << (clkt_alignment_weight_override_ * 100.0f) << "%"
+       << " populated_cells=" << clkt_cell_quotas_.size() << "\n";
+    for (const auto& kv : clkt_cell_quotas_) {
+        os << "  cell=" << kv.first
+           << " target=" << kv.second.target_tokens
+           << " delivered=" << kv.second.delivered_tokens
+           << " committed=" << kv.second.committed_tokens
+           << " records=" << kv.second.records_served << "\n";
+    }
 }
 
 void PretrainDataset::transition_phase(uint32_t new_stage, uint32_t new_seq) {
@@ -225,36 +405,49 @@ void PretrainDataset::transition_phase(uint32_t new_stage, uint32_t new_seq) {
     ring_cv_not_full_.notify_all();
 }
 
-bool PretrainDataset::save_sampler_state(const std::string& path, int step, int world_size) {
-    // P4.08: Freeze producer while snapshotting RNG + stage + generation + CLKT counters atomically.
+bool PretrainDataset::save_sampler_state(const std::string& path, int step, int world_size, uint64_t ckpt_gen) {
+    // P4.08 / BUG-10: Freeze producer while snapshotting RNG + stage + generation + quotas + cursors atomically.
     pause_prefetch_.store(true, std::memory_order_release);
     ring_cv_not_full_.notify_all();
     for (int spin = 0; spin < 200 && !prefetch_is_paused_.load(std::memory_order_acquire) && prefetch_thread_.joinable(); ++spin) {
         std::this_thread::sleep_for(std::chrono::milliseconds(1));
     }
     std::string tmp = path + ".tmp";
-    std::ofstream out(tmp);
+    std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
     bool ok = false;
     if (out) {
         std::lock_guard<std::mutex> lock(dist_mtx_);
-        out << "CLKT_SAMPLER_V1\n";
+        std::lock_guard<std::mutex> qlock(clkt_quota_mtx_);
+        out << "CLKT_SAMPLER_V2\n";
         out << "step=" << step << "\n";
+        out << "ckpt_gen=" << ckpt_gen << "\n";
         out << "world_size=" << world_size << "\n";
+        out << "manifest_sha256=" << clkt_manifest_sha256_ << "\n";
         out << "stage_idx=" << stage_idx_ << "\n";
         out << "seq_len=" << seq_len_atomic_.load() << "\n";
         out << "generation=" << generation_.load() << "\n";
+        out << "indexed_cursor=" << indexed_cursor_ << "\n";
         out << "tokens_consumed=" << tokens_consumed_.load() << "\n";
         out << "clkt_consumed=" << clkt_consumed_.load() << "\n";
         out << "clkt_skipped=" << clkt_skipped_.load() << "\n";
         out << "clkt_too_long=" << clkt_too_long_.load() << "\n";
+        out << "clkt_committed_align=" << clkt_committed_align_tokens_.load() << "\n";
+        out << "clkt_committed_total=" << clkt_committed_total_tokens_.load() << "\n";
         out << "initial_fill_done=" << (initial_fill_done_ ? 1 : 0) << "\n";
         out << "admitted_count=" << admitted_count_ << "\n";
-        out << "manifest_path=" << cfg_.manifest_path << "\n";
         std::ostringstream s1, s2;
         s1 << rng_;
         s2 << mix_rng_;
         out << "rng=" << s1.str() << "\n";
         out << "mix_rng=" << s2.str() << "\n";
+        for (const auto& kv : clkt_group_exposures_) {
+            out << "grp=" << kv.first << "\t" << kv.second << "\n";
+        }
+        for (const auto& kv : clkt_cell_quotas_) {
+            out << "cell=" << kv.first << "\t" << kv.second.target_tokens
+                << "\t" << kv.second.delivered_tokens << "\t" << kv.second.committed_tokens
+                << "\t" << kv.second.records_served << "\n";
+        }
         out.flush();
         ok = out.good();
     }
@@ -269,13 +462,20 @@ bool PretrainDataset::save_sampler_state(const std::string& path, int step, int 
     return ok;
 }
 
-bool PretrainDataset::load_sampler_state(const std::string& path, int expected_world_size) {
-    // P4.08: Restore before prefetch (or while paused), rejecting world_size/manifest mismatch.
+bool PretrainDataset::load_sampler_state(const std::string& path, int expected_world_size, int expected_step) {
+    // P4.08 / BUG-10: Restore before prefetch, matching step, world_size, AND manifest content SHA-256!
     std::ifstream in(path);
     if (!in) return false;
     std::string hdr;
-    if (!std::getline(in, hdr) || hdr != "CLKT_SAMPLER_V1") return false;
+    if (!std::getline(in, hdr) || (hdr != "CLKT_SAMPLER_V2" && hdr != "CLKT_SAMPLER_V1")) return false;
+    if (!clkt_manifest_sha256_.empty() && hdr != "CLKT_SAMPLER_V2") {
+        std::cerr << "[Dataset][CLKT] Rejecting legacy sampler state without manifest_sha256\n";
+        return false;
+    }
     std::string ln;
+    bool seen_hash = false;
+    std::lock_guard<std::mutex> qlock(clkt_quota_mtx_);
+    clkt_group_exposures_.clear();
     while (std::getline(in, ln)) {
         size_t eq = ln.find('=');
         if (eq == std::string::npos) continue;
@@ -286,23 +486,49 @@ bool PretrainDataset::load_sampler_state(const std::string& path, int expected_w
                       << " current=" << expected_world_size << "\n";
             return false;
         }
-        if (k == "manifest_path" && !cfg_.manifest_path.empty() && v != cfg_.manifest_path) {
-            std::cerr << "[Dataset][CLKT] Sampler resume manifest mismatch: saved=" << v
-                      << " current=" << cfg_.manifest_path << "\n";
+        if (k == "step" && expected_step >= 0 && std::stoi(v) != expected_step) {
+            std::cerr << "[Dataset][CLKT] Sampler resume step mismatch: saved=" << v
+                      << " model_step=" << expected_step << "\n";
             return false;
         }
-        if (k == "stage_idx") stage_idx_ = (uint32_t)std::stoul(v);
+        if (k == "manifest_sha256") {
+            seen_hash = true;
+            if (!clkt_manifest_sha256_.empty() && v != clkt_manifest_sha256_) {
+                std::cerr << "[Dataset][CLKT] Sampler resume manifest_sha256 mismatch: saved=" << v
+                          << " current=" << clkt_manifest_sha256_ << "\n";
+                return false;
+            }
+        }
+        else if (k == "stage_idx") stage_idx_ = (uint32_t)std::stoul(v);
         else if (k == "seq_len") { cfg_.seq_len = (uint32_t)std::stoul(v); seq_len_atomic_.store(cfg_.seq_len); }
         else if (k == "generation") generation_.store(std::stoull(v));
+        else if (k == "indexed_cursor") indexed_cursor_ = std::stoull(v);
         else if (k == "tokens_consumed") tokens_consumed_.store(std::stoull(v));
         else if (k == "clkt_consumed") clkt_consumed_.store(std::stoull(v));
         else if (k == "clkt_skipped") clkt_skipped_.store(std::stoull(v));
         else if (k == "clkt_too_long") clkt_too_long_.store(std::stoull(v));
+        else if (k == "clkt_committed_align") clkt_committed_align_tokens_.store(std::stoull(v));
+        else if (k == "clkt_committed_total") clkt_committed_total_tokens_.store(std::stoull(v));
         else if (k == "initial_fill_done") initial_fill_done_ = (std::stoi(v) != 0);
         else if (k == "admitted_count") admitted_count_ = (uint32_t)std::stoul(v);
         else if (k == "rng") { std::istringstream ss(v); ss >> rng_; }
         else if (k == "mix_rng") { std::istringstream ss(v); ss >> mix_rng_; }
+        else if (k == "grp") {
+            size_t t = v.find('\t');
+            if (t != std::string::npos) clkt_group_exposures_[v.substr(0, t)] = (uint32_t)std::stoul(v.substr(t + 1));
+        }
+        else if (k == "cell") {
+            std::istringstream cs(v);
+            std::string ckey;
+            uint64_t tgt=0, del=0, com=0, nrec=0;
+            if (std::getline(cs, ckey, '\t') && (cs >> tgt >> del >> com >> nrec)) {
+                auto& cq = clkt_cell_quotas_[ckey];
+                cq.target_tokens = tgt; cq.delivered_tokens = del;
+                cq.committed_tokens = com; cq.records_served = nrec;
+            }
+        }
     }
+    if (!clkt_manifest_sha256_.empty() && !seen_hash) return false;
     return true;
 }
 
@@ -881,15 +1107,33 @@ void PretrainDataset::update_lang_weights() {
         if (f.lang == Language::Code)       has_code = true;
         if (f.lang == Language::Math)       has_math = true;
     }
+    // BUG-08: Separate indexed CLKT alignment shards from non-indexed mixed files and enforce
+    // exact alignment share (e.g. 5% vs 10%) while scaling remaining buckets to (1 - clkt_w).
     const bool has_code_math = has_code && has_math;
     const float clkt_w = clkt_alignment_weight_override_;
+    bool has_indexed = false;
+    for (const auto& f : files_) if (f.is_indexed_pair) { has_indexed = true; break; }
+    float non_indexed_sum = 0.0f;
     for (auto& f : files_) {
-        if (f.is_indexed_pair && clkt_w > 0.0f) {
-            f.weight = clkt_w;
-        } else {
-            f.weight = lang_sample_weight(f.lang, (int)stage_idx_, has_indonesian,
-                                          has_code_math, has_korean,
-                                          has_chinese, has_arabic);
+        if (f.is_indexed_pair) continue;
+        // In CLKT paired mode, ordinary non-indexed mixed/ files must NOT be counted as alignment!
+        if (has_indexed && f.lang == Language::Mixed) {
+            f.weight = 0.0f;
+            continue;
+        }
+        f.weight = lang_sample_weight(f.lang, (int)stage_idx_, has_indonesian,
+                                      has_code_math, has_korean,
+                                      has_chinese, has_arabic);
+        non_indexed_sum += f.weight;
+    }
+    if (has_indexed && clkt_w > 0.0f && clkt_w < 1.0f) {
+        size_t n_idx_files = 0;
+        for (const auto& f : files_) if (f.is_indexed_pair) n_idx_files++;
+        float per_idx_w = clkt_w / (float)std::max<size_t>(1, n_idx_files);
+        float scale_rest = (non_indexed_sum > 0.0f) ? ((1.0f - clkt_w) / non_indexed_sum) : 1.0f;
+        for (auto& f : files_) {
+            if (f.is_indexed_pair) f.weight = per_idx_w;
+            else f.weight *= scale_rest;
         }
     }
 }
@@ -965,13 +1209,42 @@ std::shared_ptr<Shard> PretrainDataset::load_shard() {
         std::vector<PairSpan> spans;
 
         const size_t n_entries = cf.index_entries.size();
-        size_t cursor = (size_t)(rng_() % n_entries);
         size_t attempts = 0;
         const size_t max_attempts = std::max<size_t>(n_entries * 2, (size_t)target_samples * 8);
 
         while (shard->n_samples < target_samples && attempts < max_attempts) {
-            const IndexedRecordEntry& e = cf.index_entries[cursor % n_entries];
-            cursor++;
+            // BUG-08: Quota-aware cell selection (lowest delivered/target fill ratio + group repeat cap!)
+            size_t chosen_idx = n_entries;
+            {
+                std::lock_guard<std::mutex> qlock(clkt_quota_mtx_);
+                double best_ratio = 1e30;
+                for (size_t probe = 0; probe < n_entries; ++probe) {
+                    size_t cand_i = (size_t)((indexed_cursor_ + probe) % n_entries);
+                    const auto& cand = cf.index_entries[cand_i];
+                    if (cfg_.clkt_max_group_repeats > 0 && !cand.group_id.empty()) {
+                        auto git = clkt_group_exposures_.find(cand.group_id);
+                        if (git != clkt_group_exposures_.end() && git->second >= cfg_.clkt_max_group_repeats)
+                            continue;
+                    }
+                    std::string ckey = cand.task + "|" + cand.src_lang + "|" + cand.tgt_lang;
+                    auto cit = clkt_cell_quotas_.find(ckey);
+                    double ratio = 0.0;
+                    if (cit != clkt_cell_quotas_.end() && cit->second.target_tokens > 0) {
+                        ratio = (double)cit->second.delivered_tokens / (double)cit->second.target_tokens;
+                    }
+                    if (ratio < best_ratio) {
+                        best_ratio = ratio;
+                        chosen_idx = cand_i;
+                        if (ratio == 0.0) break;
+                    }
+                }
+                if (chosen_idx == n_entries) {
+                    // All groups hit repeat cap; advance cursor only if uncapped fallback disabled -> stop shard cleanly
+                    break;
+                }
+                indexed_cursor_ = (chosen_idx + 1) % n_entries;
+            }
+            const IndexedRecordEntry& e = cf.index_entries[chosen_idx];
             attempts++;
             if (e.byte_length == 0 || e.byte_offset + e.byte_length > cf.byte_size) continue;
 
@@ -979,6 +1252,13 @@ std::shared_ptr<Shard> PretrainDataset::load_shard() {
             bf.seekg(static_cast<std::streamoff>(e.byte_offset));
             bf.read(&doc[0], static_cast<std::streamsize>(e.byte_length));
             if ((uint64_t)bf.gcount() != e.byte_length) continue;
+
+            // BUG-05: Runtime SHA-256 verification before tokenization
+            if (e.checksum.size() == 64 && clkt_sha256_str(doc) != e.checksum) {
+                clkt_checksum_failures_.fetch_add(1, std::memory_order_relaxed);
+                std::cerr << "[Dataset][CLKT] Runtime checksum mismatch for record_id=" << e.record_id << "\n";
+                continue;
+            }
 
             // Encode intact A->B pair ONCE via callback (no max_doc_bytes split, single BOS/END)
             tokenize_line(doc, ids);
@@ -1023,7 +1303,6 @@ std::shared_ptr<Shard> PretrainDataset::load_shard() {
                 continue;
             }
             if (fit == PairFit::NeedFiller) {
-                // Pad remaining sequence slots with masked PAD to pop cleanly, then retry ONCE
                 uint32_t rem = (uint32_t)(seq_len - packer.buffered());
                 if (rem > 0) packer.feed_filler_pad(rem, cfg_.pad_id);
                 if (packer.pop_sequence(seq.data(), &spans)) {
@@ -1032,12 +1311,21 @@ std::shared_ptr<Shard> PretrainDataset::load_shard() {
                     ++shard->n_samples;
                 }
                 if (shard->n_samples < target_samples) {
-                    PairFit retry = packer.try_feed_pair(ids, span_tpl);
-                    if (retry == PairFit::TooLong) {
+                    fit = packer.try_feed_pair(ids, span_tpl);
+                    if (fit == PairFit::TooLong) {
                         shard->too_long_rejections++;
                         clkt_too_long_.fetch_add(1, std::memory_order_relaxed);
+                        continue;
                     }
                 }
+            }
+            if (fit == PairFit::Added) {
+                std::lock_guard<std::mutex> qlock(clkt_quota_mtx_);
+                if (!e.group_id.empty()) clkt_group_exposures_[e.group_id]++;
+                std::string ckey = e.task + "|" + e.src_lang + "|" + e.tgt_lang;
+                auto& cq = clkt_cell_quotas_[ckey];
+                cq.delivered_tokens += ids.size();
+                cq.records_served++;
             }
             while (packer.has_sequence() && shard->n_samples < target_samples) {
                 packer.pop_sequence(seq.data(), &spans);

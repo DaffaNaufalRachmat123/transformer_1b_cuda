@@ -25,6 +25,9 @@
 #include <string>
 #include <vector>
 #include <csignal>
+#ifndef _WIN32
+#include <sys/wait.h>
+#endif
 #include <random>
 #include <algorithm>
 
@@ -126,70 +129,13 @@ static uint64_t g_clkt_tokens_exposed   = 0; // P3.07/P4.07: non-PAD input token
 static uint64_t g_clkt_tokens_loss      = 0; // P3.07: valid next-token loss targets committed
 static uint64_t g_clkt_pairs_complete   = 0; // P3.07: intact pairs consumed from dataset
 static uint64_t g_clkt_pairs_committed  = 0; // P3.07: intact pairs participating in committed optimizer steps
+static uint64_t g_seed                  = 42; // BUG-09: end-to-end base seed for weights, data, shuffle
+static uint64_t g_ckpt_generation       = 0;  // BUG-10: unified atomic checkpoint generation counter
 
-// P4.07: Unified budget progress (non-PAD exposure tokens when CLKT active, legacy slot counter otherwise)
-static inline uint64_t budget_progress() {
-    return !g_clkt_manifest.empty() ? g_clkt_tokens_exposed : g_tokens_processed;
-}
-
-// P5.01 / P5.02: Phase-end & final CLKT closed-book dev evaluation gate with atomic status file
-// Returns 0 = passed, 1 = failed, 2 = incomplete (missing binary / timeout / error)
-static int run_clkt_eval(const std::string& ckpt_dir,
-                         const std::string& model_path,
-                         const std::string& cfg_path,
-                         int phase_seq, int step, uint64_t progress_tokens,
-                         const std::string& phase_tag) {
-    if (g_clkt_eval_probes.empty()) return 0;
-    const std::string gate_path = ckpt_dir + "/clkt_gate_" + phase_tag + ".txt";
-    const std::string gate_tmp  = gate_path + ".tmp";
-    auto write_gate = [&](const std::string& status, int rc) {
-        std::ofstream gf(gate_tmp, std::ios::binary | std::ios::trunc);
-        if (gf) {
-            gf << "status=" << status << "\n"
-               << "phase_tag=" << phase_tag << "\n"
-               << "phase_seq=" << phase_seq << "\n"
-               << "step=" << step << "\n"
-               << "tokens=" << progress_tokens << "\n"
-               << "model=" << model_path << "\n"
-               << "rc=" << rc << "\n";
-            gf.flush();
-            gf.close();
-            std::error_code ec;
-            fs::rename(gate_tmp, gate_path, ec);
-        }
-    };
-    write_gate("pending", -1);
-    std::string out_dir = g_clkt_eval_out.empty()
-        ? (ckpt_dir + "/clkt_eval_" + phase_tag)
-        : (g_clkt_eval_out + "/" + phase_tag);
-    if (!fs::exists(g_eval_infer_bin)) {
-        fprintf(stderr, "[CLKT-GATE] INCOMPLETE: infer binary missing: %s\n", g_eval_infer_bin.c_str());
-        write_gate("incomplete", 127);
-        return 2;
-    }
-    std::string cmd = "python3 scripts/eval_crosslingual_transfer.py"
-        " --checkpoint " + shell_quote(model_path)
-        + " --probes " + shell_quote(g_clkt_eval_probes)
-        + (g_clkt_eval_unseen.empty() ? "" : (" --unseen " + shell_quote(g_clkt_eval_unseen)))
-        + " --out " + shell_quote(out_dir)
-        + " --infer_bin " + shell_quote(g_eval_infer_bin)
-        + " --config " + shell_quote(cfg_path)
-        + " --vocab " + shell_quote(g_vocab_dir);
-    printf("[CLKT-GATE] Running CLKT dev eval for %s (seq=%d, step=%d)...\n",
-           phase_tag.c_str(), phase_seq, step);
-    fflush(stdout);
-    int rc = system(cmd.c_str());
-    if (rc == 0) {
-        write_gate("passed", 0);
-        printf("[CLKT-GATE] PASSED (%s)\n", phase_tag.c_str());
-        fflush(stdout);
-        return 0;
-    }
-    write_gate("failed", rc);
-    fprintf(stderr, "[CLKT-GATE] FAILED (%s, rc=%d) — blocking promotion to next phase\n",
-            phase_tag.c_str(), rc);
-    fflush(stderr);
-    return 1;
+static inline uint64_t clkt_mix64(uint64_t z) {
+    z = (z ^ (z >> 30)) * 0xbf58476d1ce4e5b9ULL;
+    z = (z ^ (z >> 27)) * 0x94d049bb133111ebULL;
+    return z ^ (z >> 31);
 }
 static bool g_use_fp8               = false; // enable FP8 cuBLASLt GEMM on the 7 hidden linear projections/layer (sm_89+)
 static bool g_fp8_fast_accum        = false; // optional CUBLASLT_MATMUL_DESC_FAST_ACCUM (false = full FP32 accum)
@@ -284,6 +230,101 @@ static std::string shell_quote(const std::string& s) {
     }
     out += "'";
     return out;
+}
+
+// BUG-06 / P4.07: Placed AFTER g_tokens_processed, g_eval_infer_bin, and shell_quote() declarations.
+static inline uint64_t budget_progress() {
+    return !g_clkt_manifest.empty() ? g_clkt_tokens_exposed : g_tokens_processed;
+}
+
+// BUG-06 / BUG-02 / P5.01-P5.02: Phase-end & final CLKT dev evaluation gate with atomic status file.
+// Returns 0 = passed, 1 = failed, 2 = incomplete (missing binary / subprocess error), 3 = inconclusive.
+static int run_clkt_eval(const std::string& ckpt_dir,
+                         const std::string& model_path,
+                         const std::string& cfg_path,
+                         int phase_seq, int step, uint64_t progress_tokens,
+                         const std::string& phase_tag) {
+    if (g_clkt_eval_probes.empty()) return 0;
+    const std::string gate_path = ckpt_dir + "/clkt_gate_" + phase_tag + ".txt";
+    const std::string gate_tmp  = gate_path + ".tmp";
+    auto write_gate = [&](const std::string& status, int rc) {
+        std::ofstream gf(gate_tmp, std::ios::binary | std::ios::trunc);
+        if (gf) {
+            gf << "status=" << status << "\n"
+               << "phase_tag=" << phase_tag << "\n"
+               << "phase_seq=" << phase_seq << "\n"
+               << "step=" << step << "\n"
+               << "tokens=" << progress_tokens << "\n"
+               << "model=" << model_path << "\n"
+               << "rc=" << rc << "\n";
+            gf.flush();
+            gf.close();
+            std::error_code ec;
+            fs::rename(gate_tmp, gate_path, ec);
+        }
+    };
+    write_gate("pending", -1);
+    std::string out_dir = g_clkt_eval_out.empty()
+        ? (ckpt_dir + "/clkt_eval_" + phase_tag)
+        : (g_clkt_eval_out + "/" + phase_tag);
+    if (!fs::exists(g_eval_infer_bin)) {
+        fprintf(stderr, "[CLKT-GATE] INCOMPLETE: infer binary missing: %s\n", g_eval_infer_bin.c_str());
+        write_gate("incomplete", 127);
+        return 2;
+    }
+    std::string cmd = "python3 scripts/eval_crosslingual_transfer.py"
+        " --checkpoint " + shell_quote(model_path)
+        + " --probes " + shell_quote(g_clkt_eval_probes)
+        + (g_clkt_eval_unseen.empty() ? "" : (" --unseen " + shell_quote(g_clkt_eval_unseen)))
+        + " --out " + shell_quote(out_dir)
+        + " --infer_bin " + shell_quote(g_eval_infer_bin)
+        + " --config " + shell_quote(cfg_path)
+        + " --vocab " + shell_quote(g_vocab_dir)
+        + " --strict_gate";
+    printf("[CLKT-GATE] Running CLKT dev eval for %s (seq=%d, step=%d)...\n",
+           phase_tag.c_str(), phase_seq, step);
+    fflush(stdout);
+    int raw_rc = system(cmd.c_str());
+    int rc = raw_rc;
+#ifndef _WIN32
+    if (raw_rc != -1 && WIFEXITED(raw_rc)) rc = WEXITSTATUS(raw_rc);
+#endif
+    // BUG-02: Verify summary.json explicitly certifies gate_status == "passed" (never trust rc==0 blindly)
+    std::string sum_path = out_dir + "/summary.json";
+    bool summary_passed = false;
+    if (rc == 0 && fs::exists(sum_path)) {
+        std::ifstream sf(sum_path);
+        std::string sraw((std::istreambuf_iterator<char>(sf)), std::istreambuf_iterator<char>());
+        if (sraw.find("\"gate_status\":\"passed\"") != std::string::npos ||
+            sraw.find("\"gate_status\": \"passed\"") != std::string::npos) {
+            summary_passed = true;
+        }
+    }
+    if (rc == 0 && summary_passed) {
+        write_gate("passed", 0);
+        printf("[CLKT-GATE] PASSED (%s)\n", phase_tag.c_str());
+        fflush(stdout);
+        return 0;
+    }
+    if (rc == 2 || (rc == 0 && !summary_passed)) {
+        write_gate("incomplete", rc == 0 ? 2 : rc);
+        fprintf(stderr, "[CLKT-GATE] INCOMPLETE (%s, rc=%d) — blocking promotion\n",
+                phase_tag.c_str(), rc);
+        fflush(stderr);
+        return 2;
+    }
+    if (rc == 3) {
+        write_gate("inconclusive", 3);
+        fprintf(stderr, "[CLKT-GATE] INCONCLUSIVE (%s, rc=3) — no valid denominators\n",
+                phase_tag.c_str());
+        fflush(stderr);
+        return 3;
+    }
+    write_gate("failed", rc);
+    fprintf(stderr, "[CLKT-GATE] FAILED (%s, rc=%d) — blocking promotion to next phase\n",
+            phase_tag.c_str(), rc);
+    fflush(stderr);
+    return 1;
 }
 
 // Pure-OS GPU count detection SAFE to call BEFORE fork() (never touches CUDA runtime!).
@@ -994,6 +1035,8 @@ void save_checkpoint(const std::string& dir,
         ss << "clkt_tokens_loss=" << g_clkt_tokens_loss << "\n";
         ss << "clkt_pairs_complete=" << g_clkt_pairs_complete << "\n";
         ss << "clkt_pairs_committed=" << g_clkt_pairs_committed << "\n";
+        ss << "seed=" << g_seed << "\n";
+        ss << "ckpt_gen=" << g_ckpt_generation << "\n";
         if (!g_clkt_manifest.empty()) ss << "clkt_manifest=" << g_clkt_manifest << "\n";
 
         const std::string state_tmp = state_path + ".tmp";
@@ -1075,10 +1118,10 @@ struct RoPETables {
     ~RoPETables() { destroy(); }
 };
 
-// ─── Init model parameters (Xavier/He init) ────────────────────────────────
-std::vector<cuda::CudaTensor> init_params() {
+// ─── Init model parameters (Xavier/He init, BUG-09 deterministic weight_seed) ──
+std::vector<cuda::CudaTensor> init_params(uint32_t weight_seed = 42u) {
     std::vector<cuda::CudaTensor> p;
-    std::mt19937 rng(42);
+    std::mt19937 rng(weight_seed);
     std::normal_distribution<float> norm(0.0f, 1.0f);
 
     auto make_weight = [&](int64_t rows, int64_t cols, float stddev) {
@@ -1231,6 +1274,7 @@ int main(int argc, char** argv) {
         else if (arg == "--clkt_eval_probes" && i+1 < argc) g_clkt_eval_probes = argv[++i];
         else if (arg == "--clkt_eval_unseen" && i+1 < argc) g_clkt_eval_unseen = argv[++i];
         else if (arg == "--clkt_eval_out" && i+1 < argc)    g_clkt_eval_out = argv[++i];
+        else if (arg == "--seed" && i+1 < argc)             g_seed = std::stoull(argv[++i]);
         else if (arg == "--resume")                   g_resume = true;
         else if (arg == "--ddp")                      g_use_ddp = true;
         else if (arg == "--num_gpus" && i+1 < argc)   g_num_gpus = std::stoi(argv[++i]);
@@ -1257,6 +1301,7 @@ int main(int argc, char** argv) {
             printf("  --clkt_eval_probes <path> CLKT dev probes JSONL for phase-end evaluation gate\n");
             printf("  --clkt_eval_unseen <path> CLKT unseen control JSONL for phase-end evaluation gate\n");
             printf("  --clkt_eval_out <dir>     Output root for CLKT phase-end evaluation reports\n");
+            printf("  --seed <N>                Base RNG seed controlling weights, data & shuffle [42]\n");
             printf("  --upload_on_phase_end     Save & synchronously upload ckpt at each context phase end [default: on]\n");
             printf("  --no_upload_on_phase_end  Disable automatic upload at context phase boundaries\n");
             printf("  --vram_probe_on_switch    Probe GPU VRAM before escalating context; stop cleanly if OOM [default: on]\n");
@@ -1459,8 +1504,12 @@ int main(int argc, char** argv) {
                (unsigned long long)h, ids.size());
     }
 
-    // ─── Init model ────────────────────────────────────────────────────────
-    auto params = init_params();
+    // ─── Init model (BUG-09: separated weight RNG stream identical across arms A-D) ─
+    const uint32_t weight_seed = (g_seed == 42ULL)
+        ? 42u
+        : (uint32_t)(clkt_mix64(g_seed ^ 0x1111111111111111ULL) & 0xFFFFFFFFULL);
+    printf("[SEED] base=%llu weight_seed=%u\n", (unsigned long long)g_seed, weight_seed);
+    auto params = init_params(weight_seed);
 
     // Master weights (FP32 for optimizer precision)
     std::vector<cuda::CudaTensor> master_params;
@@ -1672,6 +1721,8 @@ int main(int argc, char** argv) {
                         g_clkt_pairs_complete = parse_ull("clkt_pairs_complete", 20);
                     else if (line.find("clkt_pairs_committed=") == 0)
                         g_clkt_pairs_committed = parse_ull("clkt_pairs_committed", 21);
+                    else if (line.find("ckpt_gen=") == 0)
+                        g_ckpt_generation = parse_ull("ckpt_gen", 9);
                     else if (line.find("extension_anchor=") == 0)
                         g_extension_anchor = parse_ull("extension_anchor", 17);
                     else if (line.find("step=") == 0)
@@ -1884,22 +1935,30 @@ int main(int argc, char** argv) {
     ds_cfg.bos_id = (uint32_t)tok_bos;
     ds_cfg.eos_id = (uint32_t)tok_eos;
     ds_cfg.pad_id = (uint32_t)tok_pad;
-    // Dataset RNG seed advances with BOTH tokens and step so resuming inside
-    // the same 1M-token window still advances to a fresh data stream.
-    ds_cfg.seed = 42ULL + (budget_progress() / 1000000ULL) * 100003ULL
+    // BUG-09: Separated deterministic data stream seed (different from weight_seed, per rank)
+    const uint64_t data_base_seed = (g_seed == 42ULL)
+        ? 42ULL
+        : clkt_mix64(g_seed ^ 0xA5A5A5A55A5A5A5AULL);
+    ds_cfg.seed = data_base_seed + (budget_progress() / 1000000ULL) * 100003ULL
                 + (uint64_t)start_step * 997ULL;
 #ifdef USE_DDP
-    // Each DDP rank reads a different data stream (otherwise both GPUs train on
-    // identical batches, wasting the second GPU).
-    if (g_use_ddp) ds_cfg.seed += (uint64_t)cuda::ddp::rank();
+    if (g_use_ddp) ds_cfg.seed ^= clkt_mix64((uint64_t)(cuda::ddp::rank() + 1) * 0x9E3779B97F4A7C15ULL);
 #endif
     ds_cfg.weighted_sampling = true;
 
-    printf("[DATA] dataset seed=%llu (from tokens=%s)\n",
-           (unsigned long long)ds_cfg.seed, fmt_tok(budget_progress()).c_str());
+    printf("[DATA] dataset seed=%llu (base_seed=%llu, from tokens=%s)\n",
+           (unsigned long long)ds_cfg.seed, (unsigned long long)g_seed, fmt_tok(budget_progress()).c_str());
 
     PretrainDataset dataset(ds_cfg);
-    // P4.08: Restore per-rank CLKT sampler state BEFORE starting prefetch thread!
+    dataset.set_tokenize_fn([&tok](const std::string& text, std::vector<uint32_t>& out) {
+        auto ids = tok.encode(text, true, true);
+        out.assign(ids.begin(), ids.end());
+    });
+    if (!dataset.init()) {
+        fprintf(stderr, "[ERR] Failed to init dataset from %s\n", g_data_dir.c_str());
+        return 1;
+    }
+    // P4.08 / BUG-10: Restore per-rank CLKT sampler state matching start_step, world_size AND manifest SHA-256!
     if (g_resume && !g_clkt_manifest.empty()) {
         int my_rank = 0, my_world = 1;
 #ifdef USE_DDP
@@ -1908,12 +1967,28 @@ int main(int argc, char** argv) {
         std::string commit_marker = g_checkpoint_dir + "/sampler_commit.txt";
         std::string rank_state = g_checkpoint_dir + "/sampler_rank" + std::to_string(my_rank) + ".state";
         if (fs::exists(commit_marker) && fs::exists(rank_state)) {
-            if (!dataset.load_sampler_state(rank_state, my_world)) {
-                fprintf(stderr, "[ERR][CLKT] Failed restoring sampler state %s (world_size/manifest mismatch)\n",
-                        rank_state.c_str());
+            std::ifstream cmf(commit_marker);
+            std::string cln, cm_hash;
+            int cm_step = -1, cm_world = -1;
+            while (std::getline(cmf, cln)) {
+                if (cln.rfind("step=", 0) == 0) cm_step = std::stoi(cln.substr(5));
+                else if (cln.rfind("world_size=", 0) == 0) cm_world = std::stoi(cln.substr(11));
+                else if (cln.rfind("manifest_sha256=", 0) == 0) cm_hash = cln.substr(16);
+            }
+            if (cm_step != start_step || cm_world != my_world ||
+                (!dataset.clkt_manifest_sha256().empty() && cm_hash != dataset.clkt_manifest_sha256())) {
+                fprintf(stderr, "[ERR][CLKT] sampler_commit.txt mismatch (commit step=%d/world=%d vs model step=%d/world=%d or hash mismatch)\n",
+                        cm_step, cm_world, start_step, my_world);
                 return 1;
             }
-            printf("[RESUME][CLKT] Restored rank %d sampler state from %s\n", my_rank, rank_state.c_str());
+            if (!dataset.load_sampler_state(rank_state, my_world, start_step)) {
+                fprintf(stderr, "[ERR][CLKT] Failed restoring sampler state %s\n", rank_state.c_str());
+                return 1;
+            }
+            // Re-sync distribution & flush any prefetched shards generated before load_sampler_state
+            dataset.transition_phase((uint32_t)g_current_phase, (uint32_t)g_max_seq);
+            printf("[RESUME][CLKT] Restored rank %d sampler state at step=%d (hash=%.12s)\n",
+                   my_rank, start_step, dataset.clkt_manifest_sha256().c_str());
         }
     }
     // P5.02: On resume, check for any pending/failed CLKT phase gate before advancing phase!
@@ -1954,14 +2029,6 @@ int main(int argc, char** argv) {
                 }
             }
         }
-    }
-    dataset.set_tokenize_fn([&tok](const std::string& text, std::vector<uint32_t>& out) {
-        auto ids = tok.encode(text, true, true);
-        out.assign(ids.begin(), ids.end());
-    });
-    if (!dataset.init()) {
-        fprintf(stderr, "[ERR] Failed to init dataset from %s\n", g_data_dir.c_str());
-        return 1;
     }
     // next_batch() strides by the dataset's own seq_len while the batch buffer
     // below is sized B*g_max_seq. If they ever diverge the tail of every
@@ -2459,6 +2526,7 @@ int main(int argc, char** argv) {
         uint64_t step_clkt_exposed = 0;
         uint64_t step_clkt_loss = 0;
         uint64_t step_clkt_pairs = 0;
+        ClktBatchMeta step_clkt_meta;
         int actual_micros = 0;
         bool dataset_eof = false;
 
@@ -2476,6 +2544,10 @@ int main(int argc, char** argv) {
             }
             step_clkt_read  += (uint64_t)BS;
             step_clkt_pairs += clkt_meta.pairs_complete;
+            if (want_clkt_meta) {
+                for (const auto& spv : clkt_meta.sample_spans) step_clkt_meta.sample_spans.push_back(spv);
+                step_clkt_meta.pairs_complete += clkt_meta.pairs_complete;
+            }
 
             // Build targets (shift left by 1), intra-document IDs/positions, and mask
             std::vector<int> tokens_cpu(BS), targets_cpu(BS);
@@ -2986,6 +3058,10 @@ int main(int argc, char** argv) {
             g_clkt_tokens_exposed  += d_exp;
             g_clkt_tokens_loss     += d_loss;
             g_clkt_pairs_committed += d_comm;
+            // BUG-08: Reconcile committed 5D per-cell quotas ONLY after unanimous optimizer commit
+            if (!g_clkt_manifest.empty() && !skip_this_step) {
+                dataset.reconcile_committed_batch(step_clkt_meta, step_clkt_exposed);
+            }
         }
         // Legacy slot counter preserved for throughput compatibility
         g_tokens_processed += (uint64_t)actual_micros * (uint64_t)B * (uint64_t)S * (uint64_t)effective_world;
@@ -3067,14 +3143,27 @@ int main(int argc, char** argv) {
         const bool timed_upload = upload_interval_sec > 0 &&
             Clock::now() - last_periodic_upload >= std::chrono::seconds(upload_interval_sec);
         if (should_checkpoint(step) || timed_upload) {
-            // P4.08: Write per-rank CLKT sampler state FIRST, validate all ranks, then publish commit marker on rank 0
+            // BUG-10: Unified atomic checkpoint generation:
+            //   1) Save model + optimizer + train_state.txt on rank 0 first
+            //   2) Save per-rank sampler state (with matching step, ckpt_gen, world_size, manifest_sha256)
+            //   3) Barrier across all ranks -> publish sampler_commit.txt LAST on rank 0!
+            g_ckpt_generation++;
+#ifdef USE_DDP
+            if (!g_use_ddp || cuda::ddp::is_main())
+#endif
+            save_checkpoint(g_checkpoint_dir, params, master_params, adamw_m, adamw_v,
+                           g_tokens_processed, step,
+                           ema_loss, ema_local_min, lr_decay_factor);
+#ifdef USE_DDP
+            if (g_use_ddp) (void)cuda::ddp::allreduce_scalar_max(0.0f); // wait until model ckpt ready
+#endif
             if (!g_clkt_manifest.empty()) {
                 int my_rank = 0;
 #ifdef USE_DDP
                 if (g_use_ddp) my_rank = cuda::ddp::rank();
 #endif
                 std::string rank_state = g_checkpoint_dir + "/sampler_rank" + std::to_string(my_rank) + ".state";
-                bool local_saved = dataset.save_sampler_state(rank_state, step, effective_world);
+                bool local_saved = dataset.save_sampler_state(rank_state, step, effective_world, g_ckpt_generation);
                 bool all_saved = local_saved;
 #ifdef USE_DDP
                 if (g_use_ddp)
@@ -3084,20 +3173,17 @@ int main(int argc, char** argv) {
                     std::string tmp_m = g_checkpoint_dir + "/sampler_commit.txt.tmp";
                     std::ofstream mf(tmp_m, std::ios::binary | std::ios::trunc);
                     if (mf) {
-                        mf << "step=" << step << "\nworld_size=" << effective_world
+                        mf << "step=" << step << "\nckpt_gen=" << g_ckpt_generation
+                           << "\nworld_size=" << effective_world
+                           << "\nmanifest_sha256=" << dataset.clkt_manifest_sha256()
                            << "\nexposed_tokens=" << g_clkt_tokens_exposed << "\n";
+                        mf.flush();
                         mf.close();
                         std::error_code ec;
                         fs::rename(tmp_m, g_checkpoint_dir + "/sampler_commit.txt", ec);
                     }
                 }
             }
-#ifdef USE_DDP
-            if (!g_use_ddp || cuda::ddp::is_main())
-#endif
-            save_checkpoint(g_checkpoint_dir, params, master_params, adamw_m, adamw_v,
-                           g_tokens_processed, step,
-                           ema_loss, ema_local_min, lr_decay_factor);
 
             // ─── UPLOAD TO GOOGLE DRIVE (hard-link snapshot prevents overwrite race) ──
             if (!g_stop_requested && !guard_stopping() &&
@@ -3143,6 +3229,7 @@ int main(int argc, char** argv) {
         g_upload_on_phase_end || g_upload_every > 0 || upload_interval_sec > 0 || !g_upload_script.empty();
 
     // ─── Final 6-lang x multi-domain NTP phase benchmark (e.g. 128K) ──────
+    int final_clkt_rc = 0;
     if (!guard_stopping() && !uploaded_at_phase_stop) {
 #ifdef USE_DDP
         if (!g_use_ddp || cuda::ddp::is_main()) {
@@ -3164,10 +3251,13 @@ int main(int argc, char** argv) {
         fflush(stdout);
         (void)system(ntp_cmd.c_str());
         if (!g_clkt_eval_probes.empty()) {
-            (void)run_clkt_eval(g_checkpoint_dir, final_model, final_cfg,
-                                g_max_seq, step, budget_progress(), "final");
+            final_clkt_rc = run_clkt_eval(g_checkpoint_dir, final_model, final_cfg,
+                                          g_max_seq, step, budget_progress(), "final");
         }
 #ifdef USE_DDP
+        }
+        if (g_use_ddp) {
+            final_clkt_rc = (int)cuda::ddp::allreduce_scalar_max((float)final_clkt_rc);
         }
 #endif
     }
@@ -3208,5 +3298,5 @@ int main(int argc, char** argv) {
 #endif
     cuda::nvml_shutdown();
     cuda::ctx.destroy();
-    return 0;
+    return (final_clkt_rc == 0) ? 0 : final_clkt_rc;
 }

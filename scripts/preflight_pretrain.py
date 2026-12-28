@@ -294,13 +294,19 @@ def main() -> int:
                 clkt_manifest_obj = json.loads(mpath.read_text(encoding="utf-8"))
                 clkt_manifest_hash = file_sha256(mpath)
                 check(isinstance(clkt_manifest_obj, dict), "CLKT manifest is a JSON object")
-                # If manifest specifies leakage audit gate, enforce it (P1.04 hook)
+                # BUG-01: Mandatory fresh, training-eligible leakage audit report in strict CLKT mode
                 audit_report = clkt_manifest_obj.get("leakage_audit_report")
-                if audit_report:
+                if check(bool(audit_report), "CLKT manifest declares mandatory leakage_audit_report"):
+                    from audit_crosslingual_leakage import verify_audit_report_freshness
                     apath = _resolve(audit_report)
-                    if check(apath.is_file(), "CLKT leakage audit report exists", str(apath)):
-                        ares = json.loads(apath.read_text(encoding="utf-8"))
-                        check(ares.get("passed") is True, "CLKT leakage audit passed", str(ares.get("summary", "")))
+                    fresh_ok, fresh_errs = verify_audit_report_freshness(apath, base_dir=ROOT)
+                    check(fresh_ok, "CLKT leakage audit fresh, non-empty, and eligible_for_training",
+                          "; ".join(fresh_errs))
+                # BUG-04: Enforce indexed_shards presence when paired treatment requires them
+                paired_req = clkt_manifest_obj.get("paired_required", True)
+                idx_shards = clkt_manifest_obj.get("indexed_shards") or []
+                if paired_req:
+                    check(len(idx_shards) > 0, "CLKT paired manifest declares >=1 indexed_shards")
             except Exception as e:
                 check(False, "CLKT manifest valid JSON", str(e))
 

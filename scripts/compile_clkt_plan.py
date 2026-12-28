@@ -28,8 +28,77 @@ from llm_data_pipeline.common.clkt_schema import (  # noqa: E402
     LANGS,
     MASTERPLAN_TO_BUDGET_GROUP,
     SCHEMA_VERSION,
+    file_sha256,
     stable_sha256,
 )
+
+
+def _portable_path(p: Path | str) -> str:
+    pp = Path(p)
+    try:
+        rel = pp.resolve().relative_to(ROOT.resolve())
+        return str(rel).replace("\\", "/")
+    except Exception:
+        return str(pp).replace("\\", "/")
+
+
+def validate_indexed_shards(
+    shards: list[dict[str, Any]],
+    base_dir: Optional[Path] = None,
+) -> list[dict[str, Any]]:
+    """BUG-04: Validate indexed shard specs and attach file hashes, record counts, and directions."""
+    validated = []
+    bdir = base_dir or ROOT
+    for item in shards:
+        t_raw = str(item.get("text_path", "")).strip()
+        i_raw = str(item.get("index_path", "")).strip()
+        if not t_raw or not i_raw:
+            raise ValueError(f"indexed_shard missing text_path or index_path: {item}")
+        tp = Path(t_raw) if Path(t_raw).is_absolute() else (bdir / t_raw)
+        ip = Path(i_raw) if Path(i_raw).is_absolute() else (bdir / i_raw)
+        if not tp.is_file():
+            raise FileNotFoundError(f"indexed shard text_path missing: {tp}")
+        if not ip.is_file():
+            raise FileNotFoundError(f"indexed shard index_path missing: {ip}")
+        fsize = tp.stat().st_size
+        if fsize <= 0:
+            raise ValueError(f"indexed shard text_path is empty: {tp}")
+
+        n_recs = 0
+        dirs: dict[str, int] = {}
+        tasks: dict[str, int] = {}
+        for ln in ip.read_text(encoding="utf-8").splitlines():
+            ln = ln.strip()
+            if not ln:
+                continue
+            row = json.loads(ln)
+            off = int(row["byte_offset"])
+            blen = int(row["byte_length"])
+            toff = int(row.get("target_byte_offset", 0))
+            if off < 0 or blen <= 0 or off + blen > fsize:
+                raise ValueError(f"out-of-bounds offset in {ip}: {off}+{blen} > {fsize}")
+            if toff < 0 or toff >= blen:
+                raise ValueError(f"invalid target_byte_offset={toff} for byte_length={blen} in {ip}")
+            if not row.get("record_id") or not row.get("checksum"):
+                raise ValueError(f"missing record_id or checksum in {ip}")
+            n_recs += 1
+            dk = f"{row.get('src_lang','unknown')}->{row.get('tgt_lang','unknown')}"
+            dirs[dk] = dirs.get(dk, 0) + 1
+            tk = str(row.get("task", "parallel"))
+            tasks[tk] = tasks.get(tk, 0) + 1
+        if n_recs == 0:
+            raise ValueError(f"indexed shard index has zero records: {ip}")
+
+        validated.append({
+            "text_path": _portable_path(tp),
+            "index_path": _portable_path(ip),
+            "text_sha256": file_sha256(tp),
+            "index_sha256": file_sha256(ip),
+            "records": n_recs,
+            "by_direction": dict(sorted(dirs.items())),
+            "by_task": dict(sorted(tasks.items())),
+        })
+    return validated
 
 DEFAULT_ROPE_THETAS = [500000, 500000, 750000, 1000000, 2500000, 5000000]
 
@@ -86,13 +155,23 @@ def compile_plan(
     alignment_pct: Optional[int] = None,
     pilot_tokens: Optional[int] = None,
     pilot_seq: int = 4096,
-    indexed_shards: Optional[list[dict[str, str]]] = None,
+    indexed_shards: Optional[list[dict[str, Any]]] = None,
     leakage_audit_report: Optional[str] = None,
     seed: Optional[int] = None,
+    paired_required: Optional[bool] = None,
+    pilot_run: Optional[dict[str, Any]] = None,
+    validate_shards: bool = True,
 ) -> dict[str, Any]:
     validate_plan(cfg)
     apct = int(cfg["alignment_pct"] if alignment_pct is None else alignment_pct)
     eff_seed = int(cfg.get("seed", 42) if seed is None else seed)
+    eff_paired_req = (apct > 0) if paired_required is None else bool(paired_required)
+
+    shards_final = list(indexed_shards or [])
+    if shards_final and validate_shards:
+        shards_final = validate_indexed_shards(shards_final)
+    if eff_paired_req and validate_shards and indexed_shards is not None and len(shards_final) == 0:
+        raise ValueError("paired_required=True but indexed_shards is empty")
 
     # Swap general <-> alignment cleanly (control 5% vs candidate 10% keeps knowledge=45%, code=20%)
     shares = {
@@ -171,9 +250,12 @@ def compile_plan(
         "languages": list(cfg.get("languages") or LANGS),
         "n_directions": len(ALL_30_DIRECTIONS),
         "phases": phase_list,
-        "indexed_shards": indexed_shards or [],
-        "leakage_audit_report": leakage_audit_report,
+        "paired_required": eff_paired_req,
+        "indexed_shards": shards_final,
+        "leakage_audit_report": (_portable_path(leakage_audit_report) if leakage_audit_report else None),
+        "pilot_run": pilot_run,
     }
+    # BUG-07: Compute plan_fingerprint AFTER pilot_run, paired_required, indexed_shards & audit report!
     compiled["plan_fingerprint"] = stable_sha256(compiled)[:24]
     return compiled
 
@@ -185,6 +267,12 @@ def main() -> int:
     ap.add_argument("--alignment_pct", type=int, default=None, help="Override alignment % (e.g. 5 for control, 10 for candidate)")
     ap.add_argument("--pilot_tokens", type=int, default=0, help="If >0, compile single-phase 4K pilot plan with N tokens")
     ap.add_argument("--pilot_seq", type=int, default=4096)
+    ap.add_argument("--indexed_shard", action="append", default=[],
+                    help="Repeatable TEXT_PATH:INDEX_PATH pair for CLKT indexed shards (BUG-04)")
+    ap.add_argument("--indexed_shards_json", default="",
+                    help="Optional JSON file containing list of {text_path, index_path} entries (BUG-04)")
+    ap.add_argument("--unpaired_control", action="store_true",
+                    help="Explicitly mark manifest as unpaired control (paired_required=false)")
     ap.add_argument("--leakage_audit_report", default="", help="Optional path to verified leakage audit JSON")
     ap.add_argument("--seed", type=int, default=None)
     args = ap.parse_args()
@@ -193,14 +281,32 @@ def main() -> int:
         pp = Path(p)
         return pp if pp.is_absolute() else (ROOT / pp)
 
+    shards_in: list[dict[str, Any]] = []
+    if args.indexed_shards_json:
+        raw_s = json.loads(_r(args.indexed_shards_json).read_text(encoding="utf-8"))
+        shards_in.extend(raw_s if isinstance(raw_s, list) else raw_s.get("indexed_shards", []))
+    for spec in args.indexed_shard:
+        # Support Windows drive letters by splitting on last ':' unless two paths separated by '|'
+        if "|" in spec:
+            tp_s, ip_s = spec.split("|", 1)
+        else:
+            # Find separator ':' that is NOT a Windows drive letter (index 1)
+            sep_idx = spec.find(":", 2)
+            if sep_idx < 0:
+                raise ValueError(f"invalid --indexed_shard '{spec}' (expected TEXT_PATH:INDEX_PATH or TEXT_PATH|INDEX_PATH)")
+            tp_s, ip_s = spec[:sep_idx], spec[sep_idx + 1:]
+        shards_in.append({"text_path": tp_s.strip(), "index_path": ip_s.strip()})
+
     cfg = json.loads(_r(args.config).read_text(encoding="utf-8"))
     compiled = compile_plan(
         cfg,
         alignment_pct=args.alignment_pct,
         pilot_tokens=(args.pilot_tokens if args.pilot_tokens > 0 else None),
         pilot_seq=args.pilot_seq,
+        indexed_shards=shards_in if shards_in else None,
         leakage_audit_report=(args.leakage_audit_report or None),
         seed=args.seed,
+        paired_required=(False if args.unpaired_control else None),
     )
     out_p = _r(args.out)
     out_p.parent.mkdir(parents=True, exist_ok=True)

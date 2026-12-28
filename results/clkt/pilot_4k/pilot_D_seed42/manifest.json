@@ -23,7 +23,52 @@
   },
   "budget_unit": "exposure_tokens",
   "curriculum": "4096:100000000@500000",
-  "indexed_shards": [],
+  "indexed_shards": [
+    {
+      "by_direction": {
+        "ar->en": 2,
+        "ar->id": 2,
+        "ar->ja": 2,
+        "ar->ko": 2,
+        "ar->zh": 2,
+        "en->ar": 2,
+        "en->id": 2,
+        "en->ja": 2,
+        "en->ko": 2,
+        "en->zh": 2,
+        "id->ar": 2,
+        "id->en": 2,
+        "id->ja": 2,
+        "id->ko": 2,
+        "id->zh": 2,
+        "ja->ar": 2,
+        "ja->en": 2,
+        "ja->id": 2,
+        "ja->ko": 2,
+        "ja->zh": 2,
+        "ko->ar": 2,
+        "ko->en": 2,
+        "ko->id": 2,
+        "ko->ja": 2,
+        "ko->zh": 2,
+        "zh->ar": 2,
+        "zh->en": 2,
+        "zh->id": 2,
+        "zh->ja": 2,
+        "zh->ko": 2
+      },
+      "by_task": {
+        "anchor": 15,
+        "comparable": 15,
+        "parallel": 30
+      },
+      "index_path": "results/clkt/pilot_4k/pilot_D_seed42/indexes/arm_D_pairs.idx.jsonl",
+      "index_sha256": "d869a54473c849bd7d1e92d127ba3760c31dd92cab193f27d49a5c17f33fb2f0",
+      "records": 60,
+      "text_path": "results/clkt/pilot_4k/pilot_D_seed42/corpus/mixed/arm_D_pairs.txt",
+      "text_sha256": "c2f81efaf0267649537d9fc5043ee7a8a27cf809cc17a30139f6fa50092016fb"
+    }
+  ],
   "languages": [
     "en",
     "ja",
@@ -32,7 +77,7 @@
     "zh",
     "ar"
   ],
-  "leakage_audit_report": null,
+  "leakage_audit_report": "results/clkt/pilot_4k/pilot_D_seed42/leakage_audit.json",
   "lr_schedule": "wsd",
   "masterplan_domain_mapping": {
     "alignment": "alignment",
@@ -64,6 +109,7 @@
   "max_group_repeats": 4,
   "mode": "pilot",
   "n_directions": 30,
+  "paired_required": true,
   "phases": [
     {
       "alignment_subquotas": {
@@ -92,13 +138,16 @@
   "pilot_run": {
     "bos_eos_compensation_tokens": 0,
     "code": "D",
+    "directions_covered": 30,
     "effective_total_tokens": 100000000,
     "label": "paired_rotated_10pct",
+    "n_docs": 60,
+    "n_pairs": 60,
     "nominal_content_tokens": 100000000,
     "paired": true,
     "rotate_directions": true
   },
-  "plan_fingerprint": "a5c62f6c2801b5b164c8cf01",
+  "plan_fingerprint": "e7aa78b5d6bcd592bcd00dd2",
   "plan_name": "clkt_180b",
   "schema_version": "clkt.v1",
   "seed": 42,

@@ -24,6 +24,7 @@
 #include <random>
 #include <string>
 #include <thread>
+#include <unordered_map>
 #include <vector>
 #include <deque>
 
@@ -234,6 +235,17 @@ struct ClktBatchMeta {
     uint64_t pairs_too_long = 0;
 };
 
+// BUG-08: Per-cell 5D quota tracking (phase, domain, task, src_lang, tgt_lang)
+struct ClktCellQuota {
+    std::string task;
+    std::string src_lang;
+    std::string tgt_lang;
+    uint64_t    target_tokens    = 0;
+    uint64_t    delivered_tokens = 0;
+    uint64_t    committed_tokens = 0;
+    uint64_t    records_served   = 0;
+};
+
 // ---------------------------------------------------------------------------
 // CorpusFile descriptor
 // ---------------------------------------------------------------------------
@@ -369,10 +381,16 @@ public:
     // P4.05: Synchronize phase/quota transition (works even if new_seq == old_seq!)
     void transition_phase(uint32_t new_stage, uint32_t new_seq);
 
-    // P3.07 / P4.04: CLKT counters & quota accounting
-    uint64_t clkt_pairs_too_long() const { return clkt_too_long_.load(std::memory_order_relaxed); }
-    uint64_t clkt_pairs_skipped()  const { return clkt_skipped_.load(std::memory_order_relaxed); }
-    uint64_t clkt_pairs_consumed() const { return clkt_consumed_.load(std::memory_order_relaxed); }
+    // P3.07 / P4.04 / BUG-05 / BUG-08: CLKT counters, checksum failures & 5D quota reconciliation
+    uint64_t clkt_pairs_too_long()      const { return clkt_too_long_.load(std::memory_order_relaxed); }
+    uint64_t clkt_pairs_skipped()       const { return clkt_skipped_.load(std::memory_order_relaxed); }
+    uint64_t clkt_pairs_consumed()      const { return clkt_consumed_.load(std::memory_order_relaxed); }
+    uint64_t clkt_checksum_failures()   const { return clkt_checksum_failures_.load(std::memory_order_relaxed); }
+    uint64_t clkt_committed_align_tok() const { return clkt_committed_align_tokens_.load(std::memory_order_relaxed); }
+    bool     clkt_paired_required()     const { return clkt_paired_required_; }
+    const std::string& clkt_manifest_sha256() const { return clkt_manifest_sha256_; }
+    float    clkt_alignment_weight()    const { return clkt_alignment_weight_override_; }
+
     void     set_clkt_phase_alignment_weight(float w) {
         {
             std::lock_guard<std::mutex> lock(dist_mtx_);
@@ -382,9 +400,13 @@ public:
         rebuild_distribution();
     }
 
-    // P4.08: Per-rank deterministic sampler state snapshot / restore (pauses producer safely)
-    bool save_sampler_state(const std::string& path, int step, int world_size);
-    bool load_sampler_state(const std::string& path, int expected_world_size);
+    // BUG-08: Reconcile actual committed non-PAD tokens & pair spans ONLY after unanimous optimizer commit
+    void reconcile_committed_batch(const ClktBatchMeta& meta, uint64_t non_pad_tokens);
+    void report_clkt_quotas(std::ostream& os = std::cout) const;
+
+    // P4.08 / BUG-10: Per-rank deterministic sampler state snapshot / restore (bound to step + ckpt_gen + manifest SHA-256)
+    bool save_sampler_state(const std::string& path, int step, int world_size, uint64_t ckpt_gen = 0);
+    bool load_sampler_state(const std::string& path, int expected_world_size, int expected_step = -1);
 
     // Unblock any pending next_batch() call immediately (call from signal handler).
     void interrupt() {
@@ -456,7 +478,17 @@ private:
     std::atomic<uint64_t> clkt_too_long_{0};
     std::atomic<uint64_t> clkt_skipped_{0};
     std::atomic<uint64_t> clkt_consumed_{0};
+    std::atomic<uint64_t> clkt_checksum_failures_{0};
+    std::atomic<uint64_t> clkt_committed_align_tokens_{0};
+    std::atomic<uint64_t> clkt_committed_total_tokens_{0};
     float                 clkt_alignment_weight_override_ = -1.0f;
+    bool                  clkt_paired_required_ = false;
+    std::string           clkt_manifest_sha256_;
+    uint64_t              clkt_total_budget_tokens_ = 0;
+    uint64_t              indexed_cursor_ = 0;
+    mutable std::mutex    clkt_quota_mtx_;
+    std::unordered_map<std::string, uint32_t>      clkt_group_exposures_;
+    std::unordered_map<std::string, ClktCellQuota> clkt_cell_quotas_;
     std::vector<CorpusFile> files_;
     uint32_t stage_idx_ = 0;
 

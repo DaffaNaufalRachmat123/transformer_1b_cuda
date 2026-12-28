@@ -1,0 +1,360 @@
+<|lang_en|>
+At standard atmospheric pressure, pure water boils at one hundred degrees Celsius.
+<|endoftext|>
+<|lang_ja|>
+標準大気圧のもとで、純粋な水は摂氏一百度で沸騰します。
+<|endoftext|>
+<|lang_en|>
+At standard atmospheric pressure, pure water boils at one hundred degrees Celsius.
+<|endoftext|>
+<|lang_id|>
+Pada tekanan atmosfer standar, air murni mendidih pada suhu seratus derajat Celsius.
+<|endoftext|>
+<|lang_en|>
+At standard atmospheric pressure, pure water boils at one hundred degrees Celsius.
+<|endoftext|>
+<|lang_ko|>
+표준 대기압에서 순수한 물은 섭씨 백 도에서 끓습니다.
+<|endoftext|>
+<|lang_en|>
+Earth completes one full orbit around the Sun in approximately three hundred sixty-five days.
+<|endoftext|>
+<|lang_id|>
+Bumi menyelesaikan satu orbit penuh mengelilingi Matahari dalam sekitar tiga ratus enam puluh lima hari.
+<|endoftext|>
+<|lang_en|>
+Earth completes one full orbit around the Sun in approximately three hundred sixty-five days.
+<|endoftext|>
+<|lang_ko|>
+지구는 약 삼백육십오 일 동안 태양 주위를 한 바퀴 공전합니다.
+<|endoftext|>
+<|lang_en|>
+Earth completes one full orbit around the Sun in approximately three hundred sixty-five days.
+<|endoftext|>
+[ZH]
+地球大约需要三百六十五天绕太阳公转一周。
+<|endoftext|>
+<|lang_en|>
+Green plants convert sunlight, carbon dioxide, and water into glucose and oxygen.
+<|endoftext|>
+<|lang_ko|>
+녹색 식물은 햇빛, 이산화탄소, 물을 포도당과 산소로 전환합니다.
+<|endoftext|>
+<|lang_en|>
+Green plants convert sunlight, carbon dioxide, and water into glucose and oxygen.
+<|endoftext|>
+[ZH]
+绿色植物将阳光、二氧化碳和水转化为葡萄糖和氧气。
+<|endoftext|>
+<|lang_en|>
+Green plants convert sunlight, carbon dioxide, and water into glucose and oxygen.
+<|endoftext|>
+[AR]
+تحوّل النباتات الخضراء ضوء الشمس وثاني أكسيد الكربون والماء إلى غلوكوز وأكسجين.
+<|endoftext|>
+<|lang_en|>
+Sound waves travel faster through liquid water than through dry air at room temperature.
+<|endoftext|>
+[ZH]
+在室温下，声波在液态水中的传播速度比在干燥空气中更快。
+<|endoftext|>
+<|lang_en|>
+Sound waves travel faster through liquid water than through dry air at room temperature.
+<|endoftext|>
+[AR]
+تنتقل الموجات الصوتية في الماء السائل أسرع مما تنتقل في الهواء الجاف عند درجة حرارة الغرفة.
+<|endoftext|>
+<|lang_en|>
+Sound waves travel faster through liquid water than through dry air at room temperature.
+<|endoftext|>
+<|lang_ja|>
+音波は室温の乾燥空気中よりも液体の水中の方が速く伝わります。
+<|endoftext|>
+<|lang_en|>
+Every integer greater than one can be expressed uniquely as a product of prime numbers.
+<|endoftext|>
+[AR]
+يمكن التعبير عن كل عدد صحيح أكبر من واحد بشكل فريد كحاصل ضرب أعداد أولية.
+<|endoftext|>
+<|lang_en|>
+Every integer greater than one can be expressed uniquely as a product of prime numbers.
+<|endoftext|>
+<|lang_ja|>
+一より大きいすべての整数は素数の積として一意に表すことができます。
+<|endoftext|>
+<|lang_en|>
+Every integer greater than one can be expressed uniquely as a product of prime numbers.
+<|endoftext|>
+<|lang_id|>
+Setiap bilangan bulat lebih besar dari satu dapat dinyatakan secara tunggal sebagai hasil kali bilangan prima.
+<|endoftext|>
+<|lang_en|>
+Binary search halves the sorted interval at every step to achieve logarithmic time complexity.
+<|endoftext|>
+<|lang_ja|>
+二分探索は各ステップで整列済み区間を半分にし、対数時間の計算量を達成します。
+<|endoftext|>
+<|lang_en|>
+Binary search halves the sorted interval at every step to achieve logarithmic time complexity.
+<|endoftext|>
+<|lang_id|>
+Pencarian biner membagi dua interval terurut di setiap langkah untuk mencapai kompleksitas waktu logaritmik.
+<|endoftext|>
+<|lang_en|>
+Binary search halves the sorted interval at every step to achieve logarithmic time complexity.
+<|endoftext|>
+<|lang_ko|>
+이진 탐색은 매 단계마다 정렬된 구간을 절반으로 줄여 로그 시간 복잡도를 달성합니다.
+<|endoftext|>
+<|lang_en|>
+A reliable TCP connection opens with a three-way handshake synchronizing sequence numbers.
+<|endoftext|>
+<|lang_id|>
+Koneksi TCP yang andal dibuka dengan jabat tangan tiga arah yang menyinkronkan nomor urutan.
+<|endoftext|>
+<|lang_en|>
+A reliable TCP connection opens with a three-way handshake synchronizing sequence numbers.
+<|endoftext|>
+<|lang_ko|>
+신뢰성 있는 TCP 연결은 시퀀스 번호를 동기화하는 3방향 핸드셰이크로 시작됩니다.
+<|endoftext|>
+<|lang_en|>
+A reliable TCP connection opens with a three-way handshake synchronizing sequence numbers.
+<|endoftext|>
+[ZH]
+可靠的TCP连接通过同步序列号的三次握手来建立。
+<|endoftext|>
+<|lang_en|>
+Deoxyribonucleic acid forms a double helix held together by complementary hydrogen bonds.
+<|endoftext|>
+<|lang_ko|>
+디옥시리보핵산은 상보적인 수소 결합으로 연결된 이중 나선 구조를 이룹니다.
+<|endoftext|>
+<|lang_en|>
+Deoxyribonucleic acid forms a double helix held together by complementary hydrogen bonds.
+<|endoftext|>
+[ZH]
+脱氧核糖核酸由互补氢键连接形成双螺旋结构。
+<|endoftext|>
+<|lang_en|>
+Deoxyribonucleic acid forms a double helix held together by complementary hydrogen bonds.
+<|endoftext|>
+[AR]
+يشكّل الحمض النووي الريبوزي منقوص الأكسجين لولباً مزدوجاً تتماسك سلسلته بروابط هيدروجينية متكاملة.
+<|endoftext|>
+<|lang_en|>
+Gravitational attraction between two masses decreases inversely with the square of their distance.
+<|endoftext|>
+[ZH]
+两个质量之间的万有引力与它们距离的平方成反比。
+<|endoftext|>
+<|lang_en|>
+Gravitational attraction between two masses decreases inversely with the square of their distance.
+<|endoftext|>
+[AR]
+تقل قوة الجاذبية بين كتلتين تناسباً عكسياً مع مربع المسافة بينهما.
+<|endoftext|>
+<|lang_en|>
+Gravitational attraction between two masses decreases inversely with the square of their distance.
+<|endoftext|>
+<|lang_ja|>
+二つの質量の間に働く万有引力は距離の二乗に反比例して弱くなります。
+<|endoftext|>
+<|lang_en|>
+Hash tables map keys to array buckets to provide constant average-case lookup time.
+<|endoftext|>
+[AR]
+تربط جداول التجزئة المفاتيح بخانات المصفوفة لتوفير زمن بحث ثابت في الحالة المتوسطة.
+<|endoftext|>
+<|lang_en|>
+Hash tables map keys to array buckets to provide constant average-case lookup time.
+<|endoftext|>
+<|lang_ja|>
+ハッシュテーブルはキーを配列バケットに対応付け、平均定数時間の検索を提供します。
+<|endoftext|>
+<|lang_en|>
+Hash tables map keys to array buckets to provide constant average-case lookup time.
+<|endoftext|>
+<|lang_id|>
+Tabel hash memetakan kunci ke ember larik untuk menyediakan waktu pencarian rata-rata konstan.
+<|endoftext|>
+<|lang_en|>
+Oxygen
+<|endoftext|>
+<|lang_ja|>
+酸素
+<|endoftext|>
+<|lang_en|>
+Oxygen
+<|endoftext|>
+<|lang_id|>
+Oksigen
+<|endoftext|>
+<|lang_en|>
+Oxygen
+<|endoftext|>
+<|lang_ko|>
+산소
+<|endoftext|>
+<|lang_en|>
+Carbon
+<|endoftext|>
+<|lang_id|>
+Karbon
+<|endoftext|>
+<|lang_en|>
+Carbon
+<|endoftext|>
+<|lang_ko|>
+탄소
+<|endoftext|>
+<|lang_en|>
+Carbon
+<|endoftext|>
+[ZH]
+碳
+<|endoftext|>
+<|lang_en|>
+Hydrogen
+<|endoftext|>
+<|lang_ko|>
+수소
+<|endoftext|>
+<|lang_en|>
+Hydrogen
+<|endoftext|>
+[ZH]
+氢
+<|endoftext|>
+<|lang_en|>
+Hydrogen
+<|endoftext|>
+[AR]
+هيدروجين
+<|endoftext|>
+<|lang_en|>
+Nitrogen
+<|endoftext|>
+[ZH]
+氮
+<|endoftext|>
+<|lang_en|>
+Nitrogen
+<|endoftext|>
+[AR]
+نيتروجين
+<|endoftext|>
+<|lang_en|>
+Nitrogen
+<|endoftext|>
+<|lang_ja|>
+窒素
+<|endoftext|>
+<|lang_en|>
+Silicon
+<|endoftext|>
+[AR]
+سيليكون
+<|endoftext|>
+<|lang_en|>
+Silicon
+<|endoftext|>
+<|lang_ja|>
+ケイ素
+<|endoftext|>
+<|lang_en|>
+Silicon
+<|endoftext|>
+<|lang_id|>
+Silikon
+<|endoftext|>
+<|lang_en|>
+Ocean currents redistribute thermal energy from equatorial regions toward higher latitudes.
+<|endoftext|>
+<|lang_ja|>
+海流は赤道付近の熱エネルギーを高緯度地域へと再配分する役割を担っています。
+<|endoftext|>
+<|lang_en|>
+Ocean currents redistribute thermal energy from equatorial regions toward higher latitudes.
+<|endoftext|>
+<|lang_id|>
+Arus laut mendistribusikan kembali energi panas dari wilayah khatulistiwa menuju lintang yang lebih tinggi.
+<|endoftext|>
+<|lang_en|>
+Ocean currents redistribute thermal energy from equatorial regions toward higher latitudes.
+<|endoftext|>
+<|lang_ko|>
+해류는 적도 지역의 열에너지를 고위도 지역으로 재분배하는 역할을 합니다.
+<|endoftext|>
+<|lang_en|>
+Biological catalysts lower activation energy so cellular reactions proceed rapidly at mild temperatures.
+<|endoftext|>
+<|lang_id|>
+Katalis biologis menurunkan energi aktivasi sehingga reaksi seluler berlangsung cepat pada suhu sedang.
+<|endoftext|>
+<|lang_en|>
+Biological catalysts lower activation energy so cellular reactions proceed rapidly at mild temperatures.
+<|endoftext|>
+<|lang_ko|>
+생체 촉매는 활성화 에너지를 낮춰 온화한 온도에서도 세포 반응이 빠르게 일어나게 합니다.
+<|endoftext|>
+<|lang_en|>
+Biological catalysts lower activation energy so cellular reactions proceed rapidly at mild temperatures.
+<|endoftext|>
+[ZH]
+生物催化剂降低活化能，使细胞反应在温和温度下迅速进行。
+<|endoftext|>
+<|lang_en|>
+Modern optimizing compilers lower abstract syntax trees into intermediate representations before code generation.
+<|endoftext|>
+<|lang_ko|>
+현대 최적화 컴파일러는 코드 생성 전에 추상 구문 트리를 중간 표현으로 변환합니다.
+<|endoftext|>
+<|lang_en|>
+Modern optimizing compilers lower abstract syntax trees into intermediate representations before code generation.
+<|endoftext|>
+[ZH]
+现代优化编译器在代码生成前将抽象语法树降级为中间表示。
+<|endoftext|>
+<|lang_en|>
+Modern optimizing compilers lower abstract syntax trees into intermediate representations before code generation.
+<|endoftext|>
+[AR]
+تحول المترجمات الحديثة شجرة البنية المجردة إلى تمثيل وسيط قبل توليد الشيفرة الآلية.
+<|endoftext|>
+<|lang_en|>
+Public-key cryptography uses mathematically linked key pairs to verify digital signatures securely.
+<|endoftext|>
+[ZH]
+公钥密码学使用数学关联的密钥对来安全地验证数字签名。
+<|endoftext|>
+<|lang_en|>
+Public-key cryptography uses mathematically linked key pairs to verify digital signatures securely.
+<|endoftext|>
+[AR]
+يستخدم التشفير بالمفتاح العام أزواج مفاتيح مرتبطة رياضياً للتحقق من التوقيعات الرقمية بأمان.
+<|endoftext|>
+<|lang_en|>
+Public-key cryptography uses mathematically linked key pairs to verify digital signatures securely.
+<|endoftext|>
+<|lang_ja|>
+公開鍵暗号は数学的に関連付けられた鍵ペアを用いてデジタル署名を安全に検証します。
+<|endoftext|>
+<|lang_en|>
+Comparative linguistics reconstructs historical relationships among language families through systematic sound correspondences.
+<|endoftext|>
+[AR]
+يعيد علم اللسانيات المقارن بناء العلاقات التاريخية بين الأسر اللغوية عبر التناظرات الصوتية المنتظمة.
+<|endoftext|>
+<|lang_en|>
+Comparative linguistics reconstructs historical relationships among language families through systematic sound correspondences.
+<|endoftext|>
+<|lang_ja|>
+比較言語学は規則的な音韻対応を通じて語族間の歴史的関係を復元します。
+<|endoftext|>
+<|lang_en|>
+Comparative linguistics reconstructs historical relationships among language families through systematic sound correspondences.
+<|endoftext|>
+<|lang_id|>
+Linguistik komparatif merekonstruksi hubungan historis antar rumpun bahasa melalui korespondensi bunyi yang sistematis.
+<|endoftext|>

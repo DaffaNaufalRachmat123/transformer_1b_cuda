@@ -205,6 +205,26 @@ static void print_topk_probs(const std::vector<float>& logits,
     std::cerr << "]\n" << std::flush;
 }
 
+static bool g_strict_context = false;
+
+static bool check_strict_context(size_t prompt_toks, int max_new_tokens, int max_ctx) {
+    const size_t reserve = (max_new_tokens > 0) ? (size_t)max_new_tokens : 0u;
+    const size_t total_needed = prompt_toks + reserve;
+    const bool exceeds_budget = (total_needed > (size_t)max_ctx) || ((int)prompt_toks >= max_ctx);
+    const bool will_truncate = ((int)prompt_toks >= max_ctx);
+    std::cerr << "[infer] prompt_tokens=" << prompt_toks
+              << " max_new_tokens=" << max_new_tokens
+              << " ctx=" << max_ctx
+              << " truncated=" << ((will_truncate && !g_strict_context) ? 1 : 0) << "\n";
+    if (g_strict_context && exceeds_budget) {
+        std::cerr << "[infer] ERROR (--strict_context): prompt (" << prompt_toks
+                  << ") + max_tokens (" << max_new_tokens
+                  << ") = " << total_needed << " exceeds ctx (" << max_ctx << ")\n";
+        return false;
+    }
+    return true;
+}
+
 static void stream_generate(
         Transformer&          model,
         const BPEEncoder&     enc,
@@ -224,24 +244,7 @@ static void stream_generate(
         return;
     }
 
-static bool g_strict_context = false;
-
-static bool check_strict_context(size_t prompt_toks, int max_new_tokens, int max_ctx) {
-    const size_t reserve = (max_new_tokens > 0) ? (size_t)max_new_tokens : 0u;
-    const size_t total_needed = prompt_toks + reserve;
-    const bool would_exceed = (total_needed > (size_t)max_ctx) || ((int)prompt_toks >= max_ctx);
-    std::cerr << "[infer] prompt_tokens=" << prompt_toks
-              << " max_new_tokens=" << max_new_tokens
-              << " ctx=" << max_ctx
-              << " truncated=" << ((would_exceed && !g_strict_context) ? 1 : 0) << "\n";
-    if (g_strict_context && would_exceed) {
-        std::cerr << "[infer] ERROR (--strict_context): prompt (" << prompt_toks
-                  << ") + max_tokens (" << max_new_tokens
-                  << ") = " << total_needed << " exceeds ctx (" << max_ctx << ")\n";
-        return false;
-    }
-    return true;
-}
+    const int max_ctx = (int)model.max_ctx();
     int kv_pos = (keep_kv && io_kv_pos) ? *io_kv_pos : 0;
     if (!keep_kv || kv_pos == 0) {
         model.reset_kv_cache();
@@ -628,6 +631,9 @@ int main(int argc, char** argv) {
             std::cerr << "[infer] Prompt " << ++idx << ": " << line.substr(0, 60)
                       << (line.size() > 60 ? "..." : "") << "\n";
             auto ids = build_prompt_ids(line, true);
+            if (!check_strict_context(ids.size(), gcfg.max_new_tokens, (int)model.max_ctx())) {
+                return 2;
+            }
             stream_generate(model, enc, ids, gcfg, rng, rep_penalty, rep_window, show_probs, show_probs_topk);
         }
         return 0;

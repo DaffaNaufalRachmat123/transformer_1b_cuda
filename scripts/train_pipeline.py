@@ -157,6 +157,9 @@ def build_pretrain_cmd(args, _env):
         cmd += ["--resume"]
     if args.ddp:
         cmd += ["--ddp", "--num_gpus", str(args.num_gpus)]
+    # BUG-09: Forward seed end-to-end to C++/CUDA trainer for weights, data sampling & shuffle!
+    if hasattr(args, "seed") and args.seed is not None:
+        cmd += ["--seed", str(args.seed)]
     if getattr(args, "clkt_manifest", ""):
         cmd += ["--clkt_manifest", args.clkt_manifest]
     if getattr(args, "clkt_eval_probes", ""):
@@ -216,14 +219,6 @@ def build_sft_cmd(args, _env):
         cmd += ["--resume"]
     if args.ddp:
         cmd += ["--ddp", "--num_gpus", str(args.num_gpus)]
-    if getattr(args, "clkt_manifest", ""):
-        cmd += ["--clkt_manifest", args.clkt_manifest]
-    if getattr(args, "clkt_eval_probes", ""):
-        cmd += ["--clkt_eval_probes", args.clkt_eval_probes]
-    if getattr(args, "clkt_eval_unseen", ""):
-        cmd += ["--clkt_eval_unseen", args.clkt_eval_unseen]
-    if getattr(args, "clkt_eval_out", ""):
-        cmd += ["--clkt_eval_out", args.clkt_eval_out]
     return cmd
 
 
@@ -288,14 +283,6 @@ def build_dpo_cmd(args, _env):
         cmd += ["--resume"]
     if args.ddp:
         cmd += ["--ddp", "--num_gpus", str(args.num_gpus)]
-    if getattr(args, "clkt_manifest", ""):
-        cmd += ["--clkt_manifest", args.clkt_manifest]
-    if getattr(args, "clkt_eval_probes", ""):
-        cmd += ["--clkt_eval_probes", args.clkt_eval_probes]
-    if getattr(args, "clkt_eval_unseen", ""):
-        cmd += ["--clkt_eval_unseen", args.clkt_eval_unseen]
-    if getattr(args, "clkt_eval_out", ""):
-        cmd += ["--clkt_eval_out", args.clkt_eval_out]
     return cmd
 
 
@@ -553,18 +540,26 @@ def main():
                 f"curriculum ({mobj['curriculum']})."
             )
             sys.exit(1)
+        # BUG-01: Mandatory training-eligible & hash-fresh leakage audit report in CLKT mode
         audit_report = mobj.get("leakage_audit_report")
-        if audit_report:
-            apath = Path(audit_report)
-            if not apath.is_absolute():
-                apath = Path(work_dir) / apath
-            if not apath.is_file():
-                print(f"[CLKT] ERROR: mandatory leakage audit report missing: {apath}")
-                sys.exit(1)
-            ares = json.loads(apath.read_text(encoding="utf-8"))
-            if ares.get("passed") is not True:
-                print(f"[CLKT] ERROR: leakage audit did not pass: {ares.get('summary')}")
-                sys.exit(1)
+        if not audit_report:
+            print("[CLKT] ERROR: CLKT manifest is missing mandatory 'leakage_audit_report'; refusing to launch.")
+            sys.exit(1)
+        apath = Path(audit_report)
+        if not apath.is_absolute():
+            apath = Path(work_dir) / apath
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        from audit_crosslingual_leakage import verify_audit_report_freshness
+        fresh_ok, fresh_errs = verify_audit_report_freshness(apath, base_dir=Path(work_dir))
+        if not fresh_ok:
+            print(f"[CLKT] ERROR: leakage audit gate blocked launch: {'; '.join(fresh_errs)}")
+            sys.exit(1)
+        # BUG-04: Reject paired manifests with empty indexed_shards unless unpaired control explicitly declared
+        paired_required = mobj.get("paired_required", True)
+        indexed_shards = mobj.get("indexed_shards") or []
+        if paired_required and len(indexed_shards) == 0:
+            print("[CLKT] ERROR: paired CLKT manifest has empty 'indexed_shards'; set paired_required=false only for unpaired control.")
+            sys.exit(1)
 
     for stage in stages:
         if stage == "pretrain":

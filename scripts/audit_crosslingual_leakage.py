@@ -33,10 +33,101 @@ from llm_data_pipeline.common.clkt_schema import (  # noqa: E402
     DOC_SEP,
     LANGS,
     SCHEMA_VERSION,
+    file_sha256,
     normalize_lang,
     normalize_text_nfc,
     stable_sha256,
 )
+
+
+def compute_corpus_hash(corpus_root: Path) -> tuple[str, int]:
+    """Deterministic SHA-256 fingerprint over all .txt/.jsonl files under corpus_root (BUG-01)."""
+    if not corpus_root.exists():
+        return "", 0
+    if corpus_root.is_file():
+        files = [corpus_root]
+        base = corpus_root.parent
+    else:
+        files = sorted(
+            p for p in corpus_root.rglob("*")
+            if p.is_file() and p.suffix.lower() in (".txt", ".jsonl")
+        )
+        base = corpus_root
+    entries = []
+    for fp in files:
+        rel = str(fp.relative_to(base)).replace("\\", "/")
+        entries.append([rel, fp.stat().st_size, file_sha256(fp)])
+    return stable_sha256(entries), len(files)
+
+
+def verify_audit_report_freshness(
+    report_path: Path,
+    base_dir: Optional[Path] = None,
+    expected_corpus: Optional[Path] = None,
+) -> tuple[bool, list[str]]:
+    """Verify a CLKT leakage audit JSON is valid, training-eligible, non-empty, and matches live hashes (BUG-01)."""
+    errs: list[str] = []
+    if not report_path or not report_path.is_file():
+        return False, [f"missing_audit_report:{report_path}"]
+    try:
+        rep = json.loads(report_path.read_text(encoding="utf-8"))
+    except Exception as e:
+        return False, [f"invalid_audit_json:{e}"]
+
+    if rep.get("passed") is not True:
+        errs.append(f"audit_not_passed:{rep.get('summary')}")
+    if rep.get("eligible_for_training") is not True:
+        errs.append("audit_not_eligible_for_training_or_diagnostic_only")
+    summary = rep.get("summary") or {}
+    if int(summary.get("docs_scanned", 0)) <= 0:
+        errs.append("audit_scanned_zero_docs")
+    if int(summary.get("confirmed_leaks", 0)) > 0:
+        errs.append(f"confirmed_leaks:{summary.get('confirmed_leaks')}")
+    if int(summary.get("quarantined_candidates", 0)) > 0:
+        errs.append(f"open_quarantine:{summary.get('quarantined_candidates')}")
+    if int(summary.get("missing_exposures", 0)) > 0:
+        errs.append(f"missing_exposures:{summary.get('missing_exposures')}")
+    if int(summary.get("missing_probe_in_exposures", 0)) > 0:
+        errs.append(f"missing_probe_in_exposures:{summary.get('missing_probe_in_exposures')}")
+
+    hashes = rep.get("hashes") or {}
+    if not hashes.get("corpus_sha256") or not hashes.get("probes_sha256") or not hashes.get("exposures_sha256"):
+        errs.append("audit_missing_required_hashes")
+        return False, errs
+
+    def _resolve_p(p_str: Optional[str]) -> Optional[Path]:
+        if not p_str:
+            return None
+        pp = Path(p_str)
+        if pp.is_absolute() or base_dir is None:
+            return pp
+        return base_dir / pp
+
+    corpus_p = expected_corpus or _resolve_p(rep.get("corpus_root"))
+    probes_p = _resolve_p(rep.get("probes_path"))
+    unseen_p = _resolve_p(rep.get("unseen_path"))
+    exposures_p = _resolve_p(rep.get("exposures_path"))
+
+    if not corpus_p or not corpus_p.exists():
+        errs.append(f"stale_missing_corpus:{corpus_p}")
+    else:
+        live_ch, live_nf = compute_corpus_hash(corpus_p)
+        if live_nf <= 0:
+            errs.append("live_corpus_empty")
+        elif live_ch != hashes.get("corpus_sha256"):
+            errs.append("stale_audit_corpus_hash_mismatch")
+
+    for label, p_obj, hkey in (
+        ("probes", probes_p, "probes_sha256"),
+        ("unseen", unseen_p, "unseen_sha256"),
+        ("exposures", exposures_p, "exposures_sha256"),
+    ):
+        if not p_obj or not p_obj.is_file():
+            errs.append(f"stale_missing_{label}:{p_obj}")
+        elif file_sha256(p_obj) != hashes.get(hkey):
+            errs.append(f"stale_audit_{label}_hash_mismatch")
+
+    return (len(errs) == 0, errs)
 
 DEFAULT_DENIED_SUITES = frozenset((
     "mmlu", "gsm8k", "humaneval", "mbpp", "arc_easy", "arc_challenge",
@@ -431,6 +522,8 @@ def run_full_audit(
     ngram_size: int = 8,
     require_exposures_present: bool = True,
 ) -> dict[str, Any]:
+    if not corpus_root.exists():
+        raise FileNotFoundError(f"missing corpus root: {corpus_root}")
     if not probes_path.is_file():
         raise FileNotFoundError(f"missing probes file: {probes_path}")
     if not unseen_path.is_file():
@@ -438,33 +531,71 @@ def run_full_audit(
 
     probes = _load_jsonl(probes_path)
     unseen = _load_jsonl(unseen_path)
-    exposures = _load_jsonl(exposures_path) if (exposures_path and exposures_path.is_file()) else []
-    if require_exposures_present and exposures_path is not None and not exposures_path.is_file():
-        raise FileNotFoundError(f"missing exposures manifest: {exposures_path}")
+    diagnostic_only = not require_exposures_present
 
+    # BUG-01: In strict training-eligibility mode, exposures manifest is MANDATORY and non-empty
+    if require_exposures_present:
+        if exposures_path is None or not exposures_path.is_file():
+            raise FileNotFoundError(f"missing mandatory exposures manifest: {exposures_path}")
+        exposures = _load_jsonl(exposures_path)
+    else:
+        exposures = _load_jsonl(exposures_path) if (exposures_path and exposures_path.is_file()) else []
+
+    corpus_sha, n_corpus_files = compute_corpus_hash(corpus_root)
     scan_res = scan_free_text(corpus_root, probes, unseen, exposures, ngram_size=ngram_size)
     exp_res = verify_exposures(corpus_root, exposures) if exposures else {
         "expected_facts": 0, "verified_facts": 0, "missing_exposures": [], "counts_by_fact": {},
     }
 
-    passed = (
-        len(scan_res["confirmed_leaks"]) == 0
-        and len(scan_res["quarantined_candidates"]) == 0
-        and (not require_exposures_present or len(exp_res["missing_exposures"]) == 0)
-    )
+    # BUG-01: Compare exposure manifest coverage against ALL probe facts in probes.jsonl!
+    probe_fids = {str(p["fact_id"]) for p in probes if p.get("fact_id")}
+    exp_fids = {str(e["fact_id"]) for e in exposures if e.get("fact_id")}
+    missing_probe_in_exposures = sorted(probe_fids - exp_fids) if require_exposures_present else []
+
+    failure_reasons: list[str] = []
+    if n_corpus_files == 0 or scan_res["docs_scanned"] == 0:
+        failure_reasons.append("empty_or_unreadable_corpus")
+    if require_exposures_present and not exposures:
+        failure_reasons.append("empty_exposures_manifest")
+    if missing_probe_in_exposures:
+        failure_reasons.append(f"missing_probe_in_exposures:{len(missing_probe_in_exposures)}")
+    if scan_res["confirmed_leaks"]:
+        failure_reasons.append(f"confirmed_leaks:{len(scan_res['confirmed_leaks'])}")
+    if scan_res["quarantined_candidates"]:
+        failure_reasons.append(f"quarantined_candidates:{len(scan_res['quarantined_candidates'])}")
+    if require_exposures_present and exp_res["missing_exposures"]:
+        failure_reasons.append(f"missing_exposures:{len(exp_res['missing_exposures'])}")
+
+    passed = len(failure_reasons) == 0
+    eligible_for_training = bool(passed and (not diagnostic_only) and len(probes) > 0 and len(exposures) > 0)
+
     report = {
         "schema_version": SCHEMA_VERSION,
         "corpus_root": str(corpus_root),
         "probes_path": str(probes_path),
         "unseen_path": str(unseen_path),
         "exposures_path": str(exposures_path) if exposures_path else None,
+        "diagnostic_only": diagnostic_only,
         "passed": passed,
+        "eligible_for_training": eligible_for_training,
+        "failure_reasons": failure_reasons,
+        "hashes": {
+            "corpus_sha256": corpus_sha,
+            "corpus_file_count": n_corpus_files,
+            "probes_sha256": file_sha256(probes_path),
+            "unseen_sha256": file_sha256(unseen_path),
+            "exposures_sha256": file_sha256(exposures_path) if (exposures_path and exposures_path.is_file()) else None,
+        },
         "summary": {
             "docs_scanned": scan_res["docs_scanned"],
+            "probe_facts_total": len(probe_fids),
+            "exposures_declared": len(exposures),
+            "missing_probe_in_exposures": len(missing_probe_in_exposures),
             "confirmed_leaks": len(scan_res["confirmed_leaks"]),
             "quarantined_candidates": len(scan_res["quarantined_candidates"]),
             "missing_exposures": len(exp_res["missing_exposures"]),
         },
+        "missing_probe_in_exposures": missing_probe_in_exposures,
         "confirmed_leaks": scan_res["confirmed_leaks"],
         "quarantined_candidates": scan_res["quarantined_candidates"],
         "exposures_verification": exp_res,

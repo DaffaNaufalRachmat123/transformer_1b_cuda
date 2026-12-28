@@ -1,12 +1,12 @@
 {
   "alignment_pct": 5,
   "alignment_subquotas_total": {
-    "anchor": 556667,
-    "code_switch": 278333,
-    "interleaved": 835000,
-    "parallel": 1670000,
-    "qa": 556667,
-    "wiki_comparable": 1113333
+    "anchor": 555556,
+    "code_switch": 277778,
+    "interleaved": 833334,
+    "parallel": 1666667,
+    "qa": 555556,
+    "wiki_comparable": 1111111
   },
   "arch_config": "config_1b_128k.json",
   "budget_shares_pct": {
@@ -16,13 +16,13 @@
     "knowledge": 45
   },
   "budget_totals": {
-    "alignment": 5010000,
-    "code": 20040000,
-    "general": 30060000,
-    "knowledge": 45090000
+    "alignment": 5000002,
+    "code": 20000007,
+    "general": 30000011,
+    "knowledge": 45000017
   },
   "budget_unit": "exposure_tokens",
-  "curriculum": "4096:100200000@500000",
+  "curriculum": "4096:100000037@500000",
   "indexed_shards": [],
   "languages": [
     "en",
@@ -32,7 +32,7 @@
     "zh",
     "ar"
   ],
-  "leakage_audit_report": null,
+  "leakage_audit_report": "results/clkt/pilot_4k/pilot_A_seed42/leakage_audit.json",
   "lr_schedule": "wsd",
   "masterplan_domain_mapping": {
     "alignment": "alignment",
@@ -64,44 +64,48 @@
   "max_group_repeats": 4,
   "mode": "pilot",
   "n_directions": 30,
+  "paired_required": false,
   "phases": [
     {
       "alignment_subquotas": {
-        "anchor": 556667,
-        "code_switch": 278333,
-        "interleaved": 835000,
-        "parallel": 1670000,
-        "qa": 556667,
-        "wiki_comparable": 1113333
+        "anchor": 555556,
+        "code_switch": 277778,
+        "interleaved": 833334,
+        "parallel": 1666667,
+        "qa": 555556,
+        "wiki_comparable": 1111111
       },
-      "alignment_tokens": 5010000,
+      "alignment_tokens": 5000002,
       "budget_tokens": {
-        "alignment": 5010000,
-        "code": 20040000,
-        "general": 30060000,
-        "knowledge": 45090000
+        "alignment": 5000002,
+        "code": 20000007,
+        "general": 30000011,
+        "knowledge": 45000017
       },
       "label": "pilot_4096",
       "phase_idx": 0,
       "phase_pct": 100,
-      "phase_tokens": 100200000,
+      "phase_tokens": 100000037,
       "rope_theta_global": 500000,
       "seq_len": 4096
     }
   ],
   "pilot_run": {
-    "bos_eos_compensation_tokens": 200000,
+    "bos_eos_compensation_tokens": 37,
     "code": "A",
-    "effective_total_tokens": 100200000,
+    "directions_covered": 0,
+    "effective_total_tokens": 100000037,
     "label": "unpaired_control_5pct",
+    "n_docs": 120,
+    "n_pairs": 60,
     "nominal_content_tokens": 100000000,
     "paired": false,
     "rotate_directions": false
   },
-  "plan_fingerprint": "d9369b722d57bc69de935347",
+  "plan_fingerprint": "40216f4504742795119f95ba",
   "plan_name": "clkt_180b",
   "schema_version": "clkt.v1",
   "seed": 42,
-  "total_tokens": 100200000,
+  "total_tokens": 100000037,
   "vocab_dir": "vocab_10"
 }

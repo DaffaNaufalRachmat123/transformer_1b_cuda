@@ -1,0 +1,255 @@
+<|lang_ja|>
+二つの質量の間に働く万有引力は距離の二乗に反比例して弱くなります。
+<|translate|><|lang_id|>
+Gaya tarik gravitasi antara dua massa berkurang berbanding terbalik dengan kuadrat jaraknya.
+<|endoftext|>
+<|lang_ja|> ケイ素 = <|lang_en|> Silicon
+<|endoftext|>
+[ZH] [COMPARABLE]
+洋流将赤道地区的热能重新分配到较高纬度地区。
+<|lang_id|> [COMPARABLE]
+Arus laut mendistribusikan kembali energi panas dari wilayah khatulistiwa menuju lintang yang lebih tinggi.
+<|endoftext|>
+[AR] أكسجين = <|lang_ko|> 산소
+<|endoftext|>
+<|lang_ko|>
+녹색 식물은 햇빛, 이산화탄소, 물을 포도당과 산소로 전환합니다.
+<|translate|><|lang_ja|>
+緑色植物は日光、二酸化炭素、水からブドウ糖と酸素を作り出します。
+<|endoftext|>
+<|lang_id|> Hidrogen = <|lang_ko|> 수소
+<|endoftext|>
+<|lang_en|>
+Deoxyribonucleic acid forms a double helix held together by complementary hydrogen bonds.
+<|translate|><|lang_ja|>
+デオキシリボ核酸は相補的な水素結合で結び付いた二重らせん構造を形成します。
+<|endoftext|>
+[AR]
+تربط جداول التجزئة المفاتيح بخانات المصفوفة لتوفير زمن بحث ثابت في الحالة المتوسطة.
+<|translate|><|lang_en|>
+Hash tables map keys to array buckets to provide constant average-case lookup time.
+<|endoftext|>
+[AR] كربون = <|lang_id|> Karbon
+<|endoftext|>
+<|lang_ko|>
+지구는 약 삼백육십오 일 동안 태양 주위를 한 바퀴 공전합니다.
+<|translate|><|lang_id|>
+Bumi menyelesaikan satu orbit penuh mengelilingi Matahari dalam sekitar tiga ratus enam puluh lima hari.
+<|endoftext|>
+[ZH] [COMPARABLE]
+历史比较语言学通过系统的语音对应关系重构语系间的历史亲缘关系。
+<|lang_ko|> [COMPARABLE]
+비교언어학은 체계적인 음운 대응을 통해 어족 간의 역사적 관계를 재구합니다.
+<|endoftext|>
+[ZH]
+在标准大气压下，纯水在摄氏一百度时沸腾。
+<|translate|><|lang_ja|>
+標準大気圧のもとで、純粋な水は摂氏一百度で沸騰します。
+<|endoftext|>
+<|lang_ko|>
+일보다 큰 모든 정수는 소수의 곱으로 유일하게 표현할 수 있습니다.
+<|translate|>[AR]
+يمكن التعبير عن كل عدد صحيح أكبر من واحد بشكل فريد كحاصل ضرب أعداد أولية.
+<|endoftext|>
+<|lang_en|> [COMPARABLE]
+Public-key cryptography uses mathematically linked key pairs to verify digital signatures securely.
+<|lang_id|> [COMPARABLE]
+Kriptografi kunci publik menggunakan pasangan kunci yang terhubung secara matematis untuk memverifikasi tanda tangan digital.
+<|endoftext|>
+<|lang_id|>
+Koneksi TCP yang andal dibuka dengan jabat tangan tiga arah yang menyinkronkan nomor urutan.
+<|translate|>[ZH]
+可靠的TCP连接通过同步序列号的三次握手来建立。
+<|endoftext|>
+<|lang_ja|>
+二分探索は各ステップで整列済み区間を半分にし、対数時間の計算量を達成します。
+<|translate|>[AR]
+يقسم البحث الثنائي النطاق المرتب إلى النصف في كل خطوة لتحقيق تعقيد زمني لوغاريتمي.
+<|endoftext|>
+<|lang_en|>
+Sound waves travel faster through liquid water than through dry air at room temperature.
+<|translate|>[ZH]
+在室温下，声波在液态水中的传播速度比在干燥空气中更快。
+<|endoftext|>
+<|lang_ja|> [COMPARABLE]
+現代の最適化コンパイラはコード生成の前に抽象構文木を中間表現へ変換します。
+<|lang_ko|> [COMPARABLE]
+현대 최적화 컴파일러는 코드 생성 전에 추상 구문 트리를 중간 표현으로 변환합니다.
+<|endoftext|>
+<|lang_ko|> [COMPARABLE]
+생체 촉매는 활성화 에너지를 낮춰 온화한 온도에서도 세포 반응이 빠르게 일어나게 합니다.
+[ZH] [COMPARABLE]
+生物催化剂降低活化能，使细胞反应在温和温度下迅速进行。
+<|endoftext|>
+[ZH] 氮 = <|lang_en|> Nitrogen
+<|endoftext|>
+[AR] سيليكون = [ZH] 硅
+<|endoftext|>
+<|lang_id|> [COMPARABLE]
+Arus laut mendistribusikan kembali energi panas dari wilayah khatulistiwa menuju lintang yang lebih tinggi.
+<|lang_ja|> [COMPARABLE]
+海流は赤道付近の熱エネルギーを高緯度地域へと再配分する役割を担っています。
+<|endoftext|>
+<|lang_en|>
+Sound waves travel faster through liquid water than through dry air at room temperature.
+<|translate|><|lang_ko|>
+음파는 상온의 건조한 공기보다 액체 상태의 물에서 더 빠르게 전파됩니다.
+<|endoftext|>
+<|lang_ko|>
+신뢰성 있는 TCP 연결은 시퀀스 번호를 동기화하는 3방향 핸드셰이크로 시작됩니다.
+<|translate|><|lang_en|>
+A reliable TCP connection opens with a three-way handshake synchronizing sequence numbers.
+<|endoftext|>
+<|lang_id|>
+Tabel hash memetakan kunci ke ember larik untuk menyediakan waktu pencarian rata-rata konstan.
+<|translate|>[AR]
+تربط جداول التجزئة المفاتيح بخانات المصفوفة لتوفير زمن بحث ثابت في الحالة المتوسطة.
+<|endoftext|>
+<|lang_ja|>
+緑色植物は日光、二酸化炭素、水からブドウ糖と酸素を作り出します。
+<|translate|>[ZH]
+绿色植物将阳光、二氧化碳和水转化为葡萄糖和氧气。
+<|endoftext|>
+<|lang_en|>
+Earth completes one full orbit around the Sun in approximately three hundred sixty-five days.
+<|translate|>[AR]
+تكمل الأرض دورة كاملة حول الشمس في نحو ثلاثمئة وخمسة وستين يوماً.
+<|endoftext|>
+<|lang_id|> [COMPARABLE]
+Katalis biologis menurunkan energi aktivasi sehingga reaksi seluler berlangsung cepat pada suhu sedang.
+<|lang_en|> [COMPARABLE]
+Biological catalysts lower activation energy so cellular reactions proceed rapidly at mild temperatures.
+<|endoftext|>
+[ZH]
+在标准大气压下，纯水在摄氏一百度时沸腾。
+<|translate|>[AR]
+عند الضغط الجوي القياسي، يغلي الماء النقي عند درجة مئة مئوية.
+<|endoftext|>
+[AR]
+يمكن التعبير عن كل عدد صحيح أكبر من واحد بشكل فريد كحاصل ضرب أعداد أولية.
+<|translate|><|lang_ja|>
+一より大きいすべての整数は素数の積として一意に表すことができます。
+<|endoftext|>
+<|lang_ko|> [COMPARABLE]
+현대 최적화 컴파일러는 코드 생성 전에 추상 구문 트리를 중간 표현으로 변환합니다.
+<|lang_id|> [COMPARABLE]
+Kompilator pengoptimal modern menurunkan pohon sintaks abstrak menjadi representasi antara sebelum generasi kode.
+<|endoftext|>
+[AR] [COMPARABLE]
+يستخدم التشفير بالمفتاح العام أزواج مفاتيح مرتبطة رياضياً للتحقق من التوقيعات الرقمية بأمان.
+<|lang_id|> [COMPARABLE]
+Kriptografi kunci publik menggunakan pasangan kunci yang terhubung secara matematis untuk memverifikasi tanda tangan digital.
+<|endoftext|>
+[ZH] [COMPARABLE]
+历史比较语言学通过系统的语音对应关系重构语系间的历史亲缘关系。
+<|lang_en|> [COMPARABLE]
+Comparative linguistics reconstructs historical relationships among language families through systematic sound correspondences.
+<|endoftext|>
+<|lang_id|> Oksigen = <|lang_ja|> 酸素
+<|endoftext|>
+<|lang_en|>
+Binary search halves the sorted interval at every step to achieve logarithmic time complexity.
+<|translate|>[ZH]
+二分查找在每一步都将有序区间减半，从而实现肖数级时间复杂度。
+<|endoftext|>
+[ZH] 氮 = <|lang_id|> Nitrogen
+<|endoftext|>
+<|lang_ja|> 炭素 = <|lang_en|> Carbon
+<|endoftext|>
+<|lang_id|>
+Gaya tarik gravitasi antara dua massa berkurang berbanding terbalik dengan kuadrat jaraknya.
+<|translate|>[ZH]
+两个质量之间的万有引力与它们距离的平方成反比。
+<|endoftext|>
+[ZH]
+脱氧核糖核酸由互补氢键连接形成双螺旋结构。
+<|translate|>[AR]
+يشكّل الحمض النووي الريبوزي منقوص الأكسجين لولباً مزدوجاً تتماسك سلسلته بروابط هيدروجينية متكاملة.
+<|endoftext|>
+[AR] هيدروجين = <|lang_ja|> 水素
+<|endoftext|>
+[AR] كربون = <|lang_ko|> 탄소
+<|endoftext|>
+[ZH] [COMPARABLE]
+历史比较语言学通过系统的语音对应关系重构语系间的历史亲缘关系。
+<|lang_ja|> [COMPARABLE]
+比較言語学は規則的な音韻対応を通じて語族間の歴史的関係を復元します。
+<|endoftext|>
+[AR]
+يبدأ اتصال TCP الموثوق بمصافحة ثلاثية لمزامنة أرقام التسلسل.
+<|translate|><|lang_en|>
+A reliable TCP connection opens with a three-way handshake synchronizing sequence numbers.
+<|endoftext|>
+<|lang_en|>
+Green plants convert sunlight, carbon dioxide, and water into glucose and oxygen.
+<|translate|><|lang_ko|>
+녹색 식물은 햇빛, 이산화탄소, 물을 포도당과 산소로 전환합니다.
+<|endoftext|>
+<|lang_ja|>
+二つの質量の間に働く万有引力は距離の二乗に反比例して弱くなります。
+<|translate|>[ZH]
+两个质量之间的万有引力与它们距离的平方成反比。
+<|endoftext|>
+<|lang_ko|>
+표준 대기압에서 순수한 물은 섭씨 백 도에서 끓습니다.
+<|translate|>[AR]
+عند الضغط الجوي القياسي، يغلي الماء النقي عند درجة مئة مئوية.
+<|endoftext|>
+<|lang_id|> [COMPARABLE]
+Kriptografi kunci publik menggunakan pasangan kunci yang terhubung secara matematis untuk memverifikasi tanda tangan digital.
+<|lang_en|> [COMPARABLE]
+Public-key cryptography uses mathematically linked key pairs to verify digital signatures securely.
+<|endoftext|>
+<|lang_id|>
+Tabel hash memetakan kunci ke ember larik untuk menyediakan waktu pencarian rata-rata konstan.
+<|translate|><|lang_ko|>
+해시 테이블은 키를 배열 버킷에 매핑하여 평균 상수 시간 조회를 제공합니다.
+<|endoftext|>
+[AR] [COMPARABLE]
+تحول المترجمات الحديثة شجرة البنية المجردة إلى تمثيل وسيط قبل توليد الشيفرة الآلية.
+[ZH] [COMPARABLE]
+现代优化编译器在代码生成前将抽象语法树降级为中间表示。
+<|endoftext|>
+<|lang_ja|>
+地球はおよそ三百六十五日かけて太陽の周りを一周公転します。
+<|translate|><|lang_id|>
+Bumi menyelesaikan satu orbit penuh mengelilingi Matahari dalam sekitar tiga ratus enam puluh lima hari.
+<|endoftext|>
+[ZH] 氢 = <|lang_ko|> 수소
+<|endoftext|>
+<|lang_ko|> [COMPARABLE]
+해류는 적도 지역의 열에너지를 고위도 지역으로 재분배하는 역할을 합니다.
+<|lang_en|> [COMPARABLE]
+Ocean currents redistribute thermal energy from equatorial regions toward higher latitudes.
+<|endoftext|>
+<|lang_id|> [COMPARABLE]
+Katalis biologis menurunkan energi aktivasi sehingga reaksi seluler berlangsung cepat pada suhu sedang.
+[AR] [COMPARABLE]
+تخفض المحفزات الحيوية طاقة التنشيط لكي تسير التفاعلات الخلوية بسرعة عند درجات حرارة معتدلة.
+<|endoftext|>
+<|lang_ko|> 질소 = <|lang_ja|> 窒素
+<|endoftext|>
+<|lang_ja|>
+音波は室温の乾燥空気中よりも液体の水中の方が速く伝わります。
+<|translate|>[AR]
+تنتقل الموجات الصوتية في الماء السائل أسرع مما تنتقل في الهواء الجاف عند درجة حرارة الغرفة.
+<|endoftext|>
+<|lang_en|> Oxygen = [AR] أكسجين
+<|endoftext|>
+<|lang_ko|>
+일보다 큰 모든 정수는 소수의 곱으로 유일하게 표현할 수 있습니다.
+<|translate|>[ZH]
+每一个大于一的整数都可以唯一地表示为若干素数的乘积。
+<|endoftext|>
+<|lang_en|> Silicon = <|lang_id|> Silikon
+<|endoftext|>
+<|lang_ja|>
+二分探索は各ステップで整列済み区間を半分にし、対数時間の計算量を達成します。
+<|translate|><|lang_ko|>
+이진 탐색은 매 단계마다 정렬된 구간을 절반으로 줄여 로그 시간 복잡도를 달성합니다.
+<|endoftext|>
+<|lang_en|>
+Deoxyribonucleic acid forms a double helix held together by complementary hydrogen bonds.
+<|translate|><|lang_ja|>
+デオキシリボ核酸は相補的な水素結合で結び付いた二重らせん構造を形成します。
+<|endoftext|>
