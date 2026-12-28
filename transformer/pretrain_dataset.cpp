@@ -515,6 +515,8 @@ bool PretrainDataset::load_clkt_manifest_indexes() {
     double fact_pct = 0.0;
     if (clkt_json_get_double(content, "fact_budget_pct", fact_pct) && fact_pct > 0.0 && fact_pct < 50.0) {
         clkt_fact_weight_override_ = (float)(fact_pct / 100.0);
+        // Prime fact_credit_ so locked source facts begin appearing on shard 1 (not after 20 shards)
+        fact_credit_ = 1.0 - (double)clkt_fact_weight_override_;
     }
     uint64_t fact_max_rep = 0;
     if (clkt_json_get_u64(content, "fact_max_repeats", fact_max_rep)) {
@@ -989,12 +991,15 @@ bool PretrainDataset::next_batch(uint32_t* tokens_out, uint32_t n_samples, ClktB
             }
             if (shard && shard->n_samples > 0 && shard->seq_len == cur_seq_len && shard->generation == cur_gen) {
                 uint32_t start_pos = 0;
-                if (!initial_fill_done_) {
-                    start_pos = (uint32_t)(((uint64_t)shard->n_samples *
-                                            admitted_count_) / kMixShards);
-                } else {
-                    uint32_t span = shard->n_samples / 4;
-                    if (span > 0) start_pos = (uint32_t)(mix_rng_() % span);
+                // BUG-19: Never skip leading samples on locked fact shards, pilot-mode shards, or tiny shards!
+                if (!clkt_is_pilot_mode_ && shard->budget_group != "facts" && shard->n_samples > 4) {
+                    if (!initial_fill_done_) {
+                        start_pos = (uint32_t)(((uint64_t)shard->n_samples *
+                                                admitted_count_) / kMixShards);
+                    } else {
+                        uint32_t span = shard->n_samples / 4;
+                        if (span > 0) start_pos = (uint32_t)(mix_rng_() % span);
+                    }
                 }
                 if (start_pos >= shard->n_samples) start_pos = shard->n_samples - 1;
                 // P3.05: Distinguish skipped leading pairs from actually consumed pairs
@@ -1757,6 +1762,15 @@ std::shared_ptr<Shard> PretrainDataset::load_shard() {
     shard->lang         = cf.lang;
     shard->budget_group = cf.budget_group.empty() ? std::string("general") : cf.budget_group;
 
+    // BUG-19 / BUG-22: Use 1-sequence shards in explicit pilot mode so 5% vs 10% alignment and
+    // 5% locked fact cadence track cleanly even on 1M-token (244-seq) pilots without 20x shard overshoot!
+    const uint32_t target_samples_common = clkt_is_pilot_mode_
+        ? 1U
+        : (uint32_t)std::max<uint64_t>(
+              1ULL,
+              std::max<uint64_t>((uint64_t)cfg_.shard_tokens,
+                                 (uint64_t)kMixShards * (uint64_t)seq_len * 2ULL) / (uint64_t)seq_len);
+
     // BUG-19: Dedicated locked source-fact shard branch (decoupled from alignment & general filler!)
     if (cf.is_fact_shard && !cf.index_entries.empty()) {
         std::ifstream bf(cf.path, std::ios::binary);
@@ -1764,10 +1778,7 @@ std::shared_ptr<Shard> PretrainDataset::load_shard() {
             std::cerr << "[Dataset][CLKT] Cannot open fact shard: " << cf.path << "\n";
             return shard;
         }
-        const uint64_t eff_shard_tokens = std::max<uint64_t>(
-            (uint64_t)cfg_.shard_tokens,
-            (uint64_t)kMixShards * (uint64_t)seq_len * 2ULL);
-        uint32_t target_samples = (uint32_t)std::max<uint64_t>(1ULL, eff_shard_tokens / (uint64_t)seq_len);
+        uint32_t target_samples = target_samples_common;
         shard->tokens.reserve((size_t)target_samples * seq_len);
         shard->sample_spans.reserve(target_samples);
 
@@ -1860,10 +1871,7 @@ std::shared_ptr<Shard> PretrainDataset::load_shard() {
             std::cerr << "[Dataset][CLKT] Cannot open indexed shard: " << cf.path << "\n";
             return shard;
         }
-        const uint64_t eff_shard_tokens = std::max<uint64_t>(
-            (uint64_t)cfg_.shard_tokens,
-            (uint64_t)kMixShards * (uint64_t)seq_len * 2ULL);
-        uint32_t target_samples = (uint32_t)std::max<uint64_t>(1ULL, eff_shard_tokens / (uint64_t)seq_len);
+        uint32_t target_samples = target_samples_common;
         shard->tokens.reserve((size_t)target_samples * seq_len);
         shard->sample_spans.reserve(target_samples);
 
@@ -2064,13 +2072,7 @@ std::shared_ptr<Shard> PretrainDataset::load_shard() {
     TokenPacker packer(seq_len, cfg_.bos_id);
     std::vector<uint32_t> ids;
     std::string line;
-    // Scale effective shard token capacity at long context (64K/128K) so every
-    // shard holds >= 2 * kMixShards samples and staggered admission never discards
-    // ~45% of long-context samples (nor yields 0 samples if shard_tokens < seq_len).
-    const uint64_t eff_shard_tokens = std::max<uint64_t>(
-        (uint64_t)cfg_.shard_tokens,
-        (uint64_t)kMixShards * (uint64_t)seq_len * 2ULL);
-    uint32_t target_samples = (uint32_t)std::max<uint64_t>(1ULL, eff_shard_tokens / (uint64_t)seq_len);
+    uint32_t target_samples = target_samples_common;
 
     // Pre-allocate shard token storage
     shard->tokens.reserve((size_t)target_samples * seq_len);

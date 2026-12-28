@@ -95,12 +95,31 @@ def build_clkt_evidence_prompt(
     pre_reps = int(round(total_filler_reps * pos))
     post_reps = max(0, total_filler_reps - pre_reps)
 
-    pre_txt = (filler_unit * pre_reps).strip()
-    post_txt = (filler_unit * post_reps).strip()
-    parts = [p for p in (pre_txt, ev_block, post_txt, question_text.strip()) if p]
-    prompt = "\n\n".join(parts)
+    def _assemble(n_pre: int, n_post: int) -> tuple[str, str, list[int]]:
+        pre_s = (filler_unit * n_pre).strip()
+        post_s = (filler_unit * n_post).strip()
+        parts_s = [p for p in (pre_s, ev_block, post_s, question_text.strip()) if p]
+        pr_s = "\n\n".join(parts_s)
+        return pre_s, pr_s, tokenizer.encode(pr_s, add_bos=True, add_eos=False)
 
-    prompt_ids = tokenizer.encode(prompt, add_bos=True, add_eos=False)
+    pre_txt, prompt, prompt_ids = _assemble(pre_reps, post_reps)
+    # Trim filler reps if BPE boundary merges/splits caused prompt_ids to exceed seq_len - reserve_gen_tokens
+    max_allowed_ids = int(seq_len) - int(reserve_gen_tokens)
+    while len(prompt_ids) > max_allowed_ids and (pre_reps > 0 or post_reps > 0):
+        excess_toks = len(prompt_ids) - max_allowed_ids
+        drop = max(1, (excess_toks + filler_unit_toks - 1) // filler_unit_toks)
+        drop_pre = min(pre_reps, int(round(drop * pos)))
+        drop_post = min(post_reps, drop - drop_pre)
+        if drop_pre + drop_post < drop:
+            rem = drop - (drop_pre + drop_post)
+            if pre_reps - drop_pre >= rem:
+                drop_pre += rem
+            else:
+                drop_post = min(post_reps, drop_post + rem)
+        pre_reps = max(0, pre_reps - drop_pre)
+        post_reps = max(0, post_reps - drop_post)
+        pre_txt, prompt, prompt_ids = _assemble(pre_reps, post_reps)
+
     pre_ids = tokenizer.encode(pre_txt, add_bos=True, add_eos=False) if pre_txt else [0]
     ev_start_tok = len(pre_ids) if ev_block else -1
     ev_dist_tok = (len(prompt_ids) - ev_start_tok) if ev_start_tok >= 0 else -1

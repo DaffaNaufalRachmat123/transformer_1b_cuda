@@ -162,7 +162,7 @@
         "facts": 5.0,
         "general_filler": 90.0
       },
-      "plan_fingerprint": "087b5db0ab2159af7250c48c",
+      "plan_fingerprint": "f4006e73c02f8ec0da549ccf",
       "rotate_directions": false,
       "run_dir": "results/clkt/pilot_4k/pilot_A_seed42",
       "run_id": "pilot_A_seed42",
@@ -317,7 +317,7 @@
         "facts": 5.0,
         "general_filler": 90.0
       },
-      "plan_fingerprint": "85ec9d33e9b0270c2fc5afb3",
+      "plan_fingerprint": "321a86ef71ab80d897c122d1",
       "rotate_directions": false,
       "run_dir": "results/clkt/pilot_4k/pilot_B_seed42",
       "run_id": "pilot_B_seed42",
@@ -497,7 +497,7 @@
         "facts": 5.0,
         "general_filler": 90.0
       },
-      "plan_fingerprint": "1704f4c4004e35aa6b16db0c",
+      "plan_fingerprint": "764220f24854803048caa576",
       "rotate_directions": true,
       "run_dir": "results/clkt/pilot_4k/pilot_C_seed42",
       "run_id": "pilot_C_seed42",
@@ -677,7 +677,7 @@
         "facts": 5.0,
         "general_filler": 85.0
       },
-      "plan_fingerprint": "0f0b58a8d0ff2c05cf74bd98",
+      "plan_fingerprint": "7b6e7ae1160bc931e1319e26",
       "rotate_directions": true,
       "run_dir": "results/clkt/pilot_4k/pilot_D_seed42",
       "run_id": "pilot_D_seed42",
@@ -812,7 +812,7 @@
         "facts": 5.0,
         "general_filler": 90.0
       },
-      "plan_fingerprint": "2c4ffdaef8aba585d2e7ae88",
+      "plan_fingerprint": "a89f046c2f758c1145452326",
       "rotate_directions": false,
       "run_dir": "results/clkt/pilot_4k/pilot_A_seed43",
       "run_id": "pilot_A_seed43",
@@ -967,7 +967,7 @@
         "facts": 5.0,
         "general_filler": 90.0
       },
-      "plan_fingerprint": "610d3a72bcf3250a2ecda9f8",
+      "plan_fingerprint": "d9f204c9c679841b6eca1f75",
       "rotate_directions": false,
       "run_dir": "results/clkt/pilot_4k/pilot_B_seed43",
       "run_id": "pilot_B_seed43",
@@ -1147,7 +1147,7 @@
         "facts": 5.0,
         "general_filler": 90.0
       },
-      "plan_fingerprint": "614a4558b8bea3ab32b44d21",
+      "plan_fingerprint": "9b28e806e1a5a3d176589aa8",
       "rotate_directions": true,
       "run_dir": "results/clkt/pilot_4k/pilot_C_seed43",
       "run_id": "pilot_C_seed43",
@@ -1327,7 +1327,7 @@
         "facts": 5.0,
         "general_filler": 85.0
       },
-      "plan_fingerprint": "36b6e6a61379acb41f727286",
+      "plan_fingerprint": "b8bf3eabb105565c1bc22a77",
       "rotate_directions": true,
       "run_dir": "results/clkt/pilot_4k/pilot_D_seed43",
       "run_id": "pilot_D_seed43",
@@ -1462,7 +1462,7 @@
         "facts": 5.0,
         "general_filler": 90.0
       },
-      "plan_fingerprint": "79e123f3f01ca2d0f7adf5c7",
+      "plan_fingerprint": "bb3376b94cf7a61bf19f659b",
       "rotate_directions": false,
       "run_dir": "results/clkt/pilot_4k/pilot_A_seed44",
       "run_id": "pilot_A_seed44",
@@ -1617,7 +1617,7 @@
         "facts": 5.0,
         "general_filler": 90.0
       },
-      "plan_fingerprint": "c482b38797851631c631257e",
+      "plan_fingerprint": "13950c1115acb05696368e0b",
       "rotate_directions": false,
       "run_dir": "results/clkt/pilot_4k/pilot_B_seed44",
       "run_id": "pilot_B_seed44",
@@ -1797,7 +1797,7 @@
         "facts": 5.0,
         "general_filler": 90.0
       },
-      "plan_fingerprint": "ed152a0769f25670ae672271",
+      "plan_fingerprint": "bba3c72a276e29258f7b03ea",
       "rotate_directions": true,
       "run_dir": "results/clkt/pilot_4k/pilot_C_seed44",
       "run_id": "pilot_C_seed44",
@@ -1977,7 +1977,7 @@
         "facts": 5.0,
         "general_filler": 85.0
       },
-      "plan_fingerprint": "eac1cf5286ab226e44c838cc",
+      "plan_fingerprint": "6e18b80e8c3bcb8ac7a64116",
       "rotate_directions": true,
       "run_dir": "results/clkt/pilot_4k/pilot_D_seed44",
       "run_id": "pilot_D_seed44",

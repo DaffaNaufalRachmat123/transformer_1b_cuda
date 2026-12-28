@@ -431,6 +431,51 @@ static void test_bug14_15_16_19_22_loader_invariants() {
             assert(ds_p.clkt_committed_fact_exposures("sf-001") <= 4);
             ds_p.interrupt();
         }
+
+        // BUG-19: Exact fact-exposure parity between 5% alignment (Arm C) and 10% alignment (Arm D) with identical seed!
+        fs::path m_arm_c = root6 / "manifest_arm_c.json";
+        fs::path m_arm_d = root6 / "manifest_arm_d.json";
+        auto write_arm_m = [&](const fs::path& mp, int apct) {
+            std::ofstream mf(mp);
+            int gpct = 100 - 10 - apct;
+            mf << "{\"mode\":\"pilot\",\"paired_required\":true,\"alignment_pct\":" << apct
+               << ",\"fact_budget_pct\":10,\"fact_max_repeats\":8,\"max_group_repeats\":4,\"total_tokens\":50000,"
+               << "\"phases\":[{\"phase_idx\":0,\"seq_len\":256,\"phase_tokens\":50000,"
+               << "\"budget_tokens\":{\"facts\":5000,\"alignment\":" << (500 * apct)
+               << ",\"general\":" << (500 * gpct) << ",\"knowledge\":0,\"code\":0}}],"
+               << "\"fact_shards\":[{\"text_path\":\"" << fact_txt.generic_string()
+               << "\",\"index_path\":\"" << fact_idx.generic_string() << "\"}],"
+               << "\"indexed_shards\":[{\"text_path\":\"" << pair_txt.generic_string()
+               << "\",\"index_path\":\"" << pair_idx.generic_string() << "\"}]}\n";
+        };
+        write_arm_m(m_arm_c, 5);
+        write_arm_m(m_arm_d, 10);
+        auto run_arm = [&](const fs::path& mp) -> std::pair<uint64_t, uint64_t> {
+            PretrainDatasetConfig cfg;
+            cfg.corpus_root = (root6 / "corpus").generic_string();
+            cfg.manifest_path = mp.generic_string();
+            cfg.seed = 42; cfg.seq_len = 256; cfg.batch_size = 2; cfg.shard_tokens = 256; cfg.prefetch_shards = 4;
+            cfg.curriculum = {{256, 50000, "p0"}};
+            PretrainDataset ds(cfg);
+            ds.set_tokenize_fn(mock_tok);
+            assert(ds.init());
+            std::vector<uint32_t> batch(2 * 256);
+            ClktBatchMeta meta;
+            for (int step = 0; step < 20; ++step) {
+                assert(ds.next_batch(batch.data(), 2, &meta));
+                uint64_t np = 0;
+                for (uint32_t v : meta.sample_non_pad_tokens) np += v;
+                ds.reconcile_committed_batch(meta, np);
+            }
+            uint64_t fexp = ds.clkt_committed_total_fact_exposures();
+            uint64_t atok = ds.clkt_committed_align_tok();
+            ds.interrupt();
+            return {fexp, atok};
+        };
+        auto [f_c, a_c] = run_arm(m_arm_c);
+        auto [f_d, a_d] = run_arm(m_arm_d);
+        assert(f_c > 0 && f_c == f_d);
+        assert(a_d > a_c);
     }
 
     fs::remove_all(tmp);

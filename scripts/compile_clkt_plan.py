@@ -184,13 +184,26 @@ def compile_plan(
     if eff_fact_pct < 0.0 or eff_fact_pct + apct >= 100.0:
         raise ValueError(f"invalid fact_budget_pct={eff_fact_pct} with alignment_pct={apct}")
 
-    # Swap general <-> alignment cleanly (control 5% vs candidate 10% keeps knowledge=45%, code=20%)
-    shares = {
-        "knowledge": 45,
-        "code": 20,
-        "alignment": apct,
-        "general": 100 - 45 - 20 - apct,
-    }
+    # Swap general <-> alignment cleanly:
+    #   - Full 180B/220B mode: knowledge=45%, code=20%, alignment=apct%, general=(35-apct)%
+    #   - 3-stream pilot mode (fact_budget_pct > 0): locked facts=fact_budget_pct%,
+    #     alignment=apct%, general=(100 - fact_budget_pct - apct)%, knowledge=0, code=0
+    #     so general_filler absorbs 100% of the 5% <-> 10% alignment swap without distorting ratios!
+    if eff_fact_pct > 0.0:
+        shares = {
+            "facts": eff_fact_pct,
+            "alignment": float(apct),
+            "general": round(100.0 - eff_fact_pct - float(apct), 4),
+            "knowledge": 0,
+            "code": 0,
+        }
+    else:
+        shares = {
+            "knowledge": 45,
+            "code": 20,
+            "alignment": apct,
+            "general": 100 - 45 - 20 - apct,
+        }
     if shares["general"] < 0:
         raise ValueError(f"alignment_pct={apct} leaves negative general share")
 
@@ -227,15 +240,16 @@ def compile_plan(
                 "phase_tokens": phase_alloc[str(i)],
             })
 
-    # Per-phase 4-bucket & alignment sub-quota integer allocations
-    totals_by_group = {g: 0 for g in BUDGET_GROUPS}
+    # Per-phase bucket & alignment sub-quota integer allocations
+    active_groups = tuple(shares.keys())
+    totals_by_group = {g: 0 for g in active_groups}
     totals_by_align_sub = {k: 0 for k in sub_ratio}
     for p in phase_list:
         p_alloc = allocate_integer_tokens(p["phase_tokens"], shares)
         p["budget_tokens"] = p_alloc
         p["alignment_tokens"] = p_alloc["alignment"]
         p["alignment_subquotas"] = allocate_integer_tokens(p_alloc["alignment"], sub_ratio)
-        for g in BUDGET_GROUPS:
+        for g in active_groups:
             totals_by_group[g] += p_alloc[g]
         for k, v in p["alignment_subquotas"].items():
             totals_by_align_sub[k] += v

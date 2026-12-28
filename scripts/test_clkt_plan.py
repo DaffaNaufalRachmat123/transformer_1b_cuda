@@ -430,9 +430,12 @@ class TestP4PlanCompilerAndLauncher(unittest.TestCase):
                 self.assertEqual(m_by_code[c]["fact_budget_pct"], 5.0)
                 self.assertEqual(len(m_by_code[c]["fact_shards"]), 6)
                 self.assertEqual(m_by_code[c]["pilot_stream_shares_pct"]["facts"], 5.0)
-            # Only general_filler absorbs 5% -> 10% alignment swap (90% -> 85%)!
+            # Only general_filler absorbs 5% -> 10% alignment swap (90% -> 85%), and budget_totals matches 3 streams!
             self.assertEqual(m_by_code["C"]["pilot_stream_shares_pct"], {"facts": 5.0, "alignment": 5.0, "general_filler": 90.0})
             self.assertEqual(m_by_code["D"]["pilot_stream_shares_pct"], {"facts": 5.0, "alignment": 10.0, "general_filler": 85.0})
+            self.assertEqual(m_by_code["C"]["budget_totals"], {"facts": 50_000, "alignment": 50_000, "general": 900_000, "knowledge": 0, "code": 0})
+            self.assertEqual(m_by_code["D"]["budget_totals"], {"facts": 50_000, "alignment": 100_000, "general": 850_000, "knowledge": 0, "code": 0})
+            self.assertEqual(m_by_code["B"]["budget_totals"]["facts"], m_by_code["D"]["budget_totals"]["facts"])
             # Identical fact shard text SHA-256 across A, B, C, D!
             fact_hashes_a = [s["text_sha256"] for s in m_by_code["A"]["fact_shards"]]
             for c in ("B", "C", "D"):

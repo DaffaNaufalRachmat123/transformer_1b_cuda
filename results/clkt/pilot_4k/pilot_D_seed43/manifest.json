@@ -10,16 +10,18 @@
   },
   "arch_config": "config_1b_128k.json",
   "budget_shares_pct": {
-    "alignment": 10,
-    "code": 20,
-    "general": 25,
-    "knowledge": 45
+    "alignment": 10.0,
+    "code": 0,
+    "facts": 5.0,
+    "general": 85.0,
+    "knowledge": 0
   },
   "budget_totals": {
     "alignment": 100000,
-    "code": 200000,
-    "general": 250000,
-    "knowledge": 450000
+    "code": 0,
+    "facts": 50000,
+    "general": 850000,
+    "knowledge": 0
   },
   "budget_unit": "exposure_tokens",
   "curriculum": "4096:1000000@500000",
@@ -205,9 +207,10 @@
       "alignment_tokens": 100000,
       "budget_tokens": {
         "alignment": 100000,
-        "code": 200000,
-        "general": 250000,
-        "knowledge": 450000
+        "code": 0,
+        "facts": 50000,
+        "general": 850000,
+        "knowledge": 0
       },
       "label": "pilot_4096",
       "phase_idx": 0,
@@ -238,7 +241,7 @@
     "facts": 5.0,
     "general_filler": 85.0
   },
-  "plan_fingerprint": "36b6e6a61379acb41f727286",
+  "plan_fingerprint": "b8bf3eabb105565c1bc22a77",
   "plan_name": "clkt_180b",
   "schema_version": "clkt.v1",
   "seed": 43,
