@@ -241,10 +241,13 @@ def pack_fresh_text_files_to_128k(
     target_tokens_per_doc: int = 112_000,
     min_tokens_per_doc: int = 48_000,
     group_by_repo: bool = False,
+    index_out: Path | None = None,
 ) -> tuple[int, int]:
     """
     Pack fresh 2025-2026 fetched .txt files (repo docs, arXiv/OpenAlex, MDN parallel)
     into coherent 64K-128K-token repository-level / topic-level long documents.
+    P2.07: When `index_out` is provided (outside corpus_root), emits companion UTF-8 byte-offset
+    index via `write_indexed_shard()` preserving `group_id` boundaries and checksums.
     """
     bpt = BPT_BY_BUCKET[bucket]
     target_doc_bytes = int(target_tokens_per_doc * bpt)
@@ -271,24 +274,56 @@ def pack_fresh_text_files_to_128k(
 
     total_bytes = 0
     total_long_docs = 0
-    with out_path.open("w", encoding="utf-8", buffering=4 * MB) as out_fh:
-        for grp_name, docs in sorted(groups.items()):
-            cur_parts = [f"# === REPO/DOMAIN 128K CONTEXT: {grp_name} ===\n"]
-            cur_bytes = len(cur_parts[0].encode("utf-8"))
-            for d in docs:
-                piece = f"\n{d}\n"
-                pb = len(piece.encode("utf-8"))
-                cur_parts.append(piece)
-                cur_bytes += pb
-                if cur_bytes >= target_doc_bytes:
-                    full = "".join(cur_parts) + DOC_SEP
-                    out_fh.write(full)
-                    total_bytes += len(full.encode("utf-8"))
-                    total_long_docs += 1
-                    cur_parts = [f"# === REPO/DOMAIN 128K CONTEXT: {grp_name} (cont.) ===\n"]
-                    cur_bytes = len(cur_parts[0].encode("utf-8"))
-            if cur_bytes >= min_doc_bytes:
-                full = "".join(cur_parts) + DOC_SEP
+    packed_records = []
+    for grp_name, docs in sorted(groups.items()):
+        cur_parts = [f"# === REPO/DOMAIN 128K CONTEXT: {grp_name} ===\n"]
+        cur_bytes = len(cur_parts[0].encode("utf-8"))
+        chunk_idx = 0
+        for d in docs:
+            piece = f"\n{d}\n"
+            pb = len(piece.encode("utf-8"))
+            cur_parts.append(piece)
+            cur_bytes += pb
+            if cur_bytes >= target_doc_bytes:
+                body = "".join(cur_parts).strip()
+                packed_records.append({
+                    "group_id": f"longctx:{bucket}:{grp_name}",
+                    "record_id": f"longctx:{bucket}:{grp_name}:{chunk_idx}",
+                    "source_id": f"128k_pack:{grp_name}",
+                    "domain": bucket,
+                    "task": "comparable" if bucket == "mixed" else "monolingual",
+                    "split": "train",
+                    "src_lang": "multi" if bucket == "mixed" else bucket,
+                    "text": body,
+                })
+                chunk_idx += 1
+                cur_parts = [f"# === REPO/DOMAIN 128K CONTEXT: {grp_name} (cont.) ===\n"]
+                cur_bytes = len(cur_parts[0].encode("utf-8"))
+        if cur_bytes >= min_doc_bytes:
+            body = "".join(cur_parts).strip()
+            packed_records.append({
+                "group_id": f"longctx:{bucket}:{grp_name}",
+                "record_id": f"longctx:{bucket}:{grp_name}:{chunk_idx}",
+                "source_id": f"128k_pack:{grp_name}",
+                "domain": bucket,
+                "task": "comparable" if bucket == "mixed" else "monolingual",
+                "split": "train",
+                "src_lang": "multi" if bucket == "mixed" else bucket,
+                "text": body,
+            })
+
+    if index_out is not None:
+        repo_root = Path(__file__).resolve().parent.parent
+        if str(repo_root) not in sys.path:
+            sys.path.insert(0, str(repo_root))
+        from llm_data_pipeline.mixing.crosslingual import write_indexed_shard
+        info = write_indexed_shard(packed_records, out_path, index_out)
+        total_bytes = info["bytes"]
+        total_long_docs = info["records"]
+    else:
+        with out_path.open("w", encoding="utf-8", buffering=4 * MB) as out_fh:
+            for rec in packed_records:
+                full = rec["text"] + DOC_SEP
                 out_fh.write(full)
                 total_bytes += len(full.encode("utf-8"))
                 total_long_docs += 1

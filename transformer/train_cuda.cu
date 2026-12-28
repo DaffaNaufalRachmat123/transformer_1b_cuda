@@ -116,6 +116,81 @@ static uint64_t g_global_batch_tokens = 0;   // 0 = use --grad_accum; >0 = auto-
 static int g_ce_chunk_size          = 2048;  // chunk size for LM-head + fused CE (0 = unchunked)
 static float g_z_loss_coeff         = 1e-4f; // PaLM/Gemma Z-loss coeff (0.0f = disabled)
 static bool g_doc_mask              = true;  // intra-document attention mask + RoPE position reset at doc boundaries
+static std::string g_clkt_manifest  = "";    // P3/P4: optional CLKT 5D manifest JSON path
+static bool g_clkt_debug_mask       = false; // P3.06: verify doc_id/pos_id/mask invariants per PairSpan
+static std::string g_clkt_eval_probes = "";  // P5.01: dev probes JSONL for phase-end CLKT eval gate
+static std::string g_clkt_eval_unseen = "";  // P5.01: unseen control JSONL for phase-end CLKT eval gate
+static std::string g_clkt_eval_out    = "";  // P5.01: output directory for CLKT phase eval reports
+static uint64_t g_clkt_tokens_read      = 0; // P3.07: total slot tokens read (incl. skipped/PAD)
+static uint64_t g_clkt_tokens_exposed   = 0; // P3.07/P4.07: non-PAD input tokens committed (5D budget unit)
+static uint64_t g_clkt_tokens_loss      = 0; // P3.07: valid next-token loss targets committed
+static uint64_t g_clkt_pairs_complete   = 0; // P3.07: intact pairs consumed from dataset
+static uint64_t g_clkt_pairs_committed  = 0; // P3.07: intact pairs participating in committed optimizer steps
+
+// P4.07: Unified budget progress (non-PAD exposure tokens when CLKT active, legacy slot counter otherwise)
+static inline uint64_t budget_progress() {
+    return !g_clkt_manifest.empty() ? g_clkt_tokens_exposed : g_tokens_processed;
+}
+
+// P5.01 / P5.02: Phase-end & final CLKT closed-book dev evaluation gate with atomic status file
+// Returns 0 = passed, 1 = failed, 2 = incomplete (missing binary / timeout / error)
+static int run_clkt_eval(const std::string& ckpt_dir,
+                         const std::string& model_path,
+                         const std::string& cfg_path,
+                         int phase_seq, int step, uint64_t progress_tokens,
+                         const std::string& phase_tag) {
+    if (g_clkt_eval_probes.empty()) return 0;
+    const std::string gate_path = ckpt_dir + "/clkt_gate_" + phase_tag + ".txt";
+    const std::string gate_tmp  = gate_path + ".tmp";
+    auto write_gate = [&](const std::string& status, int rc) {
+        std::ofstream gf(gate_tmp, std::ios::binary | std::ios::trunc);
+        if (gf) {
+            gf << "status=" << status << "\n"
+               << "phase_tag=" << phase_tag << "\n"
+               << "phase_seq=" << phase_seq << "\n"
+               << "step=" << step << "\n"
+               << "tokens=" << progress_tokens << "\n"
+               << "model=" << model_path << "\n"
+               << "rc=" << rc << "\n";
+            gf.flush();
+            gf.close();
+            std::error_code ec;
+            fs::rename(gate_tmp, gate_path, ec);
+        }
+    };
+    write_gate("pending", -1);
+    std::string out_dir = g_clkt_eval_out.empty()
+        ? (ckpt_dir + "/clkt_eval_" + phase_tag)
+        : (g_clkt_eval_out + "/" + phase_tag);
+    if (!fs::exists(g_eval_infer_bin)) {
+        fprintf(stderr, "[CLKT-GATE] INCOMPLETE: infer binary missing: %s\n", g_eval_infer_bin.c_str());
+        write_gate("incomplete", 127);
+        return 2;
+    }
+    std::string cmd = "python3 scripts/eval_crosslingual_transfer.py"
+        " --checkpoint " + shell_quote(model_path)
+        + " --probes " + shell_quote(g_clkt_eval_probes)
+        + (g_clkt_eval_unseen.empty() ? "" : (" --unseen " + shell_quote(g_clkt_eval_unseen)))
+        + " --out " + shell_quote(out_dir)
+        + " --infer_bin " + shell_quote(g_eval_infer_bin)
+        + " --config " + shell_quote(cfg_path)
+        + " --vocab " + shell_quote(g_vocab_dir);
+    printf("[CLKT-GATE] Running CLKT dev eval for %s (seq=%d, step=%d)...\n",
+           phase_tag.c_str(), phase_seq, step);
+    fflush(stdout);
+    int rc = system(cmd.c_str());
+    if (rc == 0) {
+        write_gate("passed", 0);
+        printf("[CLKT-GATE] PASSED (%s)\n", phase_tag.c_str());
+        fflush(stdout);
+        return 0;
+    }
+    write_gate("failed", rc);
+    fprintf(stderr, "[CLKT-GATE] FAILED (%s, rc=%d) — blocking promotion to next phase\n",
+            phase_tag.c_str(), rc);
+    fflush(stderr);
+    return 1;
+}
 static bool g_use_fp8               = false; // enable FP8 cuBLASLt GEMM on the 7 hidden linear projections/layer (sm_89+)
 static bool g_fp8_fast_accum        = false; // optional CUBLASLT_MATMUL_DESC_FAST_ACCUM (false = full FP32 accum)
 enum class GradCkptMode { Off, On, Auto };
@@ -401,6 +476,18 @@ static std::vector<PhaseConfig> compute_phases(uint64_t total_tokens) {
                 { 32768,  10'000'000'000ULL, 1000000.0f, "long_32k"  },
                 { 65536,   9'000'000'000ULL, 2500000.0f, "long_64k"  },
                 {131072,   9'000'000'000ULL, 5000000.0f, "long_128k" },
+            };
+        } else if (g_curriculum_spec == "220b_128k" || g_curriculum_spec == "220B_128K") {
+            // Tier A 1.37B 6-language Fertility-Balanced 220B progressive curriculum (4K->128K).
+            // Gives all 6 languages equal semantic capacity (~28B semantic units each) at <=2.7x
+            // epochs using corpus_175b + corpus_50b_ext + corpus_balance_25b + corpus_6tier_balanced_98k.
+            out = {
+                {  4096, 140'000'000'000ULL,  500000.0f, "base_4k"   },
+                {  8192,  26'000'000'000ULL,  500000.0f, "mid_8k"    },
+                { 16384,  16'000'000'000ULL,  750000.0f, "long_16k"  },
+                { 32768,  14'000'000'000ULL, 1000000.0f, "long_32k"  },
+                { 65536,  12'000'000'000ULL, 2500000.0f, "long_64k"  },
+                {131072,  12'000'000'000ULL, 5000000.0f, "long_128k" },
             };
         } else {
             // Parse comma-separated "seq:tokens[@theta]" entries
@@ -902,6 +989,12 @@ void save_checkpoint(const std::string& dir,
         ss << "tok_fingerprint=" << g_tok_fingerprint << "\n";
         ss << "optimizer=" << g_optimizer << "\n";
         ss << "rope_theta_global=" << ROPE_THETA_GLOBAL << "\n";
+        ss << "clkt_tokens_read=" << g_clkt_tokens_read << "\n";
+        ss << "clkt_tokens_exposed=" << g_clkt_tokens_exposed << "\n";
+        ss << "clkt_tokens_loss=" << g_clkt_tokens_loss << "\n";
+        ss << "clkt_pairs_complete=" << g_clkt_pairs_complete << "\n";
+        ss << "clkt_pairs_committed=" << g_clkt_pairs_committed << "\n";
+        if (!g_clkt_manifest.empty()) ss << "clkt_manifest=" << g_clkt_manifest << "\n";
 
         const std::string state_tmp = state_path + ".tmp";
         bool committed = false;
@@ -1133,6 +1226,11 @@ int main(int argc, char** argv) {
         else if (arg == "--debug_steps" && i+1 < argc)   g_debug_steps = std::max(0, std::stoi(argv[++i]));
         else if (arg == "--eval_every_tokens" && i+1 < argc) g_eval_every_tokens = std::stoull(argv[++i]);
         else if (arg == "--eval_infer_bin" && i+1 < argc)   g_eval_infer_bin = argv[++i];
+        else if (arg == "--clkt_manifest" && i+1 < argc)    g_clkt_manifest = argv[++i];
+        else if (arg == "--clkt_debug_mask")                g_clkt_debug_mask = true;
+        else if (arg == "--clkt_eval_probes" && i+1 < argc) g_clkt_eval_probes = argv[++i];
+        else if (arg == "--clkt_eval_unseen" && i+1 < argc) g_clkt_eval_unseen = argv[++i];
+        else if (arg == "--clkt_eval_out" && i+1 < argc)    g_clkt_eval_out = argv[++i];
         else if (arg == "--resume")                   g_resume = true;
         else if (arg == "--ddp")                      g_use_ddp = true;
         else if (arg == "--num_gpus" && i+1 < argc)   g_num_gpus = std::stoi(argv[++i]);
@@ -1153,7 +1251,12 @@ int main(int argc, char** argv) {
             printf("  --wsd_decay_tokens <N>    WSD decay/anneal tokens (supports K/M/B) [auto: 10%%]\n");
             printf("  --wsd_decay_shape <name>  WSD decay curve: 'sqrt', 'cosine', or 'linear' [sqrt]\n");
             printf("  --min_lr <float>          Floor LR [auto: 0.0 for WSD, 0.1*lr for cosine]\n");
-            printf("  --curriculum <spec>       Context curriculum: '100b', '180b_128k', or 'seq:toks[@theta],...'\n");
+            printf("  --curriculum <spec>       Context curriculum: '100b', '180b_128k', '220b_128k', or 'seq:toks[@theta],...'\n");
+            printf("  --clkt_manifest <path>    CLKT 5D manifest JSON (enables pair-preserving packer & non-PAD budget)\n");
+            printf("  --clkt_debug_mask         Verify doc_id/pos_id/mask invariants for every CLKT PairSpan\n");
+            printf("  --clkt_eval_probes <path> CLKT dev probes JSONL for phase-end evaluation gate\n");
+            printf("  --clkt_eval_unseen <path> CLKT unseen control JSONL for phase-end evaluation gate\n");
+            printf("  --clkt_eval_out <dir>     Output root for CLKT phase-end evaluation reports\n");
             printf("  --upload_on_phase_end     Save & synchronously upload ckpt at each context phase end [default: on]\n");
             printf("  --no_upload_on_phase_end  Disable automatic upload at context phase boundaries\n");
             printf("  --vram_probe_on_switch    Probe GPU VRAM before escalating context; stop cleanly if OOM [default: on]\n");
@@ -1559,6 +1662,16 @@ int main(int argc, char** argv) {
                     };
                     if (line.find("tokens_processed=") == 0)
                         g_tokens_processed = parse_ull("tokens_processed", 17);
+                    else if (line.find("clkt_tokens_read=") == 0)
+                        g_clkt_tokens_read = parse_ull("clkt_tokens_read", 17);
+                    else if (line.find("clkt_tokens_exposed=") == 0)
+                        g_clkt_tokens_exposed = parse_ull("clkt_tokens_exposed", 20);
+                    else if (line.find("clkt_tokens_loss=") == 0)
+                        g_clkt_tokens_loss = parse_ull("clkt_tokens_loss", 17);
+                    else if (line.find("clkt_pairs_complete=") == 0)
+                        g_clkt_pairs_complete = parse_ull("clkt_pairs_complete", 20);
+                    else if (line.find("clkt_pairs_committed=") == 0)
+                        g_clkt_pairs_committed = parse_ull("clkt_pairs_committed", 21);
                     else if (line.find("extension_anchor=") == 0)
                         g_extension_anchor = parse_ull("extension_anchor", 17);
                     else if (line.find("step=") == 0)
@@ -1683,9 +1796,36 @@ int main(int argc, char** argv) {
     // inside the if (g_resume) block above.
     if (!g_resume) phase_switch_step = start_step - 1'000'000;
 
-    // Init eval milestone AFTER --resume restores g_tokens_processed (avoids spurious step-1 eval!)
+    // P4.03: Validate --clkt_manifest before dataset.init() (reject missing file or curriculum conflict)
+    if (!g_clkt_manifest.empty()) {
+        if (!fs::exists(g_clkt_manifest)) {
+            fprintf(stderr, "[ERR][CLKT] --clkt_manifest not found: %s\n", g_clkt_manifest.c_str());
+            return 1;
+        }
+        if (!g_doc_mask) {
+            fprintf(stderr, "[ERR][CLKT] --no_doc_mask is forbidden in CLKT mode (breaks document isolation)\n");
+            return 1;
+        }
+        std::ifstream mf(g_clkt_manifest);
+        std::string mraw((std::istreambuf_iterator<char>(mf)), std::istreambuf_iterator<char>());
+        size_t tp = mraw.find("\"total_tokens\"");
+        if (tp != std::string::npos) {
+            size_t col = mraw.find(':', tp);
+            if (col != std::string::npos) {
+                while (col + 1 < mraw.size() && (mraw[col + 1] == ' ' || mraw[col + 1] == '\t')) ++col;
+                uint64_t m_tot = std::strtoull(mraw.c_str() + col + 1, nullptr, 10);
+                if (m_tot > 0 && g_max_tokens_explicit && g_max_tokens != m_tot) {
+                    fprintf(stderr, "[ERR][CLKT] --max_tokens (%llu) != manifest total_tokens (%llu)\n",
+                            (unsigned long long)g_max_tokens, (unsigned long long)m_tot);
+                    return 1;
+                }
+            }
+        }
+    }
+
+    // Init eval milestone AFTER --resume restores counters (avoids spurious step-1 eval!)
     if (g_eval_every_tokens > 0) {
-        g_next_eval_tokens = ((g_tokens_processed / g_eval_every_tokens) + 1) * g_eval_every_tokens;
+        g_next_eval_tokens = ((budget_progress() / g_eval_every_tokens) + 1) * g_eval_every_tokens;
         printf("[EVAL] Next eval milestone at %s tokens\n", fmt_tok(g_next_eval_tokens).c_str());
     }
 
@@ -1703,10 +1843,10 @@ int main(int argc, char** argv) {
     }
     auto phases = compute_phases(g_max_tokens);
     {
-        const auto& init_phase = get_phase_for_tokens(g_tokens_processed, phases);
+        const auto& init_phase = get_phase_for_tokens(budget_progress(), phases);
         if (!g_curriculum_spec.empty()) {
             g_max_seq = init_phase.seq_len;
-            g_current_phase = (int)get_phase_idx_for_tokens(g_tokens_processed, phases);
+            g_current_phase = (int)get_phase_idx_for_tokens(budget_progress(), phases);
         }
         if (init_phase.rope_theta_global > 0.0f) {
             ROPE_THETA_GLOBAL = init_phase.rope_theta_global;
@@ -1738,13 +1878,15 @@ int main(int argc, char** argv) {
     // ─── Init dataset ──────────────────────────────────────────────────────
     PretrainDatasetConfig ds_cfg;
     ds_cfg.corpus_root = g_data_dir;
+    ds_cfg.manifest_path = g_clkt_manifest;
     ds_cfg.seq_len = g_max_seq;
     ds_cfg.batch_size = g_batch_size;
     ds_cfg.bos_id = (uint32_t)tok_bos;
     ds_cfg.eos_id = (uint32_t)tok_eos;
+    ds_cfg.pad_id = (uint32_t)tok_pad;
     // Dataset RNG seed advances with BOTH tokens and step so resuming inside
     // the same 1M-token window still advances to a fresh data stream.
-    ds_cfg.seed = 42ULL + (g_tokens_processed / 1000000ULL) * 100003ULL
+    ds_cfg.seed = 42ULL + (budget_progress() / 1000000ULL) * 100003ULL
                 + (uint64_t)start_step * 997ULL;
 #ifdef USE_DDP
     // Each DDP rank reads a different data stream (otherwise both GPUs train on
@@ -1754,9 +1896,65 @@ int main(int argc, char** argv) {
     ds_cfg.weighted_sampling = true;
 
     printf("[DATA] dataset seed=%llu (from tokens=%s)\n",
-           (unsigned long long)ds_cfg.seed, fmt_tok(g_tokens_processed).c_str());
+           (unsigned long long)ds_cfg.seed, fmt_tok(budget_progress()).c_str());
 
     PretrainDataset dataset(ds_cfg);
+    // P4.08: Restore per-rank CLKT sampler state BEFORE starting prefetch thread!
+    if (g_resume && !g_clkt_manifest.empty()) {
+        int my_rank = 0, my_world = 1;
+#ifdef USE_DDP
+        if (g_use_ddp) { my_rank = cuda::ddp::rank(); my_world = g_num_gpus; }
+#endif
+        std::string commit_marker = g_checkpoint_dir + "/sampler_commit.txt";
+        std::string rank_state = g_checkpoint_dir + "/sampler_rank" + std::to_string(my_rank) + ".state";
+        if (fs::exists(commit_marker) && fs::exists(rank_state)) {
+            if (!dataset.load_sampler_state(rank_state, my_world)) {
+                fprintf(stderr, "[ERR][CLKT] Failed restoring sampler state %s (world_size/manifest mismatch)\n",
+                        rank_state.c_str());
+                return 1;
+            }
+            printf("[RESUME][CLKT] Restored rank %d sampler state from %s\n", my_rank, rank_state.c_str());
+        }
+    }
+    // P5.02: On resume, check for any pending/failed CLKT phase gate before advancing phase!
+    if (g_resume && !g_clkt_eval_probes.empty()) {
+        for (const auto& entry : fs::directory_iterator(g_checkpoint_dir)) {
+            std::string fn = entry.path().filename().string();
+            if (fn.rfind("clkt_gate_", 0) == 0 && fn.size() > 14 && fn.substr(fn.size() - 4) == ".txt") {
+                std::ifstream gf(entry.path());
+                std::string line, status, model_p, ptag;
+                int pseq = g_max_seq, pstep = start_step;
+                uint64_t ptok = budget_progress();
+                while (std::getline(gf, line)) {
+                    if (line.rfind("status=", 0) == 0) status = line.substr(7);
+                    else if (line.rfind("model=", 0) == 0) model_p = line.substr(6);
+                    else if (line.rfind("phase_tag=", 0) == 0) ptag = line.substr(10);
+                    else if (line.rfind("phase_seq=", 0) == 0) pseq = std::stoi(line.substr(10));
+                    else if (line.rfind("step=", 0) == 0) pstep = std::stoi(line.substr(5));
+                    else if (line.rfind("tokens=", 0) == 0) ptok = std::stoull(line.substr(7));
+                }
+                if (status != "passed" && !model_p.empty()) {
+                    int grc = 0;
+#ifdef USE_DDP
+                    if (!g_use_ddp || cuda::ddp::is_main())
+#endif
+                    {
+                        std::string cfg_p = g_checkpoint_dir + "/config_phase_" + ptag + ".json";
+                        if (!fs::exists(cfg_p)) g_arch.save(cfg_p);
+                        grc = run_clkt_eval(g_checkpoint_dir, model_p, cfg_p, pseq, pstep, ptok, ptag);
+                    }
+#ifdef USE_DDP
+                    if (g_use_ddp) grc = (int)cuda::ddp::allreduce_scalar_max((float)grc);
+#endif
+                    if (grc != 0) {
+                        fprintf(stderr, "[CLKT-GATE] Resume blocked: pending gate '%s' still failing (rc=%d).\n",
+                                ptag.c_str(), grc);
+                        return 1;
+                    }
+                }
+            }
+        }
+    }
     dataset.set_tokenize_fn([&tok](const std::string& text, std::vector<uint32_t>& out) {
         auto ids = tok.encode(text, true, true);
         out.assign(ids.begin(), ids.end());
@@ -2033,9 +2231,9 @@ int main(int argc, char** argv) {
 
     bool uploaded_at_phase_stop = false;
 
-    while (g_tokens_processed < g_max_tokens && !g_stop_requested) {
+    while (budget_progress() < g_max_tokens && !g_stop_requested) {
         // Update seq_len & global RoPE theta based on multi-stage curriculum phase
-        const size_t new_phase_idx = get_phase_idx_for_tokens(g_tokens_processed, phases);
+        const size_t new_phase_idx = get_phase_idx_for_tokens(budget_progress(), phases);
         const auto&  cur_phase_cfg = phases[new_phase_idx];
         const int    cur_seq       = cur_phase_cfg.seq_len;
         const bool   theta_changed = (cur_phase_cfg.rope_theta_global > 0.0f &&
@@ -2092,6 +2290,16 @@ int main(int argc, char** argv) {
                         fflush(stdout);
                     }
 
+                    // P5.01: Run CLKT closed-book dev gate alongside NTP at phase end (rank 0)
+                    int clkt_gate_rc = 0;
+                    if (!g_clkt_eval_probes.empty()) {
+                        std::string phase_cfg = g_checkpoint_dir + "/config_phase_seq" + std::to_string(prev_seq) + ".json";
+                        std::string phase_model = g_checkpoint_dir + "/ckpt_pretrain" + tag + ".safetensors";
+                        clkt_gate_rc = run_clkt_eval(g_checkpoint_dir, phase_model, phase_cfg,
+                                                     prev_seq, step, budget_progress(),
+                                                     "seq" + std::to_string(prev_seq));
+                    }
+
                     if (g_upload_on_phase_end && !guard_stopping()) {
                         std::string script = g_upload_script.empty()
                             ? "python3 scripts/upload_gdrive.py"
@@ -2109,10 +2317,19 @@ int main(int argc, char** argv) {
                         printf("[PHASE-GATE] Upload finished (rc=%d).\n", rc);
                         fflush(stdout);
                     }
+                    if (clkt_gate_rc != 0) g_stop_requested = true;
 #ifdef USE_DDP
                 }
-                if (g_use_ddp) (void)cuda::ddp::allreduce_scalar_max(0.0f); // barrier after rank-0 upload
+                if (g_use_ddp) {
+                    // Propagate CLKT gate failure unanimously across all DDP ranks before promoting phase
+                    float stop_any = cuda::ddp::allreduce_scalar_max(g_stop_requested ? 1.0f : 0.0f);
+                    if (stop_any > 0.5f) g_stop_requested = true;
+                }
 #endif
+                if (g_stop_requested) {
+                    uploaded_at_phase_stop = g_upload_on_phase_end;
+                    break;
+                }
 
                 if (g_vram_probe_on_switch) {
                     int next_batch = g_batch_size;
@@ -2169,7 +2386,10 @@ int main(int argc, char** argv) {
                 }
                 dims.B = g_batch_size;
                 dims.S = g_max_seq;
-                dataset.set_seq_len((uint32_t)g_max_seq);
+                dataset.transition_phase((uint32_t)new_phase_idx, (uint32_t)g_max_seq);
+            } else if ((int)new_phase_idx != g_current_phase) {
+                // P4.05: Synchronize phase/quota change even when seq_len stays the same
+                dataset.transition_phase((uint32_t)new_phase_idx, (uint32_t)g_max_seq);
             }
 
             if (step > start_step && (seq_changed || theta_changed))
@@ -2196,14 +2416,15 @@ int main(int argc, char** argv) {
 
         // ─── LR schedule (evaluated once per global optimizer step) ────────
         float lr = 0.0f;
+        const uint64_t prog_toks = budget_progress();
         if (use_wsd) {
-            lr = wsd_lr_tokens(g_tokens_processed, warmup_tokens, wsd_decay_tokens,
+            lr = wsd_lr_tokens(prog_toks, warmup_tokens, wsd_decay_tokens,
                                g_lr, min_lr, g_max_tokens, g_wsd_decay_shape);
         } else {
-            uint64_t schedule_token = g_tokens_processed, schedule_budget = g_max_tokens;
-            if (g_extension_anchor && g_extension_anchor < previous_budget && g_max_tokens > previous_budget && g_tokens_processed >= g_extension_anchor) {
+            uint64_t schedule_token = prog_toks, schedule_budget = g_max_tokens;
+            if (g_extension_anchor && g_extension_anchor < previous_budget && g_max_tokens > previous_budget && prog_toks >= g_extension_anchor) {
                 schedule_budget = previous_budget;
-                schedule_token = g_extension_anchor + (uint64_t)((double)(g_tokens_processed-g_extension_anchor) *
+                schedule_token = g_extension_anchor + (uint64_t)((double)(prog_toks-g_extension_anchor) *
                                  (previous_budget-g_extension_anchor) / (g_max_tokens-g_extension_anchor));
             }
             lr = cosine_lr_tokens(schedule_token, warmup_tokens, g_lr, min_lr, schedule_budget);
@@ -2234,6 +2455,10 @@ int main(int argc, char** argv) {
 #endif
         double global_loss_sum = 0.0;
         uint64_t global_tok_count = 0;
+        uint64_t step_clkt_read = 0;
+        uint64_t step_clkt_exposed = 0;
+        uint64_t step_clkt_loss = 0;
+        uint64_t step_clkt_pairs = 0;
         int actual_micros = 0;
         bool dataset_eof = false;
 
@@ -2243,10 +2468,14 @@ int main(int argc, char** argv) {
 
             // Fetch micro-batch from streaming dataset
             std::vector<uint32_t> batch_raw(BS);
-            if (!dataset.next_batch(batch_raw.data(), B)) {
+            ClktBatchMeta clkt_meta;
+            const bool want_clkt_meta = (!g_clkt_manifest.empty() || g_clkt_debug_mask);
+            if (!dataset.next_batch(batch_raw.data(), B, want_clkt_meta ? &clkt_meta : nullptr)) {
                 dataset_eof = true;
                 break;
             }
+            step_clkt_read  += (uint64_t)BS;
+            step_clkt_pairs += clkt_meta.pairs_complete;
 
             // Build targets (shift left by 1), intra-document IDs/positions, and mask
             std::vector<int> tokens_cpu(BS), targets_cpu(BS);
@@ -2256,7 +2485,10 @@ int main(int argc, char** argv) {
                 pos_ids_cpu.resize(BS);
             }
             std::vector<float> mask_cpu(BS, 0.0f);
-            for (int i = 0; i < BS; i++) tokens_cpu[i] = (int)batch_raw[i];
+            for (int i = 0; i < BS; i++) {
+                tokens_cpu[i] = (int)batch_raw[i];
+                if (batch_raw[i] != (uint32_t)tok_pad) step_clkt_exposed++;
+            }
             int micro_tok_count = 0;
             for (int b = 0; b < B; b++) {
                 if (g_doc_mask) {
@@ -2290,8 +2522,36 @@ int main(int argc, char** argv) {
                     }
                 }
                 targets_cpu[b * S + S - 1] = tok_eos;
+                // P3.06: Verify PairSpan doc_id continuity, monotonic pos_id, and active shifted target mask
+                if (g_clkt_debug_mask && g_doc_mask && b < (int)clkt_meta.sample_spans.size()) {
+                    for (const auto& sp : clkt_meta.sample_spans[b]) {
+                        if (sp.begin >= sp.end || sp.end > (uint32_t)S) {
+                            fprintf(stderr, "[FATAL][CLKT-MASK] Span OOB [%u,%u) for S=%d\n", sp.begin, sp.end, S);
+                            std::abort();
+                        }
+                        if (doc_ids_cpu[b * S + sp.begin] != doc_ids_cpu[b * S + sp.end - 1]) {
+                            fprintf(stderr, "[FATAL][CLKT-MASK] Pair %s split across doc_id (%d != %d)\n",
+                                    sp.record_id.c_str(), doc_ids_cpu[b * S + sp.begin], doc_ids_cpu[b * S + sp.end - 1]);
+                            std::abort();
+                        }
+                        for (uint32_t p = sp.begin + 1; p < sp.end; ++p) {
+                            if (pos_ids_cpu[b * S + p] != pos_ids_cpu[b * S + p - 1] + 1) {
+                                fprintf(stderr, "[FATAL][CLKT-MASK] Position reset inside pair %s at %u\n",
+                                        sp.record_id.c_str(), p);
+                                std::abort();
+                            }
+                        }
+                        if (sp.target_begin > sp.begin && sp.target_begin < sp.end &&
+                            mask_cpu[b * S + sp.target_begin - 1] < 0.5f) {
+                            fprintf(stderr, "[FATAL][CLKT-MASK] Shifted target mask inactive for pair %s at %u\n",
+                                    sp.record_id.c_str(), sp.target_begin - 1);
+                            std::abort();
+                        }
+                    }
+                }
             }
             global_tok_count += (uint64_t)micro_tok_count;
+            step_clkt_loss   += (uint64_t)micro_tok_count;
 
             // Upload to GPU
             cuda::CudaTensor d_tokens  = cuda::CudaTensor::from_host(tokens_cpu.data(), {B, S});
@@ -2704,24 +2964,47 @@ int main(int argc, char** argv) {
         } // end if (!skip_this_step)
 
         // ─── UPDATE COUNTERS ──────────────────────────────────────────────
-        // DDP: each GPU processes actual_micros * B samples, total = actual_micros * B * S * world_size
+        // P3.07 / P4.06: Exact 64-bit DDP reduction for CLKT read/exposed/loss/pair counters.
+        // Exposed/loss/committed counters advance ONLY when optimizer step actually succeeded!
+        {
+            uint64_t d_read  = step_clkt_read;
+            uint64_t d_pairs = step_clkt_pairs;
+            uint64_t d_exp   = skip_this_step ? 0ULL : step_clkt_exposed;
+            uint64_t d_loss  = skip_this_step ? 0ULL : step_clkt_loss;
+            uint64_t d_comm  = skip_this_step ? 0ULL : step_clkt_pairs;
+#ifdef USE_DDP
+            if (g_use_ddp) {
+                d_read  = cuda::ddp::allreduce_u64_sum(d_read);
+                d_pairs = cuda::ddp::allreduce_u64_sum(d_pairs);
+                d_exp   = cuda::ddp::allreduce_u64_sum(d_exp);
+                d_loss  = cuda::ddp::allreduce_u64_sum(d_loss);
+                d_comm  = cuda::ddp::allreduce_u64_sum(d_comm);
+            }
+#endif
+            g_clkt_tokens_read     += d_read;
+            g_clkt_pairs_complete  += d_pairs;
+            g_clkt_tokens_exposed  += d_exp;
+            g_clkt_tokens_loss     += d_loss;
+            g_clkt_pairs_committed += d_comm;
+        }
+        // Legacy slot counter preserved for throughput compatibility
         g_tokens_processed += (uint64_t)actual_micros * (uint64_t)B * (uint64_t)S * (uint64_t)effective_world;
         step++;
         if (any_eof) break;
 
         // ─── EVAL MILESTONE CHECK ──────────────────────────────────────────
-        if (g_eval_every_tokens > 0 && g_tokens_processed >= g_next_eval_tokens) {
+        if (g_eval_every_tokens > 0 && budget_progress() >= g_next_eval_tokens) {
 #ifdef USE_DDP
             if (!g_use_ddp || cuda::ddp::is_main())
 #endif
             {
                 run_eval(g_checkpoint_dir, params, master_params, adamw_m, adamw_v,
-                         g_tokens_processed, step,
+                         budget_progress(), step,
                          ema_loss, ema_local_min, lr_decay_factor,
                          running_loss / std::max(running_count, 1),
                          lr, last_grad_norm, S, g_current_phase);
             }
-            g_next_eval_tokens = ((g_tokens_processed / g_eval_every_tokens) + 1)
+            g_next_eval_tokens = ((budget_progress() / g_eval_every_tokens) + 1)
                                  * g_eval_every_tokens;
         }
 
@@ -2746,9 +3029,9 @@ int main(int argc, char** argv) {
             double inst_tok_s = interval > 0 ? toks_done / interval : 0.0;
             double s_per_step = steps_done > 0 ? interval / steps_done : 0.0;
 
-            double frac = (double)g_tokens_processed / (double)g_max_tokens;
+            double frac = (double)budget_progress() / (double)g_max_tokens;
             double eta = inst_tok_s > 0
-                       ? (double)(g_max_tokens - g_tokens_processed) / inst_tok_s
+                       ? (double)(g_max_tokens - std::min(budget_progress(), g_max_tokens)) / inst_tok_s
                        : -1.0;
 
             auto stats = cuda::get_gpu_stats(0);
@@ -2784,6 +3067,31 @@ int main(int argc, char** argv) {
         const bool timed_upload = upload_interval_sec > 0 &&
             Clock::now() - last_periodic_upload >= std::chrono::seconds(upload_interval_sec);
         if (should_checkpoint(step) || timed_upload) {
+            // P4.08: Write per-rank CLKT sampler state FIRST, validate all ranks, then publish commit marker on rank 0
+            if (!g_clkt_manifest.empty()) {
+                int my_rank = 0;
+#ifdef USE_DDP
+                if (g_use_ddp) my_rank = cuda::ddp::rank();
+#endif
+                std::string rank_state = g_checkpoint_dir + "/sampler_rank" + std::to_string(my_rank) + ".state";
+                bool local_saved = dataset.save_sampler_state(rank_state, step, effective_world);
+                bool all_saved = local_saved;
+#ifdef USE_DDP
+                if (g_use_ddp)
+                    all_saved = (cuda::ddp::allreduce_scalar_max(local_saved ? 0.0f : 1.0f) < 0.5f);
+#endif
+                if (all_saved && my_rank == 0) {
+                    std::string tmp_m = g_checkpoint_dir + "/sampler_commit.txt.tmp";
+                    std::ofstream mf(tmp_m, std::ios::binary | std::ios::trunc);
+                    if (mf) {
+                        mf << "step=" << step << "\nworld_size=" << effective_world
+                           << "\nexposed_tokens=" << g_clkt_tokens_exposed << "\n";
+                        mf.close();
+                        std::error_code ec;
+                        fs::rename(tmp_m, g_checkpoint_dir + "/sampler_commit.txt", ec);
+                    }
+                }
+            }
 #ifdef USE_DDP
             if (!g_use_ddp || cuda::ddp::is_main())
 #endif
@@ -2855,6 +3163,10 @@ int main(int argc, char** argv) {
         printf("[FINAL-EVAL] Running 6-lang x multi-domain NTP benchmark (seq=%d)...\n", g_max_seq);
         fflush(stdout);
         (void)system(ntp_cmd.c_str());
+        if (!g_clkt_eval_probes.empty()) {
+            (void)run_clkt_eval(g_checkpoint_dir, final_model, final_cfg,
+                                g_max_seq, step, budget_progress(), "final");
+        }
 #ifdef USE_DDP
         }
 #endif

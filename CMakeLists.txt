@@ -159,6 +159,17 @@ target_link_libraries(dataset_check PRIVATE
     bpe_tokenizer
 )
 
+# ─── CLKT pair-preserving packer harness (opt-in, no CUDA, P3.08) ──────────
+#   cmake --build build --target dataset_check test_clkt_packer
+#   ./build/test_clkt_packer
+add_executable(test_clkt_packer EXCLUDE_FROM_ALL
+    ${CMAKE_SOURCE_DIR}/tools/test_clkt_packer.cpp
+)
+target_link_libraries(test_clkt_packer PRIVATE
+    transformer_core
+    bpe_tokenizer
+)
+
 # ─── NCCL for DDP ──────────────────────────────────────────────────────────
 if(USE_DDP)
     find_library(NCCL_LIB nccl

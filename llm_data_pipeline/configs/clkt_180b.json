@@ -1,0 +1,37 @@
+{
+  "schema_version": "clkt.v1",
+  "plan_name": "clkt_180b",
+  "total_tokens": 180000000000,
+  "alignment_pct": 10,
+  "control_alignment_pct": 5,
+  "budget_shares_candidate": {
+    "general": 25,
+    "knowledge": 45,
+    "code": 20,
+    "alignment": 10
+  },
+  "budget_shares_control": {
+    "general": 30,
+    "knowledge": 45,
+    "code": 20,
+    "alignment": 5
+  },
+  "alignment_subquotas_ratio": {
+    "parallel": 6,
+    "wiki_comparable": 4,
+    "interleaved": 3,
+    "anchor": 2,
+    "qa": 2,
+    "code_switch": 1
+  },
+  "phase_pct": [65, 15, 8, 6, 4, 2],
+  "context": [4096, 8192, 16384, 32768, 65536, 131072],
+  "rope_theta_global": [500000, 500000, 750000, 1000000, 2500000, 5000000],
+  "phase_labels": ["base_4k", "mid_8k", "long_16k", "long_32k", "long_64k", "long_128k"],
+  "languages": ["en", "ja", "id", "ko", "zh", "ar"],
+  "max_group_repeats": 4,
+  "arch_config": "config_1b_128k.json",
+  "vocab_dir": "vocab_10",
+  "lr_schedule": "wsd",
+  "seed": 42
+}

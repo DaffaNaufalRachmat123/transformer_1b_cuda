@@ -22,6 +22,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import random
 import shutil
 import subprocess
 import sys
@@ -31,22 +32,49 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+
+from llm_data_pipeline.common.clkt_schema import (  # noqa: E402
+    CANONICAL_LANG_TAGS,
+    LANGS,
+    RecordMeta,
+    make_record_id,
+    normalize_lang,
+    stable_sha256,
+    validate_record,
+)
+from llm_data_pipeline.mixing.crosslingual import (  # noqa: E402
+    choose_edge,
+    render_interleaved,
+    render_pair,
+    rotate_interleaved_order,
+    valid_edges,
+)
+
 DOC_SEP = "\n<|endoftext|>\n"
 MB = 1024 * 1024
 USER_AGENT = "transformer-1b-cuda-crosslingual/1.0 (https://github.com/DaffaNaufalRachmat123/transformer_1b_cuda)"
 
-LANG_TAGS = {
-    "en": "<|lang_en|>",
-    "ja": "<|lang_ja|>",
-    "id": "<|lang_id|>",
-    "ko": "<|lang_ko|>",
-    "zh": "[ZH]",
-    "ar": "[AR]",
-}
+LANG_TAGS = dict(CANONICAL_LANG_TAGS)
 
 HOLDOUT_BENCHMARK_DENYLIST = {
     "global-mmlu", "kmmlu", "c-eval", "ceval", "jmedbench", "include-base-44", "include-lite-44",
+    "mmlu", "gsm8k", "humaneval", "mbpp", "mgsm", "kftt",
 }
+
+
+def is_denied_suite_or_title(name: str) -> bool:
+    low = (name or "").strip().casefold()
+    return any(d in low for d in HOLDOUT_BENCHMARK_DENYLIST)
+
+
+def _append_staging_record(staging_path: Path | None, rec: dict) -> None:
+    if staging_path is None:
+        return
+    staging_path.parent.mkdir(parents=True, exist_ok=True)
+    with staging_path.open("a", encoding="utf-8") as sfh:
+        sfh.write(json.dumps(rec, ensure_ascii=False, sort_keys=True) + "\n")
 
 # Seed high-value STEM/Medical/Math/CS/Humanities Wikipedia categories for QID bridging
 DEFAULT_SEED_TOPICS = [
@@ -112,10 +140,14 @@ def build_mdn_parallel(out_dir: Path, max_mb: int = 120) -> int:
                 if written >= budget:
                     break
                 rel = en_md.relative_to(en_web)
+                slug = str(rel).replace("\\", "/")
+                if is_denied_suite_or_title(slug):
+                    continue
                 en_txt = en_md.read_text(encoding="utf-8", errors="ignore").strip()
                 if len(en_txt) < 200 or len(en_txt) > 35_000:
                     continue
-                parts = [f"{LANG_TAGS['en']}\n{en_txt}"]
+                texts_by_lang = {"en": en_txt}
+                validated = []
                 for mdn_loc, lang_code in locale_map:
                     tr_md = tr_dir / "files" / mdn_loc / "web" / rel
                     if not tr_md.exists():
@@ -123,9 +155,27 @@ def build_mdn_parallel(out_dir: Path, max_mb: int = 120) -> int:
                     tr_txt = tr_md.read_text(encoding="utf-8", errors="ignore").strip()
                     if len(tr_txt) < 200 or len(tr_txt) > 35_000:
                         continue
-                    parts.append(f"<|translate|>{LANG_TAGS[lang_code]}\n{tr_txt}")
-                if len(parts) >= 2:
-                    rec = "\n".join(parts) + DOC_SEP
+                    texts_by_lang[lang_code] = tr_txt
+                    validated.append(("en", lang_code))
+                    validated.append((lang_code, "en"))
+                if len(texts_by_lang) >= 2:
+                    # Emit one directed pair with rotated direction (not EN-only)
+                    edges = valid_edges(texts_by_lang, "parallel", validated_pairs=validated)
+                    rng = random.Random(stable_sha256(slug))
+                    src_l, tgt_l = rng.choice(edges)
+                    rendered, _ = render_pair(src_l, tgt_l, texts_by_lang[src_l], texts_by_lang[tgt_l], task="parallel")
+                    meta = RecordMeta(
+                        record_id=make_record_id(f"mdn:{slug}", "parallel", src_l, tgt_l, stable_sha256(rendered)),
+                        group_id=f"mdn:{slug}", source_id=f"mdn:{slug}", license="cc-by-sa-2.5",
+                        domain="code", task="parallel", split="train",
+                        src_lang=src_l, tgt_lang=tgt_l, quality=1.0,
+                        token_count=max(1, len(rendered.encode("utf-8")) // 3),
+                        content_hash=stable_sha256(rendered), tokenizer_version="vocab_10",
+                    )
+                    ok_v, _ = validate_record(meta)
+                    if not ok_v:
+                        continue
+                    rec = rendered + DOC_SEP
                     fh.write(rec)
                     written += len(rec.encode("utf-8"))
                     pairs += 1
@@ -181,15 +231,21 @@ def build_wiki_qid_bridges(out_dir: Path, topics: list[str]) -> int:
                 if len(en_ext) < 200:
                     continue
                 ll_map = {ll["lang"]: ll["*"] for ll in page.get("langlinks", []) if ll.get("lang") in target_langs}
-                parts = [f"{LANG_TAGS['en']} # {title}\n{en_ext}"]
+                if is_denied_suite_or_title(title):
+                    continue
+                texts_by_lang = {"en": f"# {title}\n{en_ext}"}
                 for lg in target_langs:
                     if lg in ll_map:
                         tr_ext = fetch_wiki_extract(lg, ll_map[lg])
                         if tr_ext:
-                            parts.append(f"<|translate|>{LANG_TAGS[lg]} # {ll_map[lg]}\n{tr_ext}")
+                            texts_by_lang[lg] = f"# {ll_map[lg]}\n{tr_ext}"
                         time.sleep(0.15)
-                if len(parts) >= 3:
-                    fh.write("\n".join(parts) + DOC_SEP)
+                if len(texts_by_lang) >= 2:
+                    # P2.02: Wikipedia langlinks are COMPARABLE (topic-linked), NOT <|translate|>!
+                    rng = random.Random(stable_sha256(title))
+                    order = rotate_interleaved_order(texts_by_lang.keys(), rng)
+                    rendered = render_interleaved(texts_by_lang, order, task="comparable")
+                    fh.write(rendered + DOC_SEP)
                     docs += 1
                 time.sleep(0.2)
             except Exception as e:
@@ -198,10 +254,138 @@ def build_wiki_qid_bridges(out_dir: Path, topics: list[str]) -> int:
     return docs
 
 
+def build_wikidata_anchors(
+    out_dir: Path,
+    dump_path: Path,
+    staging_out: Path | None = None,
+    seed: int = 42,
+    split_by_qid: dict[str, str] | None = None,
+) -> dict:
+    """P2.01 / P2.02: Build verified multilingual concept/entity anchor blocks from local Wikidata JSONL.
+
+    Strict rules:
+      - Every record MUST have a valid QID (`^Q[0-9]+$`). Identical aliases without valid QID are
+        NEVER auto-merged and are rejected/quarantined.
+      - Never emits `<|translate|>` on anchor records (uses `task='anchor'`).
+      - Enforces HOLDOUT_BENCHMARK_DENYLIST and `validate_record()` on real write path.
+    """
+    if not dump_path or not dump_path.is_file():
+        raise FileNotFoundError(
+            f"[WIKIDATA-ANCHORS] Required local Wikidata JSONL dump not found: {dump_path}. "
+            "Pass --wikidata_dump <path/to/entities.jsonl>."
+        )
+
+    out_p = out_dir / "mixed" / "wikidata_anchors_6lang.txt"
+    out_p.parent.mkdir(parents=True, exist_ok=True)
+    rng = random.Random(seed)
+    stats = {"input": 0, "accepted": 0, "rejected": 0, "quarantined": 0, "by_dir": {}}
+    seen_qids: set[str] = set()
+    opening_counts: dict[str, int] = {}
+
+    with dump_path.open("r", encoding="utf-8") as fin, out_p.open("w", encoding="utf-8") as fh:
+        for line in fin:
+            line = line.strip()
+            if not line:
+                continue
+            stats["input"] += 1
+            try:
+                ent = json.loads(line)
+            except Exception:
+                stats["rejected"] += 1
+                continue
+            qid = str(ent.get("qid") or ent.get("id") or "").strip()
+            if not (qid.startswith("Q") and qid[1:].isdigit()):
+                stats["quarantined"] += 1
+                continue
+            if qid in seen_qids:
+                stats["rejected"] += 1
+                continue
+            seen_qids.add(qid)
+
+            labels_raw = ent.get("labels") or ent.get("texts") or {}
+            texts = {}
+            for k, v in labels_raw.items():
+                lg = normalize_lang(k)
+                val = v.get("value", "") if isinstance(v, dict) else str(v or "")
+                val = val.strip()
+                if lg in LANGS and val:
+                    texts[lg] = val
+
+            domain = str(ent.get("domain") or "science").strip().lower()
+            if is_denied_suite_or_title(str(ent.get("suite", ""))) or any(is_denied_suite_or_title(v) for v in texts.values()):
+                stats["rejected"] += 1
+                continue
+            if len(texts) < 2:
+                stats["rejected"] += 1
+                continue
+
+            split = (split_by_qid or {}).get(qid, str(ent.get("split", "train")).strip().lower())
+            edges = valid_edges(texts, task="anchor")
+            target = {e: 10**9 for e in edges}
+            delivered = {e: stats["by_dir"].get(f"{e[0]}->{e[1]}", 0) for e in edges}
+            edge = choose_edge(texts, edges, target, delivered, rng)
+            if edge is None:
+                stats["rejected"] += 1
+                continue
+            src_l, tgt_l = edge
+            rendered, _ = render_pair(src_l, tgt_l, texts[src_l], texts[tgt_l], task="anchor")
+            chash = stable_sha256(rendered)
+            rec_id = make_record_id(f"wd:{qid}", "anchor", src_l, tgt_l, chash)
+            meta = RecordMeta(
+                record_id=rec_id,
+                group_id=f"wd:{qid}",
+                source_id=f"wikidata:{qid}",
+                license=str(ent.get("license") or "cc0"),
+                domain=domain,
+                task="anchor",
+                split=split,
+                src_lang=src_l,
+                tgt_lang=tgt_l,
+                quality=float(ent.get("quality", 1.0)),
+                token_count=max(1, len(rendered.encode("utf-8")) // 3),
+                content_hash=chash,
+                tokenizer_version="vocab_10",
+            )
+            ok_v, _ = validate_record(meta)
+            if not ok_v:
+                stats["rejected"] += 1
+                continue
+
+            fh.write(rendered + DOC_SEP)
+            stats["accepted"] += 1
+            dkey = f"{src_l}->{tgt_l}"
+            stats["by_dir"][dkey] = stats["by_dir"].get(dkey, 0) + 1
+            opening_counts[src_l] = opening_counts.get(src_l, 0) + 1
+
+            _append_staging_record(staging_out, {
+                "group_id": f"wd:{qid}",
+                "source_id": f"wikidata:{qid}",
+                "task": "anchor",
+                "domain": domain,
+                "texts": texts,
+                "quality": meta.quality,
+                "split": split,
+                "selected_edge": [src_l, tgt_l],
+                "record_id": rec_id,
+            })
+
+    print(
+        f"[WIKIDATA-ANCHORS] in={stats['input']} accepted={stats['accepted']} "
+        f"rejected={stats['rejected']} quarantined={stats['quarantined']} -> {out_p}",
+        flush=True,
+    )
+    return stats
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description="Build zero-distillation 6-language cross-lingual bridges.")
     ap.add_argument("--out_dir", type=Path, required=True)
-    ap.add_argument("--mode", choices=["mdn_parallel", "wiki_qid_api", "all"], default="all")
+    ap.add_argument("--mode", choices=["mdn_parallel", "wiki_qid_api", "wikidata_anchors", "all"], default="all")
+    ap.add_argument("--wikidata_dump", type=Path, default=None,
+                    help="Local Wikidata entities JSONL dump for --mode wikidata_anchors")
+    ap.add_argument("--staging_out", type=Path, default=None,
+                    help="Optional staging JSONL path (e.g. data/clkt/staging/bridges.jsonl)")
+    ap.add_argument("--seed", type=int, default=42)
     ap.add_argument("--max_mdn_mb", type=int, default=120)
     ap.add_argument("--dry_run", action="store_true")
     args = ap.parse_args()
@@ -218,6 +402,15 @@ def main() -> int:
         build_mdn_parallel(args.out_dir, args.max_mdn_mb)
     if args.mode in ("wiki_qid_api", "all"):
         build_wiki_qid_bridges(args.out_dir, DEFAULT_SEED_TOPICS)
+    if args.mode in ("wikidata_anchors", "all"):
+        if args.wikidata_dump is None:
+            print("[ERR] --wikidata_dump is required for mode 'wikidata_anchors' / 'all'", file=sys.stderr)
+            return 1
+        try:
+            build_wikidata_anchors(args.out_dir, args.wikidata_dump, staging_out=args.staging_out, seed=args.seed)
+        except FileNotFoundError as e:
+            print(str(e), file=sys.stderr)
+            return 1
     return 0
 
 

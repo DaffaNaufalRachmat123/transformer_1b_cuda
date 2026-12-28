@@ -1,0 +1,596 @@
+#!/usr/bin/env python3
+"""eval_crosslingual_transfer.py — Closed-book 30-direction CLKT evaluator (P1.05 / P1.07).
+
+Features:
+  - Evaluates each fact ONCE per language (6 single-shot calls, not 30 redundant calls), resetting
+    KV/session per query with NO retrieval, evidence, prior answers, or source translations.
+  - Supports both base-model `completion` prompts and SFT `instruct` prompts.
+  - Resumable predictions.jsonl: retries timed-out/errored rows without duplicating successful rows;
+    never silently drops failed inferences.
+  - Separates `correct` (factual semantic match + entity binding), `lang_ok` (target language
+    compliance; bare numbers return None, never auto-True), and `combined_ok` (`correct && lang_ok`).
+  - Computes exact 30-direction `transfer_matrix()`, 20 non-EN macro, weakest direction, cluster
+    bootstrap 95% CIs by fact_id, paired model intersection comparison, and separate unseen control
+    / evidence-QA diagnostics.
+"""
+
+from __future__ import annotations
+
+import argparse
+import csv
+import json
+import math
+import random
+import re
+import sys
+import time
+from collections import defaultdict
+from itertools import permutations
+from pathlib import Path
+from typing import Any, Callable, Optional
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(ROOT / "scripts"))
+
+from llm_data_pipeline.common.clkt_schema import (  # noqa: E402
+    ALL_30_DIRECTIONS,
+    LANGS,
+    NON_EN_20_DIRECTIONS,
+    SCHEMA_VERSION,
+)
+from audit_crosslingual_leakage import normalize_for_audit  # noqa: E402
+import eval_facts  # noqa: E402
+import eval_ntp_phase  # noqa: E402
+
+_EN_STOP = frozenset(("the", "is", "was", "in", "of", "by", "at", "to", "a", "an", "year", "length", "city"))
+_ID_STOP = frozenset(("yang", "di", "pada", "tahun", "adalah", "oleh", "dari", "dengan", "kota", "panjang"))
+
+
+def check_language_compliance(pred: str, expected_lang: str) -> Optional[bool]:
+    """Check whether `pred` is a genuine sentence in `expected_lang`.
+
+    Bare numbers/punctuation without alphabetic/script words return None (unassessable, NOT auto-True).
+    """
+    text = (pred or "").strip()
+    if not text:
+        return False
+
+    ja_kana = ko = han = ar = lat = 0
+    for ch in text:
+        o = ord(ch)
+        if (0x41 <= o <= 0x5A) or (0x61 <= o <= 0x7A):
+            lat += 1
+        elif 0x3040 <= o <= 0x30FF:
+            ja_kana += 1
+        elif (0xAC00 <= o <= 0xD7AF) or (0x1100 <= o <= 0x11FF):
+            ko += 1
+        elif 0x4E00 <= o <= 0x9FFF:
+            han += 1
+        elif 0x0600 <= o <= 0x06FF:
+            ar += 1
+
+    script_total = ja_kana + ko + han + ar + lat
+    # Bare number or single symbol (e.g. "2143") cannot prove language compliance
+    if script_total < 3:
+        return None
+
+    if expected_lang == "ja":
+        return ja_kana >= 1 and (ja_kana + han) * 2 >= script_total
+    if expected_lang == "ko":
+        return ko >= 2 and ko * 2 >= script_total
+    if expected_lang == "zh":
+        return han >= 2 and ja_kana == 0 and han * 2 >= script_total
+    if expected_lang == "ar":
+        return ar >= 3 and ar * 2 >= script_total
+    if expected_lang in ("en", "id"):
+        if lat * 2 < script_total:
+            return False
+        words = re.findall(r"[a-z]{2,}", text.lower())
+        if len(words) < 2:
+            return None
+        en_hits = sum(1 for w in words if w in _EN_STOP)
+        id_hits = sum(1 for w in words if w in _ID_STOP)
+        if expected_lang == "en":
+            return en_hits >= id_hits and (en_hits >= 1 or id_hits == 0)
+        return id_hits >= en_hits and (id_hits >= 1 or en_hits == 0)
+    return None
+
+
+def grade_prediction(probe: dict[str, Any], lang: str, pred: str) -> dict[str, Any]:
+    """Grade one closed-book prediction for factual accuracy, language compliance, and ambiguity."""
+    if not (pred or "").strip():
+        return {"correct": False, "lang_ok": False, "combined_ok": False, "ambiguous": False, "reason": "empty"}
+
+    norm_pred = normalize_for_audit(pred)
+    answers = (probe.get("answers") or {}).get(lang) or []
+    # Also allow canonical EN/normalized aliases if specified in probe answers[lang]
+    ans_norm = [normalize_for_audit(a) for a in answers if str(a).strip()]
+
+    # Check factual match using eval_facts + normalized multi-script lookup
+    val_ok = False
+    for a in ans_norm:
+        if not a:
+            continue
+        if re.fullmatch(r"[a-z0-9\- ]+", a):
+            if re.search(r"(?<![a-z0-9])" + re.escape(a) + r"(?![a-z0-9])", norm_pred):
+                val_ok = True
+                break
+        elif a in norm_pred:
+            val_ok = True
+            break
+
+    # Fallback to eval_facts.value_hit if category/value_* style row is passed
+    if not val_ok and ("value_en" in probe or "value_ja" in probe):
+        vh = eval_facts.value_hit(probe, pred, lang)
+        if vh is True:
+            val_ok = True
+
+    # Check whether the prompt itself leaked the answer (defensive guard for testability)
+    prompt_text = (probe.get("questions") or {}).get(lang, "")
+    prompt_norm = normalize_for_audit(prompt_text)
+    answer_in_prompt = any(
+        (re.search(r"(?<![a-z0-9])" + re.escape(a) + r"(?![a-z0-9])", prompt_norm) if re.fullmatch(r"[a-z0-9\- ]+", a) else a in prompt_norm)
+        for a in ans_norm if len(a) >= 2
+    )
+
+    lang_ok = check_language_compliance(pred, lang)
+    ambiguous = bool(val_ok and lang_ok is None)
+    combined_ok = bool(val_ok and (lang_ok is True))
+    return {
+        "correct": bool(val_ok),
+        "lang_ok": lang_ok,
+        "combined_ok": combined_ok,
+        "ambiguous": ambiguous,
+        "answer_in_prompt": answer_in_prompt,
+        "reason": "ok" if combined_ok else ("ambiguous_bare_value" if ambiguous else ("wrong_lang" if val_ok else "miss")),
+    }
+
+
+def format_probe_prompt(probe: dict[str, Any], lang: str, prompt_mode: str = "instruct") -> str:
+    """Build single-shot closed-book prompt (never includes evidence or reference answer)."""
+    if prompt_mode == "completion":
+        comp = (probe.get("completions") or {}).get(lang)
+        if comp:
+            return comp
+        return (probe.get("questions") or {}).get(lang, "")
+    q = (probe.get("questions") or {}).get(lang, "")
+    return f"<|user|>{q}<|assistant|>"
+
+
+def run_probe(
+    probes: list[dict[str, Any]],
+    out_predictions: Path,
+    checkpoint: str,
+    infer_fn: Optional[Callable[[str, str, dict[str, Any]], tuple[str, float, str]]] = None,
+    infer_bin: str = "./build_infer/infer",
+    config_path: str = "config_1b_128k.json",
+    vocab_dir: str = "vocab_10",
+    prompt_mode: str = "instruct",
+    prompt_version: str = "v1",
+    max_tokens: int = 48,
+    timeout: int = 120,
+    resume: bool = True,
+) -> list[dict[str, Any]]:
+    """Run closed-book single-shot queries (6 per fact), preserving timeouts and supporting clean resume."""
+    out_predictions.parent.mkdir(parents=True, exist_ok=True)
+
+    # Load existing successful rows on resume (retry timeouts/errors without duplicating ok rows)
+    existing_ok: dict[tuple[str, str], dict[str, Any]] = {}
+    if resume and out_predictions.is_file():
+        for ln in out_predictions.read_text(encoding="utf-8").splitlines():
+            ln = ln.strip()
+            if not ln:
+                continue
+            row = json.loads(ln)
+            key = (row["fact_id"], row["tgt_lang"])
+            if row.get("status") == "ok":
+                existing_ok[key] = row
+
+    final_rows: list[dict[str, Any]] = []
+    for probe in probes:
+        fid = probe["fact_id"]
+        for lg in LANGS:
+            key = (fid, lg)
+            if key in existing_ok:
+                final_rows.append(existing_ok[key])
+                continue
+
+            prompt = format_probe_prompt(probe, lg, prompt_mode=prompt_mode)
+            t0 = time.time()
+            status = "ok"
+            raw_out = ""
+            if infer_fn is not None:
+                try:
+                    raw_out, latency, status = infer_fn(prompt, lg, probe)
+                except TimeoutError:
+                    raw_out, latency, status = "", round(time.time() - t0, 3), "timeout"
+                except Exception as e:
+                    raw_out, latency, status = f"(error: {e})", round(time.time() - t0, 3), "error"
+            else:
+                raw_out, _probs, latency = eval_ntp_phase.run_infer_one(
+                    infer_bin=infer_bin,
+                    model_path=checkpoint,
+                    config_path=config_path,
+                    vocab_dir=vocab_dir,
+                    prompt=prompt,
+                    max_tokens=max_tokens,
+                    timeout=timeout,
+                )
+                if raw_out.startswith("(infer_error:"):
+                    status = "timeout" if "timed out" in raw_out.lower() else "error"
+
+            if status == "ok":
+                graded = grade_prediction(probe, lg, raw_out)
+            else:
+                graded = {
+                    "correct": False, "lang_ok": False, "combined_ok": False,
+                    "ambiguous": False, "answer_in_prompt": False, "reason": status,
+                }
+
+            rec = {
+                "schema_version": SCHEMA_VERSION,
+                "fact_id": fid,
+                "group_id": probe.get("group_id", fid),
+                "domain": probe.get("domain", "general"),
+                "split": probe.get("split", "dev"),
+                "src_lang": probe.get("src_lang"),
+                "tgt_lang": lg,
+                "prompt_mode": prompt_mode,
+                "prompt_version": prompt_version,
+                "checkpoint": checkpoint,
+                "raw_output": raw_out,
+                "latency_s": latency,
+                "status": status,
+                **graded,
+            }
+            final_rows.append(rec)
+
+    # Atomically rewrite deduplicated predictions.jsonl preserving every row including failures
+    tmp = out_predictions.with_suffix(".jsonl.tmp")
+    with tmp.open("w", encoding="utf-8") as fh:
+        for r in final_rows:
+            fh.write(json.dumps(r, ensure_ascii=False, sort_keys=True) + "\n")
+    tmp.replace(out_predictions)
+    return final_rows
+
+
+def collapse_predictions_to_fact_rows(predictions: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Group per-(fact_id, tgt_lang) prediction rows into one fact row with per-lang bool maps."""
+    by_fact: dict[str, dict[str, Any]] = {}
+    for p in predictions:
+        fid = p["fact_id"]
+        if fid not in by_fact:
+            by_fact[fid] = {
+                "fact_id": fid,
+                "group_id": p.get("group_id", fid),
+                "domain": p.get("domain", "general"),
+                "split": p.get("split", "dev"),
+                "src_lang": p.get("src_lang"),
+                "correct": {lg: False for lg in LANGS},
+                "lang_ok": {lg: None for lg in LANGS},
+                "combined_ok": {lg: False for lg in LANGS},
+                "status": {lg: "missing" for lg in LANGS},
+            }
+        lg = p["tgt_lang"]
+        if lg in LANGS:
+            by_fact[fid]["correct"][lg] = bool(p.get("correct", False))
+            by_fact[fid]["lang_ok"][lg] = p.get("lang_ok")
+            by_fact[fid]["combined_ok"][lg] = bool(p.get("combined_ok", False))
+            by_fact[fid]["status"][lg] = p.get("status", "ok")
+    return [by_fact[k] for k in sorted(by_fact.keys())]
+
+
+def transfer_matrix(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Exact 30-direction conditional transfer matrix (P1.07 / CROSS_LINGUAL.md §2.2).
+
+    `rows`: one dict per fact with `src_lang`, `correct[lang]` (and optional `combined_ok[lang]`, `status[lang]`).
+    Returns exactly 30 rows in canonical `permutations(LANGS, 2)` order.
+    """
+    rows = list(rows)
+    out: list[dict[str, Any]] = []
+    for a, b in permutations(LANGS, 2):
+        group = [r for r in rows if r.get("src_lang") == a]
+        known = [r for r in group if r["correct"].get(a, False)]
+        hits = sum(1 for r in known if r["correct"].get(b, False))
+        comb_known = [r for r in group if (r.get("combined_ok") or r["correct"]).get(a, False)]
+        comb_hits = sum(1 for r in known if (r.get("combined_ok") or r["correct"]).get(b, False))
+        acc_tgt_hits = sum(1 for r in group if r["correct"].get(b, False))
+        comb_tgt_hits = sum(1 for r in group if (r.get("combined_ok") or r["correct"]).get(b, False))
+        errs = sum(
+            1 for r in group
+            if (r.get("status") or {}).get(a, "ok") != "ok" or (r.get("status") or {}).get(b, "ok") != "ok"
+        )
+        out.append({
+            "src": a,
+            "tgt": b,
+            "n": len(group),
+            "known": len(known),
+            "hits": hits,
+            "transfer": (hits / len(known)) if known else None,
+            "acc_src": (len(known) / len(group)) if group else None,
+            "acc_tgt": (acc_tgt_hits / len(group)) if group else None,
+            "combined_hits": comb_hits,
+            "combined_transfer": (comb_hits / len(known)) if known else None,
+            "combined_acc_tgt": (comb_tgt_hits / len(group)) if group else None,
+            "combined_known_src": len(comb_known),
+            "errors": errs,
+        })
+    return out
+
+
+def summarize_matrix(mat: list[dict[str, Any]]) -> dict[str, Any]:
+    valid_30 = [r for r in mat if r["transfer"] is not None]
+    non_en = [r for r in valid_30 if r["src"] != "en" and r["tgt"] != "en"]
+    macro_30 = (sum(r["transfer"] for r in valid_30) / len(valid_30)) if valid_30 else None
+    macro_non_en = (sum(r["transfer"] for r in non_en) / len(non_en)) if non_en else None
+    macro_comb_30 = (sum(r["combined_transfer"] for r in valid_30) / len(valid_30)) if valid_30 else None
+    src_accs = [r["acc_src"] for r in mat if r["acc_src"] is not None]
+    macro_src = (sum(src_accs) / len(src_accs)) if src_accs else None
+    weakest = min(valid_30, key=lambda r: (r["transfer"], f"{r['src']}->{r['tgt']}")) if valid_30 else None
+    return {
+        "valid_directions_of_30": len(valid_30),
+        "valid_non_en_of_20": len(non_en),
+        "macro_transfer_30": macro_30,
+        "macro_transfer_non_en_20": macro_non_en,
+        "macro_combined_transfer_30": macro_comb_30,
+        "macro_acc_src": macro_src,
+        "weakest_direction": (
+            {"dir": f"{weakest['src']}->{weakest['tgt']}", "transfer": weakest["transfer"], "known": weakest["known"]}
+            if weakest else None
+        ),
+    }
+
+
+def bootstrap_by_group(
+    rows: list[dict[str, Any]],
+    n_boot: int = 500,
+    seed: int = 42,
+) -> dict[str, Any]:
+    """Cluster bootstrap by group_id/fact_id returning 95% confidence intervals."""
+    if not rows:
+        return {"n_boot": 0, "macro_transfer_30_ci95": None, "macro_non_en_ci95": None}
+    groups: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    for r in rows:
+        groups[str(r.get("group_id") or r["fact_id"])].append(r)
+    gkeys = sorted(groups.keys())
+    rng = random.Random(seed)
+    vals_30, vals_non_en, vals_comb = [], [], []
+    for _ in range(n_boot):
+        sample = []
+        for _ in range(len(gkeys)):
+            sample.extend(groups[rng.choice(gkeys)])
+        s = summarize_matrix(transfer_matrix(sample))
+        if s["macro_transfer_30"] is not None:
+            vals_30.append(s["macro_transfer_30"])
+        if s["macro_transfer_non_en_20"] is not None:
+            vals_non_en.append(s["macro_transfer_non_en_20"])
+        if s["macro_combined_transfer_30"] is not None:
+            vals_comb.append(s["macro_combined_transfer_30"])
+
+    def _ci(arr: list[float]):
+        if not arr:
+            return None
+        arr.sort()
+        lo = arr[int(0.025 * (len(arr) - 1))]
+        hi = arr[int(0.975 * (len(arr) - 1))]
+        return [round(lo, 4), round(hi, 4)]
+
+    return {
+        "n_boot": n_boot,
+        "macro_transfer_30_ci95": _ci(vals_30),
+        "macro_non_en_ci95": _ci(vals_non_en),
+        "macro_combined_ci95": _ci(vals_comb),
+    }
+
+
+def compare_on_shared_known(
+    rows_a: list[dict[str, Any]],
+    rows_b: list[dict[str, Any]],
+) -> dict[str, Any]:
+    """Compare two models strictly on facts BOTH models know in src_lang (prevents denominator drift)."""
+    map_a = {r["fact_id"]: r for r in rows_a}
+    map_b = {r["fact_id"]: r for r in rows_b}
+    shared_a, shared_b = [], []
+    for fid in sorted(set(map_a) & set(map_b)):
+        ra, rb = map_a[fid], map_b[fid]
+        src = ra.get("src_lang")
+        if src and ra["correct"].get(src) and rb["correct"].get(src):
+            shared_a.append(ra)
+            shared_b.append(rb)
+    sa = summarize_matrix(transfer_matrix(shared_a))
+    sb = summarize_matrix(transfer_matrix(shared_b))
+    delta = (
+        (sb["macro_transfer_30"] - sa["macro_transfer_30"])
+        if (sa["macro_transfer_30"] is not None and sb["macro_transfer_30"] is not None)
+        else None
+    )
+    return {
+        "shared_known_facts": len(shared_a),
+        "baseline": sa,
+        "candidate": sb,
+        "delta_macro_transfer_30": delta,
+    }
+
+
+def write_report(
+    out_dir: Path,
+    fact_rows: list[dict[str, Any]],
+    unseen_rows: Optional[list[dict[str, Any]]] = None,
+    meta: Optional[dict[str, Any]] = None,
+    n_boot: int = 500,
+) -> dict[str, Any]:
+    """Emit matrix.csv, summary.json, and report.md."""
+    out_dir.mkdir(parents=True, exist_ok=True)
+    mat = transfer_matrix(fact_rows)
+    assert len(mat) == 30, f"expected 30 directions, got {len(mat)}"
+    summary = summarize_matrix(mat)
+    boot = bootstrap_by_group(fact_rows, n_boot=n_boot)
+
+    # Per-domain breakdown
+    by_dom: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    for r in fact_rows:
+        by_dom[str(r.get("domain", "general"))].append(r)
+    domain_summaries = {dom: summarize_matrix(transfer_matrix(drows)) for dom, drows in sorted(by_dom.items())}
+
+    # Negative control (unseen)
+    unseen_summary = None
+    if unseen_rows is not None:
+        total_q = len(unseen_rows) * len(LANGS)
+        hits = sum(1 for r in unseen_rows for lg in LANGS if r["correct"].get(lg))
+        unseen_summary = {
+            "unseen_facts": len(unseen_rows),
+            "total_queries": total_q,
+            "accidental_hits": hits,
+            "guess_rate": (hits / total_q) if total_q else None,
+        }
+
+    # Write matrix.csv (exact 30 rows)
+    csv_path = out_dir / "matrix.csv"
+    with csv_path.open("w", encoding="utf-8", newline="") as cfh:
+        w = csv.writer(cfh)
+        w.writerow([
+            "src", "tgt", "n", "known", "hits", "transfer", "acc_src", "acc_tgt",
+            "combined_hits", "combined_transfer", "combined_acc_tgt", "errors",
+        ])
+        for r in mat:
+            fmt = lambda v: "N/A" if v is None else f"{v:.6f}"
+            w.writerow([
+                r["src"], r["tgt"], r["n"], r["known"], r["hits"],
+                fmt(r["transfer"]), fmt(r["acc_src"]), fmt(r["acc_tgt"]),
+                r["combined_hits"], fmt(r["combined_transfer"]), fmt(r["combined_acc_tgt"]), r["errors"],
+            ])
+
+    full_summary = {
+        "schema_version": SCHEMA_VERSION,
+        "meta": meta or {},
+        "overall": summary,
+        "bootstrap": boot,
+        "by_domain": domain_summaries,
+        "unseen_control": unseen_summary,
+        "matrix": mat,
+    }
+    (out_dir / "summary.json").write_text(
+        json.dumps(full_summary, indent=2, ensure_ascii=False, sort_keys=True) + "\n",
+        encoding="utf-8",
+    )
+
+    def _pct(v: Optional[float]) -> str:
+        return "N/A" if v is None else f"{100.0 * v:.1f}%"
+
+    md = [
+        "# Cross-Lingual Knowledge Transfer — Closed-Book Report",
+        "",
+        f"- **Valid Directions:** {summary['valid_directions_of_30']}/30 (non-EN: {summary['valid_non_en_of_20']}/20)",
+        f"- **Macro Transfer (30-dir):** {_pct(summary['macro_transfer_30'])} (95% CI: {boot['macro_transfer_30_ci95']})",
+        f"- **Macro Transfer (20 non-EN):** {_pct(summary['macro_transfer_non_en_20'])} (95% CI: {boot['macro_non_en_ci95']})",
+        f"- **Macro Combined (correct && lang_ok):** {_pct(summary['macro_combined_transfer_30'])}",
+        f"- **Macro Source Accuracy:** {_pct(summary['macro_acc_src'])}",
+        f"- **Weakest Direction:** `{summary['weakest_direction']}`",
+    ]
+    if unseen_summary is not None:
+        md.append(
+            f"- **Unseen Negative Control:** {unseen_summary['accidental_hits']}/{unseen_summary['total_queries']} "
+            f"({_pct(unseen_summary['guess_rate'])})"
+        )
+    md += [
+        "",
+        "## 30-Direction Transfer Matrix",
+        "",
+        "| Src -> Tgt | N | Known | Hits | Transfer | Acc Src | Acc Tgt | Combined | Errors |",
+        "|---|---:|---:|---:|---:|---:|---:|---:|---:|",
+    ]
+    for r in mat:
+        md.append(
+            f"| `{r['src']}->{r['tgt']}` | {r['n']} | {r['known']} | {r['hits']} | "
+            f"{_pct(r['transfer'])} | {_pct(r['acc_src'])} | {_pct(r['acc_tgt'])} | "
+            f"{_pct(r['combined_transfer'])} | {r['errors']} |"
+        )
+    (out_dir / "report.md").write_text("\n".join(md) + "\n", encoding="utf-8")
+    return full_summary
+
+
+def _load_jsonl(path: Path) -> list[dict[str, Any]]:
+    return [json.loads(ln) for ln in path.read_text(encoding="utf-8").splitlines() if ln.strip()]
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description="Closed-book 30-direction CLKT evaluator (P1.05 / P1.07)")
+    ap.add_argument("--checkpoint", required=True)
+    ap.add_argument("--probes", required=True)
+    ap.add_argument("--unseen", default="")
+    ap.add_argument("--out", required=True)
+    ap.add_argument("--infer_bin", default="./build_infer/infer")
+    ap.add_argument("--config", default="config_1b_128k.json")
+    ap.add_argument("--vocab", default="vocab_10")
+    ap.add_argument("--prompt_mode", choices=("instruct", "completion"), default="instruct")
+    ap.add_argument("--prompt_version", default="v1")
+    ap.add_argument("--max_tokens", type=int, default=48)
+    ap.add_argument("--timeout", type=int, default=120)
+    ap.add_argument("--no_resume", action="store_true")
+    ap.add_argument("--n_boot", type=int, default=500)
+    args = ap.parse_args()
+
+    def _r(p: str) -> Path:
+        pp = Path(p)
+        return pp if pp.is_absolute() else (ROOT / pp)
+
+    out_dir = _r(args.out)
+    probes = _load_jsonl(_r(args.probes))
+    preds = run_probe(
+        probes=probes,
+        out_predictions=out_dir / "predictions.jsonl",
+        checkpoint=args.checkpoint,
+        infer_bin=args.infer_bin,
+        config_path=args.config,
+        vocab_dir=args.vocab,
+        prompt_mode=args.prompt_mode,
+        prompt_version=args.prompt_version,
+        max_tokens=args.max_tokens,
+        timeout=args.timeout,
+        resume=not args.no_resume,
+    )
+    fact_rows = collapse_predictions_to_fact_rows(preds)
+
+    unseen_rows = None
+    if args.unseen:
+        unseen_probes = _load_jsonl(_r(args.unseen))
+        unseen_preds = run_probe(
+            probes=unseen_probes,
+            out_predictions=out_dir / "unseen_predictions.jsonl",
+            checkpoint=args.checkpoint,
+            infer_bin=args.infer_bin,
+            config_path=args.config,
+            vocab_dir=args.vocab,
+            prompt_mode=args.prompt_mode,
+            prompt_version=args.prompt_version,
+            max_tokens=args.max_tokens,
+            timeout=args.timeout,
+            resume=not args.no_resume,
+        )
+        unseen_rows = collapse_predictions_to_fact_rows(unseen_preds)
+
+    rep = write_report(
+        out_dir=out_dir,
+        fact_rows=fact_rows,
+        unseen_rows=unseen_rows,
+        meta={
+            "checkpoint": args.checkpoint,
+            "probes": args.probes,
+            "unseen": args.unseen or None,
+            "prompt_mode": args.prompt_mode,
+            "prompt_version": args.prompt_version,
+        },
+        n_boot=args.n_boot,
+    )
+    ov = rep["overall"]
+    print(
+        f"[CLKT-EVAL] valid={ov['valid_directions_of_30']}/30 "
+        f"macro30={ov['macro_transfer_30']} non_en={ov['macro_transfer_non_en_20']} "
+        f"out={out_dir}"
+    )
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

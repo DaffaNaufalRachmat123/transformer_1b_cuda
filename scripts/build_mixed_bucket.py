@@ -32,8 +32,10 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from fetch_corpus import pair_ok      # noqa: E402  same rules as the fetcher
+from llm_data_pipeline.mixing.crosslingual import render_pair  # noqa: E402
 
 DOC_SEP = "<|endoftext|>"
 
@@ -113,12 +115,17 @@ def main():
     out_dir.mkdir(parents=True, exist_ok=True)
     out = out_dir / "parallel_enja.txt"
 
+    dir_counts = {"en->ja": 0, "ja->en": 0}
+
     def render(en, ja):
-        if rng.random() < args.marked_frac:
-            if rng.random() < 0.5:
-                return f"{en}\n<|translate|><|lang_ja|>\n{ja}"
-            return f"{ja}\n<|translate|><|lang_en|>\n{en}"
-        return f"{en} {ja}" if rng.random() < 0.5 else f"{ja} {en}"
+        marked = rng.random() < args.marked_frac
+        if rng.random() < 0.5:
+            dir_counts["en->ja"] += 1
+            text, _ = render_pair("en", "ja", en, ja, task="parallel", marked=marked)
+            return text
+        dir_counts["ja->en"] += 1
+        text, _ = render_pair("ja", "en", ja, en, task="parallel", marked=marked)
+        return text
 
     docs = nbytes = 0
     with out.open("w", encoding="utf-8") as f:
@@ -138,6 +145,7 @@ def main():
     (ROOT / "logs" / "mixed_bucket_stats.json").write_text(
         json.dumps({"pairs": len(pairs), "per_source": stats, "documents": docs,
                     "bytes": nbytes, "est_tokens": int(est_tok),
+                    "directions": dir_counts,
                     "path": str(out)}, indent=2),
         encoding="utf-8")
     return 0

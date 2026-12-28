@@ -60,6 +60,8 @@ struct DDPState {
     cudaEvent_t compute_to_nccl_event = nullptr;
     float* scalar_dbuf = nullptr;
     float* scalar_hbuf = nullptr;
+    uint64_t* u64_dbuf = nullptr;
+    uint64_t* u64_hbuf = nullptr;
     bool initialized = false;
     bool is_forked = false;              // true if we forked internally
     pid_t root_pid = -1;                 // parent PID captured before fork()
@@ -258,6 +260,8 @@ inline bool init_nccl() {
     DDP_CUDA_CHECK(cudaEventCreateWithFlags(&s.compute_to_nccl_event, cudaEventDisableTiming));
     DDP_CUDA_CHECK(cudaMalloc((void**)&s.scalar_dbuf, sizeof(float)));
     DDP_CUDA_CHECK(cudaMallocHost((void**)&s.scalar_hbuf, sizeof(float)));
+    DDP_CUDA_CHECK(cudaMalloc((void**)&s.u64_dbuf, sizeof(uint64_t)));
+    DDP_CUDA_CHECK(cudaMallocHost((void**)&s.u64_hbuf, sizeof(uint64_t)));
 
     s.initialized = true;
     printf("[DDP] Rank %d/%d on GPU %d — NCCL ready\n", s.rank, s.world_size, s.local_rank);
@@ -285,6 +289,14 @@ inline void shutdown() {
     if (s.scalar_hbuf) {
         if (driver_ok) cudaFreeHost(s.scalar_hbuf);
         s.scalar_hbuf = nullptr;
+    }
+    if (s.u64_dbuf) {
+        if (driver_ok) cudaFree(s.u64_dbuf);
+        s.u64_dbuf = nullptr;
+    }
+    if (s.u64_hbuf) {
+        if (driver_ok) cudaFreeHost(s.u64_hbuf);
+        s.u64_hbuf = nullptr;
     }
     if (s.nccl_stream) {
         if (driver_ok) cudaStreamDestroy(s.nccl_stream);
@@ -369,6 +381,21 @@ inline float allreduce_scalar_max(float v) {
                                    cudaMemcpyDeviceToHost, s.nccl_stream));
     DDP_CUDA_CHECK(cudaStreamSynchronize(s.nccl_stream));
     return *s.scalar_hbuf;
+}
+
+// ─── AllReduce one uint64_t scalar with SUM (exact 64-bit CLKT counters > 2^24) ─
+inline uint64_t allreduce_u64_sum(uint64_t v) {
+    auto& s = state();
+    if (!s.initialized || s.world_size <= 1) return v;
+    *s.u64_hbuf = v;
+    DDP_CUDA_CHECK(cudaMemcpyAsync(s.u64_dbuf, s.u64_hbuf, sizeof(uint64_t),
+                                   cudaMemcpyHostToDevice, s.nccl_stream));
+    DDP_NCCL_CHECK(ncclAllReduce(s.u64_dbuf, s.u64_dbuf, 1, ncclUint64, ncclSum,
+                                 s.comm, s.nccl_stream));
+    DDP_CUDA_CHECK(cudaMemcpyAsync(s.u64_hbuf, s.u64_dbuf, sizeof(uint64_t),
+                                   cudaMemcpyDeviceToHost, s.nccl_stream));
+    DDP_CUDA_CHECK(cudaStreamSynchronize(s.nccl_stream));
+    return *s.u64_hbuf;
 }
 
 // ─── AllReduce one scalar with SUM (e.g. exact active token counts across ranks) ─

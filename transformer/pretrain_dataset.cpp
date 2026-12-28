@@ -45,6 +45,13 @@ PretrainDataset::~PretrainDataset() {
 
 bool PretrainDataset::init() {
     discover_files();
+    if (!cfg_.manifest_path.empty()) {
+        if (!load_clkt_manifest_indexes()) {
+            std::cerr << "[Dataset][CLKT] Failed validating CLKT manifest indexes: "
+                      << cfg_.manifest_path << "\n";
+            return false;
+        }
+    }
     if (files_.empty()) {
         std::cerr << "[Dataset] No corpus files found in: " << cfg_.corpus_root << "\n";
         return false;
@@ -53,6 +60,249 @@ bool PretrainDataset::init() {
 
     // Start prefetch background thread
     prefetch_thread_ = std::thread([this]{ prefetch_loop(); });
+    return true;
+}
+
+// Minimal JSON string/uint64 extractors for companion .idx.jsonl (zero external deps)
+static bool clkt_json_get_str(const std::string& line, const std::string& key, std::string& out) {
+    std::string pat = "\"" + key + "\":";
+    size_t p = line.find(pat);
+    if (p == std::string::npos) return false;
+    p += pat.size();
+    while (p < line.size() && (line[p] == ' ' || line[p] == '\t')) ++p;
+    if (p >= line.size() || line[p] != '"') return false;
+    ++p;
+    out.clear();
+    while (p < line.size()) {
+        if (line[p] == '\\' && p + 1 < line.size()) {
+            out.push_back(line[p + 1]);
+            p += 2;
+            continue;
+        }
+        if (line[p] == '"') return true;
+        out.push_back(line[p++]);
+    }
+    return false;
+}
+
+static bool clkt_json_get_u64(const std::string& line, const std::string& key, uint64_t& out) {
+    std::string pat = "\"" + key + "\":";
+    size_t p = line.find(pat);
+    if (p == std::string::npos) return false;
+    p += pat.size();
+    while (p < line.size() && (line[p] == ' ' || line[p] == '\t')) ++p;
+    if (p >= line.size() || (line[p] < '0' || line[p] > '9')) return false;
+    uint64_t v = 0;
+    while (p < line.size() && line[p] >= '0' && line[p] <= '9') {
+        v = v * 10ULL + (uint64_t)(line[p++] - '0');
+    }
+    out = v;
+    return true;
+}
+
+bool PretrainDataset::load_clkt_manifest_indexes() {
+    std::ifstream mf(cfg_.manifest_path);
+    if (!mf) {
+        std::cerr << "[Dataset][CLKT] Cannot open manifest: " << cfg_.manifest_path << "\n";
+        return false;
+    }
+    std::string content((std::istreambuf_iterator<char>(mf)), std::istreambuf_iterator<char>());
+    // Scan manifest for {"text_path": "...", "index_path": "..."} entries in indexed_shards array.
+    // Every declared indexed shard is validated strictly before prefetch starts (no silent fallback!).
+    size_t pos = 0;
+    while ((pos = content.find("\"text_path\"", pos)) != std::string::npos) {
+        size_t obj_start = content.rfind('{', pos);
+        size_t obj_end   = content.find('}', pos);
+        if (obj_start == std::string::npos || obj_end == std::string::npos) break;
+        std::string obj = content.substr(obj_start, obj_end - obj_start + 1);
+        pos = obj_end + 1;
+
+        std::string tpath, ipath;
+        if (!clkt_json_get_str(obj, "text_path", tpath) || !clkt_json_get_str(obj, "index_path", ipath))
+            continue;
+
+        std::error_code ec;
+        if (!fs::is_regular_file(tpath, ec) || !fs::is_regular_file(ipath, ec)) {
+            std::cerr << "[Dataset][CLKT] Missing indexed shard or companion index: "
+                      << tpath << " / " << ipath << "\n";
+            return false;
+        }
+        uint64_t fsize = fs::file_size(tpath, ec);
+        if (ec || fsize == 0) {
+            std::cerr << "[Dataset][CLKT] Empty/unreadable indexed shard: " << tpath << "\n";
+            return false;
+        }
+
+        std::ifstream idx_f(ipath);
+        if (!idx_f) return false;
+        std::vector<IndexedRecordEntry> entries;
+        std::string ln;
+        while (std::getline(idx_f, ln)) {
+            if (ln.empty()) continue;
+            IndexedRecordEntry e;
+            clkt_json_get_str(ln, "record_id", e.record_id);
+            clkt_json_get_str(ln, "group_id",  e.group_id);
+            clkt_json_get_str(ln, "domain",    e.domain);
+            clkt_json_get_str(ln, "task",      e.task);
+            clkt_json_get_str(ln, "src_lang",  e.src_lang);
+            clkt_json_get_str(ln, "tgt_lang",  e.tgt_lang);
+            clkt_json_get_str(ln, "checksum",  e.checksum);
+            uint64_t tc = 0;
+            bool ok_off = clkt_json_get_u64(ln, "byte_offset", e.byte_offset);
+            bool ok_len = clkt_json_get_u64(ln, "byte_length", e.byte_length);
+            clkt_json_get_u64(ln, "target_byte_offset", e.target_byte_offset);
+            clkt_json_get_u64(ln, "token_count", tc);
+            e.token_count = (uint32_t)tc;
+            if (!ok_off || !ok_len || e.byte_length == 0 || e.byte_offset + e.byte_length > fsize) {
+                std::cerr << "[Dataset][CLKT] Out-of-bounds index record in " << ipath
+                          << " (offset=" << e.byte_offset << " len=" << e.byte_length
+                          << " file_size=" << fsize << ")\n";
+                return false;
+            }
+            if (e.target_byte_offset > e.byte_length) {
+                std::cerr << "[Dataset][CLKT] Invalid target_byte_offset in " << ipath << "\n";
+                return false;
+            }
+            entries.push_back(std::move(e));
+        }
+        if (entries.empty()) {
+            std::cerr << "[Dataset][CLKT] Index contains zero valid records: " << ipath << "\n";
+            return false;
+        }
+
+        // Attach to matching CorpusFile if already discovered, else register explicitly
+        bool attached = false;
+        fs::path norm_t = fs::weakly_canonical(tpath, ec);
+        for (auto& cf : files_) {
+            if (fs::weakly_canonical(cf.path, ec) == norm_t) {
+                cf.index_path = ipath;
+                cf.is_indexed_pair = true;
+                cf.index_entries = std::move(entries);
+                cf.doc_mode = true;
+                attached = true;
+                break;
+            }
+        }
+        if (!attached) {
+            CorpusFile cf;
+            cf.path = tpath;
+            cf.lang = Language::Mixed;
+            cf.weight = (clkt_alignment_weight_override_ > 0.0f) ? clkt_alignment_weight_override_ : 0.10f;
+            cf.byte_size = fsize;
+            cf.doc_mode = true;
+            cf.ctx_tier = CtxTier::T4K;
+            cf.index_path = ipath;
+            cf.is_indexed_pair = true;
+            cf.index_entries = std::move(entries);
+            files_.push_back(std::move(cf));
+        }
+    }
+    return true;
+}
+
+void PretrainDataset::transition_phase(uint32_t new_stage, uint32_t new_seq) {
+    // P4.05: Synchronize phase transition even when seq_len does NOT change (same seq, new quotas).
+    pause_prefetch_.store(true, std::memory_order_release);
+    ring_cv_not_full_.notify_all();
+    for (int spin = 0; spin < 200 && !prefetch_is_paused_.load(std::memory_order_acquire) && prefetch_thread_.joinable(); ++spin) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    if (new_stage < cfg_.curriculum.size()) stage_idx_ = new_stage;
+    if (new_seq > 0) {
+        cfg_.seq_len = new_seq;
+        seq_len_atomic_.store(new_seq, std::memory_order_release);
+    }
+    generation_.fetch_add(1, std::memory_order_acq_rel);
+    update_lang_weights();
+    rebuild_distribution();
+    active_shards_.clear();
+    initial_fill_done_ = false;
+    admitted_count_    = 0;
+    leftover_shard_.reset();
+    leftover_pos_ = 0;
+    flush_ready_shards();
+    pause_prefetch_.store(false, std::memory_order_release);
+    ring_cv_not_full_.notify_all();
+}
+
+bool PretrainDataset::save_sampler_state(const std::string& path, int step, int world_size) {
+    // P4.08: Freeze producer while snapshotting RNG + stage + generation + CLKT counters atomically.
+    pause_prefetch_.store(true, std::memory_order_release);
+    ring_cv_not_full_.notify_all();
+    for (int spin = 0; spin < 200 && !prefetch_is_paused_.load(std::memory_order_acquire) && prefetch_thread_.joinable(); ++spin) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    std::string tmp = path + ".tmp";
+    std::ofstream out(tmp);
+    bool ok = false;
+    if (out) {
+        std::lock_guard<std::mutex> lock(dist_mtx_);
+        out << "CLKT_SAMPLER_V1\n";
+        out << "step=" << step << "\n";
+        out << "world_size=" << world_size << "\n";
+        out << "stage_idx=" << stage_idx_ << "\n";
+        out << "seq_len=" << seq_len_atomic_.load() << "\n";
+        out << "generation=" << generation_.load() << "\n";
+        out << "tokens_consumed=" << tokens_consumed_.load() << "\n";
+        out << "clkt_consumed=" << clkt_consumed_.load() << "\n";
+        out << "clkt_skipped=" << clkt_skipped_.load() << "\n";
+        out << "clkt_too_long=" << clkt_too_long_.load() << "\n";
+        out << "initial_fill_done=" << (initial_fill_done_ ? 1 : 0) << "\n";
+        out << "admitted_count=" << admitted_count_ << "\n";
+        out << "manifest_path=" << cfg_.manifest_path << "\n";
+        std::ostringstream s1, s2;
+        s1 << rng_;
+        s2 << mix_rng_;
+        out << "rng=" << s1.str() << "\n";
+        out << "mix_rng=" << s2.str() << "\n";
+        out.flush();
+        ok = out.good();
+    }
+    out.close();
+    if (ok) {
+        std::error_code ec;
+        fs::rename(tmp, path, ec);
+        ok = !ec;
+    }
+    pause_prefetch_.store(false, std::memory_order_release);
+    ring_cv_not_full_.notify_all();
+    return ok;
+}
+
+bool PretrainDataset::load_sampler_state(const std::string& path, int expected_world_size) {
+    // P4.08: Restore before prefetch (or while paused), rejecting world_size/manifest mismatch.
+    std::ifstream in(path);
+    if (!in) return false;
+    std::string hdr;
+    if (!std::getline(in, hdr) || hdr != "CLKT_SAMPLER_V1") return false;
+    std::string ln;
+    while (std::getline(in, ln)) {
+        size_t eq = ln.find('=');
+        if (eq == std::string::npos) continue;
+        std::string k = ln.substr(0, eq);
+        std::string v = ln.substr(eq + 1);
+        if (k == "world_size" && expected_world_size > 0 && std::stoi(v) != expected_world_size) {
+            std::cerr << "[Dataset][CLKT] Sampler resume world_size mismatch: saved=" << v
+                      << " current=" << expected_world_size << "\n";
+            return false;
+        }
+        if (k == "manifest_path" && !cfg_.manifest_path.empty() && v != cfg_.manifest_path) {
+            std::cerr << "[Dataset][CLKT] Sampler resume manifest mismatch: saved=" << v
+                      << " current=" << cfg_.manifest_path << "\n";
+            return false;
+        }
+        if (k == "stage_idx") stage_idx_ = (uint32_t)std::stoul(v);
+        else if (k == "seq_len") { cfg_.seq_len = (uint32_t)std::stoul(v); seq_len_atomic_.store(cfg_.seq_len); }
+        else if (k == "generation") generation_.store(std::stoull(v));
+        else if (k == "tokens_consumed") tokens_consumed_.store(std::stoull(v));
+        else if (k == "clkt_consumed") clkt_consumed_.store(std::stoull(v));
+        else if (k == "clkt_skipped") clkt_skipped_.store(std::stoull(v));
+        else if (k == "clkt_too_long") clkt_too_long_.store(std::stoull(v));
+        else if (k == "initial_fill_done") initial_fill_done_ = (std::stoi(v) != 0);
+        else if (k == "admitted_count") admitted_count_ = (uint32_t)std::stoul(v);
+        else if (k == "rng") { std::istringstream ss(v); ss >> rng_; }
+        else if (k == "mix_rng") { std::istringstream ss(v); ss >> mix_rng_; }
+    }
     return true;
 }
 
@@ -82,25 +332,16 @@ bool PretrainDataset::advance_curriculum() {
     return true;
 }
 
-bool PretrainDataset::next_batch(uint32_t* tokens_out, uint32_t n_samples) {
-    // Cross-language mixing: keep up to kMixShards shards active at once and
-    // round-robin one sample from each, so a single batch contains a MIX of
-    // languages/domains. This removes the single-language-per-batch behaviour
-    // that made the loss oscillate on shard boundaries.
-    //
-    // STAGGERED RETIREMENT: admitting every shard at pos=0 means they all
-    // drain at the same rate and therefore all expire in the same window, so
-    // the batch composition flips wholesale every shard-lifetime (measured:
-    // a periodic 0.5-nat EMA step every 683 steps at batch=24/seq=256). To
-    // break that synchronisation each shard is admitted at a non-zero start
-    // offset — evenly spread across the first fill, then randomly jittered
-    // afterwards — so shards retire a few at a time instead of together.
-    //
-    // Skipping those leading samples is harmless: load_shard() already seeks
-    // to a random byte offset in a random file and shuffles within the shard,
-    // so no sample is privileged. The tokens_consumed_ counter only advances
-    // for samples actually emitted, so the token budget stays exact.
+bool PretrainDataset::next_batch(uint32_t* tokens_out, uint32_t n_samples, ClktBatchMeta* meta_out) {
+    if (meta_out) {
+        meta_out->sample_spans.clear();
+        meta_out->sample_spans.reserve(n_samples);
+        meta_out->pairs_complete = 0;
+        meta_out->pairs_skipped  = 0;
+        meta_out->pairs_too_long = 0;
+    }
     const uint32_t cur_seq_len = seq_len_atomic_.load(std::memory_order_acquire);
+    const uint64_t cur_gen     = generation_.load(std::memory_order_acquire);
     uint32_t filled = 0;
 
     auto refill_active = [&]() {
@@ -110,39 +351,39 @@ bool PretrainDataset::next_batch(uint32_t* tokens_out, uint32_t n_samples) {
             {
                 std::unique_lock<std::mutex> lock(ring_mtx_);
                 if (ready_shards_.empty()) {
-                    // If we already have at least one active shard, don't block.
                     if (!active_shards_.empty()) break;
-                    // Otherwise wait for at least one shard.
                     ring_cv_not_empty_.wait(lock, [this]{
                         return !ready_shards_.empty() || stop_flag_.load();
                     });
-                    if (ready_shards_.empty()) return;  // stopping
+                    if (ready_shards_.empty()) return;
                 }
                 shard = ready_shards_.front();
                 ready_shards_.pop_front();
                 ring_cv_not_full_.notify_one();
             }
-            if (shard && shard->n_samples > 0 && shard->seq_len == cur_seq_len) {
+            if (shard && shard->n_samples > 0 && shard->seq_len == cur_seq_len && shard->generation == cur_gen) {
                 uint32_t start_pos = 0;
                 if (!initial_fill_done_) {
-                    // First fill: fan the shards out evenly over their lifetime
-                    // so the very first retirement wave is already staggered.
-                    // Shard i starts (i / kMixShards) of the way through.
                     start_pos = (uint32_t)(((uint64_t)shard->n_samples *
                                             admitted_count_) / kMixShards);
                 } else {
-                    // Steady state: jitter within the first 25% so repeated
-                    // replacements never drift back into lockstep.
                     uint32_t span = shard->n_samples / 4;
                     if (span > 0) start_pos = (uint32_t)(mix_rng_() % span);
                 }
-                // Never consume the whole shard as offset.
                 if (start_pos >= shard->n_samples) start_pos = shard->n_samples - 1;
-
+                // P3.05: Distinguish skipped leading pairs from actually consumed pairs
+                if (start_pos > 0 && !shard->sample_spans.empty()) {
+                    uint64_t skipped = 0;
+                    for (uint32_t si = 0; si < start_pos && si < shard->sample_spans.size(); ++si) {
+                        skipped += shard->sample_spans[si].size();
+                    }
+                    clkt_skipped_.fetch_add(skipped, std::memory_order_relaxed);
+                    if (meta_out) meta_out->pairs_skipped += skipped;
+                }
                 active_shards_.push_back({shard, start_pos});
                 if (++admitted_count_ >= kMixShards) initial_fill_done_ = true;
             }
-            // else: stale shard (old seq_len) — discard silently
+            // else: stale shard (old seq_len or old generation) — discard silently
         }
     };
 
@@ -161,6 +402,17 @@ bool PretrainDataset::next_batch(uint32_t* tokens_out, uint32_t n_samples) {
         const uint32_t* src = as.shard->tokens.data() + (size_t)as.pos * cur_seq_len;
         uint32_t* dst = tokens_out + (size_t)filled * cur_seq_len;
         memcpy(dst, src, cur_seq_len * sizeof(uint32_t));
+        // P3.05: Copy sample span metadata BEFORE advancing as.pos
+        if (meta_out) {
+            if (as.pos < as.shard->sample_spans.size()) {
+                const auto& sp = as.shard->sample_spans[as.pos];
+                meta_out->sample_spans.push_back(sp);
+                meta_out->pairs_complete += sp.size();
+                clkt_consumed_.fetch_add(sp.size(), std::memory_order_relaxed);
+            } else {
+                meta_out->sample_spans.emplace_back();
+            }
+        }
         ++as.pos;
         ++filled;
         last_batch_lang_ = as.shard->lang;
@@ -168,8 +420,6 @@ bool PretrainDataset::next_batch(uint32_t* tokens_out, uint32_t n_samples) {
         tokens_consumed_.fetch_add(cur_seq_len, std::memory_order_relaxed);
 
         if (as.pos >= as.shard->n_samples) {
-            // Shard exhausted: drop it. Do not advance rr (next shard shifts
-            // into this index). Try to pull a replacement.
             active_shards_.erase(active_shards_.begin() + rr);
             refill_active();
             if (!active_shards_.empty() && rr >= active_shards_.size()) rr = 0;
@@ -632,16 +882,28 @@ void PretrainDataset::update_lang_weights() {
         if (f.lang == Language::Math)       has_math = true;
     }
     const bool has_code_math = has_code && has_math;
+    const float clkt_w = clkt_alignment_weight_override_;
     for (auto& f : files_) {
-        f.weight = lang_sample_weight(f.lang, (int)stage_idx_, has_indonesian,
-                                      has_code_math, has_korean,
-                                      has_chinese, has_arabic);
+        if (f.is_indexed_pair && clkt_w > 0.0f) {
+            f.weight = clkt_w;
+        } else {
+            f.weight = lang_sample_weight(f.lang, (int)stage_idx_, has_indonesian,
+                                          has_code_math, has_korean,
+                                          has_chinese, has_arabic);
+        }
     }
 }
 
 void PretrainDataset::prefetch_loop() {
     uint64_t empty_count = 0;
     while (!stop_flag_.load()) {
+        if (pause_prefetch_.load(std::memory_order_acquire)) {
+            prefetch_is_paused_.store(true, std::memory_order_release);
+            std::this_thread::sleep_for(std::chrono::milliseconds(2));
+            continue;
+        }
+        prefetch_is_paused_.store(false, std::memory_order_release);
+
         auto shard = load_shard();
         if (!shard || shard->n_samples == 0) {
             if (++empty_count % 100 == 0)
@@ -653,9 +915,11 @@ void PretrainDataset::prefetch_loop() {
 
         std::unique_lock<std::mutex> lock(ring_mtx_);
         ring_cv_not_full_.wait(lock, [this]{
-            return ready_shards_.size() < cfg_.prefetch_shards || stop_flag_.load();
+            return ready_shards_.size() < cfg_.prefetch_shards || stop_flag_.load() || pause_prefetch_.load();
         });
         if (stop_flag_.load()) break;
+        if (pause_prefetch_.load()) continue;
+        if (shard->generation != generation_.load(std::memory_order_acquire)) continue;
         ready_shards_.push_back(shard);
         ring_cv_not_empty_.notify_one();
     }
@@ -664,8 +928,9 @@ void PretrainDataset::prefetch_loop() {
 std::shared_ptr<Shard> PretrainDataset::load_shard() {
     if (files_.empty()) return nullptr;
 
-    // Read seq_len atomically to avoid data race with set_seq_len() / advance_curriculum()
+    // Read seq_len & generation atomically to avoid races with transition_phase()
     uint32_t seq_len = seq_len_atomic_.load(std::memory_order_acquire);
+    uint64_t gen     = generation_.load(std::memory_order_acquire);
 
     // Pick a file with weighted sampling (protected against rebuild race)
     size_t file_idx;
@@ -676,8 +941,140 @@ std::shared_ptr<Shard> PretrainDataset::load_shard() {
     const CorpusFile& cf = files_[file_idx];
 
     auto shard = std::make_shared<Shard>();
-    shard->seq_len = seq_len;
-    shard->lang = cf.lang;
+    shard->seq_len    = seq_len;
+    shard->generation = gen;
+    shard->lang       = cf.lang;
+
+    // P3.02 / P3.03: Indexed CLKT pair path branches BEFORE random byte seek & max_doc_bytes split!
+    if (cf.is_indexed_pair && !cf.index_entries.empty()) {
+        std::ifstream bf(cf.path, std::ios::binary);
+        if (!bf) {
+            std::cerr << "[Dataset][CLKT] Cannot open indexed shard: " << cf.path << "\n";
+            return shard;
+        }
+        const uint64_t eff_shard_tokens = std::max<uint64_t>(
+            (uint64_t)cfg_.shard_tokens,
+            (uint64_t)kMixShards * (uint64_t)seq_len * 2ULL);
+        uint32_t target_samples = (uint32_t)std::max<uint64_t>(1ULL, eff_shard_tokens / (uint64_t)seq_len);
+        shard->tokens.reserve((size_t)target_samples * seq_len);
+        shard->sample_spans.reserve(target_samples);
+
+        TokenPacker packer(seq_len, cfg_.bos_id);
+        std::vector<uint32_t> ids, prefix_ids;
+        std::vector<uint32_t> seq(seq_len);
+        std::vector<PairSpan> spans;
+
+        const size_t n_entries = cf.index_entries.size();
+        size_t cursor = (size_t)(rng_() % n_entries);
+        size_t attempts = 0;
+        const size_t max_attempts = std::max<size_t>(n_entries * 2, (size_t)target_samples * 8);
+
+        while (shard->n_samples < target_samples && attempts < max_attempts) {
+            const IndexedRecordEntry& e = cf.index_entries[cursor % n_entries];
+            cursor++;
+            attempts++;
+            if (e.byte_length == 0 || e.byte_offset + e.byte_length > cf.byte_size) continue;
+
+            std::string doc(e.byte_length, '\0');
+            bf.seekg(static_cast<std::streamoff>(e.byte_offset));
+            bf.read(&doc[0], static_cast<std::streamsize>(e.byte_length));
+            if ((uint64_t)bf.gcount() != e.byte_length) continue;
+
+            // Encode intact A->B pair ONCE via callback (no max_doc_bytes split, single BOS/END)
+            tokenize_line(doc, ids);
+            if (ids.empty()) continue;
+
+            // Reject accidental internal BOS/END tokens inside pair payload (P3.03)
+            bool internal_boundary = false;
+            for (size_t ti = 1; ti + 1 < ids.size(); ++ti) {
+                if (ids[ti] == cfg_.bos_id || ids[ti] == cfg_.eos_id) {
+                    internal_boundary = true;
+                    break;
+                }
+            }
+            if (internal_boundary) continue;
+
+            // Compute exact target_begin from tokenized source prefix (not raw byte count!)
+            uint32_t rel_tgt_begin = 1;
+            if (e.target_byte_offset > 0 && e.target_byte_offset < doc.size()) {
+                std::string src_prefix = doc.substr(0, e.target_byte_offset);
+                tokenize_line(src_prefix, prefix_ids);
+                size_t pref_len = prefix_ids.size();
+                if (pref_len > 0 && prefix_ids.back() == cfg_.eos_id) --pref_len;
+                if (pref_len > 0 && pref_len < ids.size()) {
+                    rel_tgt_begin = (uint32_t)pref_len;
+                }
+            }
+            if (rel_tgt_begin >= ids.size()) continue; // empty target rejected
+
+            PairSpan span_tpl;
+            span_tpl.record_id    = e.record_id;
+            span_tpl.group_id     = e.group_id;
+            span_tpl.domain       = e.domain;
+            span_tpl.task         = e.task;
+            span_tpl.src_lang     = e.src_lang;
+            span_tpl.tgt_lang     = e.tgt_lang;
+            span_tpl.target_begin = rel_tgt_begin;
+
+            PairFit fit = packer.try_feed_pair(ids, span_tpl);
+            if (fit == PairFit::TooLong) {
+                shard->too_long_rejections++;
+                clkt_too_long_.fetch_add(1, std::memory_order_relaxed);
+                continue;
+            }
+            if (fit == PairFit::NeedFiller) {
+                // Pad remaining sequence slots with masked PAD to pop cleanly, then retry ONCE
+                uint32_t rem = (uint32_t)(seq_len - packer.buffered());
+                if (rem > 0) packer.feed_filler_pad(rem, cfg_.pad_id);
+                if (packer.pop_sequence(seq.data(), &spans)) {
+                    shard->tokens.insert(shard->tokens.end(), seq.begin(), seq.end());
+                    shard->sample_spans.push_back(std::move(spans));
+                    ++shard->n_samples;
+                }
+                if (shard->n_samples < target_samples) {
+                    PairFit retry = packer.try_feed_pair(ids, span_tpl);
+                    if (retry == PairFit::TooLong) {
+                        shard->too_long_rejections++;
+                        clkt_too_long_.fetch_add(1, std::memory_order_relaxed);
+                    }
+                }
+            }
+            while (packer.has_sequence() && shard->n_samples < target_samples) {
+                packer.pop_sequence(seq.data(), &spans);
+                shard->tokens.insert(shard->tokens.end(), seq.begin(), seq.end());
+                shard->sample_spans.push_back(std::move(spans));
+                ++shard->n_samples;
+            }
+        }
+        // Flush partial tail sequence with masked PAD if shard still needs samples
+        if (packer.buffered() > 0 && shard->n_samples < target_samples) {
+            uint32_t rem = (uint32_t)(seq_len - packer.buffered());
+            if (rem > 0) packer.feed_filler_pad(rem, cfg_.pad_id);
+            if (packer.pop_sequence(seq.data(), &spans)) {
+                shard->tokens.insert(shard->tokens.end(), seq.begin(), seq.end());
+                shard->sample_spans.push_back(std::move(spans));
+                ++shard->n_samples;
+            }
+        }
+        // P3.05: Shuffle tokens AND sample_spans with the exact same permutation!
+        if (shard->n_samples > 1) {
+            std::vector<uint32_t> indices(shard->n_samples);
+            std::iota(indices.begin(), indices.end(), 0);
+            std::shuffle(indices.begin(), indices.end(), rng_);
+            std::vector<uint32_t> shuffled;
+            shuffled.reserve(shard->tokens.size());
+            std::vector<std::vector<PairSpan>> shuffled_spans;
+            shuffled_spans.reserve(shard->n_samples);
+            for (uint32_t idx : indices) {
+                auto it = shard->tokens.begin() + (size_t)idx * seq_len;
+                shuffled.insert(shuffled.end(), it, it + seq_len);
+                shuffled_spans.push_back(std::move(shard->sample_spans[idx]));
+            }
+            shard->tokens = std::move(shuffled);
+            shard->sample_spans = std::move(shuffled_spans);
+        }
+        return shard;
+    }
 
     std::ifstream f(cf.path);
     if (!f) {
@@ -908,25 +1305,44 @@ void PretrainDataset::print_info(std::ostream& os) const {
 // =============================================================================
 
 void TokenPacker::feed(const std::vector<uint32_t>& ids) {
-    // NOTE: `ids` already carries its own BOS/END markers — it comes from
-    // tok.encode(text, /*add_bos=*/true, /*add_eos=*/true) in train_cuda.cu,
-    // so every document is already wrapped as [BOS(0) ... END(4)]. This
-    // function used to additionally push_back(eos_id_) here, where
-    // eos_id_ was passed in as 0 (actually the model's BOS/<|endoftext|>
-    // id, not the true EOS id 4). That duplicated a BOS-like token at
-    // every document boundary, producing "...END(4), 0, 0, NEXT_DOC..."
-    // instead of the intended "...END(4), 0, NEXT_DOC...". The natural
-    // END->BOS transition already IS the document boundary marker, so no
-    // extra token is needed — just append the document's own ids.
     for (uint32_t id : ids) buffer_.push_back(id);
 }
 
-bool TokenPacker::pop_sequence(uint32_t* dst) {
+PairFit TokenPacker::try_feed_pair(const std::vector<uint32_t>& ids, const PairSpan& span_template) {
+    if (ids.empty() || ids.size() > seq_len_) return PairFit::TooLong;
+    if (buffer_.size() + ids.size() > seq_len_) return PairFit::NeedFiller;
+    PairSpan sp = span_template;
+    sp.begin        = (uint32_t)buffer_.size();
+    sp.target_begin = (uint32_t)(buffer_.size() + span_template.target_begin);
+    sp.end          = (uint32_t)(buffer_.size() + ids.size());
+    feed(ids);
+    pending_spans_.push_back(std::move(sp));
+    return PairFit::Added;
+}
+
+void TokenPacker::feed_filler_pad(uint32_t count, uint32_t pad_id) {
+    for (uint32_t i = 0; i < count; ++i) buffer_.push_back(pad_id);
+}
+
+bool TokenPacker::pop_sequence(uint32_t* dst, std::vector<PairSpan>* spans_out) {
     if (buffer_.size() < seq_len_) return false;
     for (uint32_t i = 0; i < seq_len_; ++i) {
         dst[i] = buffer_.front();
         buffer_.pop_front();
     }
+    if (spans_out) spans_out->clear();
+    std::vector<PairSpan> remaining;
+    for (auto& sp : pending_spans_) {
+        if (sp.end <= seq_len_) {
+            if (spans_out) spans_out->push_back(std::move(sp));
+        } else if (sp.begin >= seq_len_) {
+            sp.begin        -= seq_len_;
+            sp.target_begin  = (sp.target_begin >= seq_len_) ? (sp.target_begin - seq_len_) : 0;
+            sp.end          -= seq_len_;
+            remaining.push_back(std::move(sp));
+        }
+    }
+    pending_spans_ = std::move(remaining);
     ++n_seqs_;
     return true;
 }

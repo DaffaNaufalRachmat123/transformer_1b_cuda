@@ -53,6 +53,7 @@ Usage:
 import argparse
 import json
 import random
+from typing import Optional
 import re
 from collections import defaultdict
 from pathlib import Path
@@ -504,6 +505,33 @@ def render(fact, lang, rng, aliases, alias_prob, qa_prob):
     return text
 
 
+def load_clkt_manifest(manifest_path: Optional[Path], unseen_path: Optional[Path] = None):
+    """P1.02: load CLKT probe source_lang assignments and unseen fact IDs."""
+    source_by_fact = {}
+    statements_by_fact = {}
+    unseen_ids = set()
+    if manifest_path and manifest_path.is_file():
+        for ln in manifest_path.read_text(encoding="utf-8").splitlines():
+            ln = ln.strip()
+            if not ln:
+                continue
+            obj = json.loads(ln)
+            fid = obj.get("fact_id")
+            if fid:
+                source_by_fact[fid] = obj.get("src_lang")
+                if obj.get("statement"):
+                    statements_by_fact[fid] = (obj.get("src_lang"), obj["statement"])
+    if unseen_path and unseen_path.is_file():
+        for ln in unseen_path.read_text(encoding="utf-8").splitlines():
+            ln = ln.strip()
+            if not ln:
+                continue
+            obj = json.loads(ln)
+            if obj.get("fact_id"):
+                unseen_ids.add(obj["fact_id"])
+    return source_by_fact, statements_by_fact, unseen_ids
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--tsv", default="data/wikidata_facts_tier1.tsv")
@@ -517,16 +545,38 @@ def main():
     ap.add_argument("--alias_prob", type=float, default=0.25)
     ap.add_argument("--qa_prob", type=float, default=0.30)
     ap.add_argument("--seed", type=int, default=42)
+    ap.add_argument("--clkt_manifest", default="",
+                    help="P1.02: exposures.jsonl isolating CLKT probe facts to single src_lang")
+    ap.add_argument("--clkt_unseen", default="",
+                    help="P1.02: unseen.jsonl negative control facts excluded from ALL languages")
     args = ap.parse_args()
 
     rng = random.Random(args.seed)
     langs = [x.strip() for x in args.langs.split(",") if x.strip()]
 
+    clkt_src, clkt_stmts, clkt_unseen = load_clkt_manifest(
+        (ROOT / args.clkt_manifest) if args.clkt_manifest else None,
+        (ROOT / args.clkt_unseen) if args.clkt_unseen else None,
+    )
+    clkt_protected = set(clkt_src.keys()) | clkt_unseen
+
     facts, dropped = load_facts(ROOT / args.tsv)
+    # P1.02: Exclude CLKT probe & unseen facts from general multi-language pools (including distractors)
+    if clkt_protected:
+        kept_facts = []
+        excluded = 0
+        for f in facts:
+            fid_legacy = f"{f['qid']}::{f['cat']}"
+            if fid_legacy in clkt_protected or f["qid"] in clkt_protected:
+                excluded += 1
+                continue
+            kept_facts.append(f)
+        facts = kept_facts
+        print(f"[CLKT] excluded {excluded} protected probe/unseen facts from multi-language injection pool")
     aliases = load_aliases(ROOT / args.aliases)
     print(f"loaded {len(facts)} facts from {args.tsv} "
           f"({dropped} skipped: no template or placeholder element)")
-    if not facts:
+    if not facts and not clkt_stmts:
         return 1
 
     by_qid, by_cat = defaultdict(list), defaultdict(list)
@@ -552,6 +602,19 @@ def main():
                 fo.write(body + "\n" + DOC_SEP + "\n")
                 counters["docs"] += 1
                 counters["bytes"] += len(body.encode("utf-8")) + len(DOC_SEP) + 2
+
+            # P1.02: dedicated source_only path for CLKT probe statements strictly in assigned src_lang
+            for _fid, (slang, stmt) in sorted(clkt_stmts.items()):
+                if slang == lang and stmt:
+                    emit([stmt])
+
+            # Guard: only run template rendering for languages present in T (prevents KeyError on ko/zh/ar)
+            has_templates = any(lang in bank for bank in T.values())
+            if not has_templates or not facts:
+                est_tok = counters["bytes"] / 3.53
+                stats[lang] = {"documents": counters["docs"], "bytes": counters["bytes"],
+                               "est_tokens": int(est_tok), "path": str(path)}
+                continue
 
             # Each pass renders every fact exactly once, so exposure counts are
             # exact; the document shape rotates so a fact is seen in four

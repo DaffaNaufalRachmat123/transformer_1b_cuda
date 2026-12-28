@@ -1,0 +1,107 @@
+{
+  "alignment_pct": 5,
+  "alignment_subquotas_total": {
+    "anchor": 555556,
+    "code_switch": 277778,
+    "interleaved": 833333,
+    "parallel": 1666667,
+    "qa": 555555,
+    "wiki_comparable": 1111111
+  },
+  "arch_config": "config_1b_128k.json",
+  "budget_shares_pct": {
+    "alignment": 5,
+    "code": 20,
+    "general": 30,
+    "knowledge": 45
+  },
+  "budget_totals": {
+    "alignment": 5000000,
+    "code": 20000000,
+    "general": 30000000,
+    "knowledge": 45000000
+  },
+  "budget_unit": "exposure_tokens",
+  "curriculum": "4096:100000000@500000",
+  "indexed_shards": [],
+  "languages": [
+    "en",
+    "ja",
+    "id",
+    "ko",
+    "zh",
+    "ar"
+  ],
+  "leakage_audit_report": null,
+  "lr_schedule": "wsd",
+  "masterplan_domain_mapping": {
+    "alignment": "alignment",
+    "anchor": "alignment",
+    "applied_science": "knowledge",
+    "books": "general",
+    "code": "code",
+    "code_switch": "alignment",
+    "comparable": "alignment",
+    "cybersec": "knowledge",
+    "defensive_security": "knowledge",
+    "fiction": "knowledge",
+    "general": "general",
+    "humanities": "knowledge",
+    "interdisciplinary": "knowledge",
+    "interleaved": "alignment",
+    "knowledge": "knowledge",
+    "math": "knowledge",
+    "mixed": "alignment",
+    "natural_science": "knowledge",
+    "news": "general",
+    "parallel": "alignment",
+    "qa": "alignment",
+    "science": "knowledge",
+    "social_science": "knowledge",
+    "web": "general",
+    "wiki": "knowledge"
+  },
+  "max_group_repeats": 4,
+  "mode": "pilot",
+  "n_directions": 30,
+  "phases": [
+    {
+      "alignment_subquotas": {
+        "anchor": 555556,
+        "code_switch": 277778,
+        "interleaved": 833333,
+        "parallel": 1666667,
+        "qa": 555555,
+        "wiki_comparable": 1111111
+      },
+      "alignment_tokens": 5000000,
+      "budget_tokens": {
+        "alignment": 5000000,
+        "code": 20000000,
+        "general": 30000000,
+        "knowledge": 45000000
+      },
+      "label": "pilot_4096",
+      "phase_idx": 0,
+      "phase_pct": 100,
+      "phase_tokens": 100000000,
+      "rope_theta_global": 500000,
+      "seq_len": 4096
+    }
+  ],
+  "pilot_run": {
+    "bos_eos_compensation_tokens": 0,
+    "code": "B",
+    "effective_total_tokens": 100000000,
+    "label": "paired_conventional_5pct",
+    "nominal_content_tokens": 100000000,
+    "paired": true,
+    "rotate_directions": false
+  },
+  "plan_fingerprint": "083c1f80a0d31b71f0cabc0b",
+  "plan_name": "clkt_180b",
+  "schema_version": "clkt.v1",
+  "seed": 43,
+  "total_tokens": 100000000,
+  "vocab_dir": "vocab_10"
+}

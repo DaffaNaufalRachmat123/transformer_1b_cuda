@@ -57,6 +57,70 @@ def build_longctx_prompt(item: dict, seq_len: int) -> str:
     return f"{item['needle']}\n\n{mid}\n\n{item['question']}"
 
 
+def build_clkt_evidence_prompt(
+    evidence_text: str,
+    question_text: str,
+    evidence_lang: str,
+    question_lang: str,
+    seq_len: int,
+    tokenizer,
+    position_frac: float = 0.5,
+    mode: str = "original",
+    swapped_evidence: str = "",
+    reserve_gen_tokens: int = 64,
+) -> dict:
+    """P5.04: Build token-accurate long-context evidence-QA prompt at 10%/50%/90% depth.
+
+    Uses actual runtime tokenizer counts (not character estimates), reserves room for
+    generation tokens, and supports `original`, `removed`, and `swapped` evidence controls.
+    """
+    if mode == "removed":
+        ev_block = ""
+    elif mode == "swapped":
+        ev_block = swapped_evidence.strip()
+    else:
+        ev_block = evidence_text.strip()
+
+    filler_unit = FILLER_BY_LANG.get(evidence_lang, FILLER_BY_LANG["en"])
+    filler_unit_toks = max(1, len(tokenizer.encode(filler_unit, add_bos=False, add_eos=False)))
+    ev_toks = len(tokenizer.encode(ev_block, add_bos=False, add_eos=False)) if ev_block else 0
+    q_toks = len(tokenizer.encode(question_text, add_bos=False, add_eos=False))
+
+    # Reserve BOS/EOS + generation room + formatting overhead (16 tokens)
+    max_prompt_budget = max(32, int(seq_len) - int(reserve_gen_tokens) - 16)
+    avail_for_filler = max(0, max_prompt_budget - ev_toks - q_toks)
+    total_filler_reps = avail_for_filler // filler_unit_toks
+
+    pos = max(0.0, min(1.0, float(position_frac)))
+    pre_reps = int(round(total_filler_reps * pos))
+    post_reps = max(0, total_filler_reps - pre_reps)
+
+    pre_txt = (filler_unit * pre_reps).strip()
+    post_txt = (filler_unit * post_reps).strip()
+    parts = [p for p in (pre_txt, ev_block, post_txt, question_text.strip()) if p]
+    prompt = "\n\n".join(parts)
+
+    prompt_ids = tokenizer.encode(prompt, add_bos=True, add_eos=False)
+    pre_ids = tokenizer.encode(pre_txt, add_bos=True, add_eos=False) if pre_txt else [0]
+    ev_start_tok = len(pre_ids) if ev_block else -1
+    ev_dist_tok = (len(prompt_ids) - ev_start_tok) if ev_start_tok >= 0 else -1
+    truncated = (len(prompt_ids) + int(reserve_gen_tokens)) > int(seq_len)
+
+    return {
+        "prompt": prompt,
+        "mode": mode,
+        "position_frac": pos,
+        "seq_len": int(seq_len),
+        "evidence_lang": evidence_lang,
+        "question_lang": question_lang,
+        "actual_prompt_tokens": len(prompt_ids),
+        "reserve_gen_tokens": int(reserve_gen_tokens),
+        "evidence_start_token": ev_start_tok,
+        "evidence_distance_tokens": ev_dist_tok,
+        "truncated": truncated,
+    }
+
+
 def run_infer_one(
     infer_bin: str,
     model_path: str,
@@ -65,16 +129,17 @@ def run_infer_one(
     prompt: str,
     max_tokens: int = 16,
     timeout: int = 180,
+    use_prompt_file: bool = False,
+    strict_context: bool = False,
 ) -> tuple[str, list[str], float]:
     """Run ./build_infer/infer greedily (--temperature 0.0) and capture continuation + top-k token probs."""
     t0 = time.time()
-    # Write prompt to temp file if long/multiline to avoid shell escaping/length issues
+    tmp_prompt_file = None
     cmd = [
         infer_bin,
         "--model", model_path,
         "--config", config_path,
         "--vocab", vocab_dir,
-        "--prompt", prompt,
         "--max_tokens", str(max_tokens),
         "--temperature", "0.0",
         "--top_p", "1.0",
@@ -82,6 +147,16 @@ def run_infer_one(
         "--show_probs",
         "--show_probs_topk", "5",
     ]
+    if strict_context:
+        cmd.append("--strict_context")
+    if use_prompt_file or len(prompt) > 4096 or "\n" in prompt:
+        tf = tempfile.NamedTemporaryFile("w", encoding="utf-8", suffix=".txt", delete=False)
+        tf.write(prompt)
+        tf.close()
+        tmp_prompt_file = Path(tf.name)
+        cmd += ["--prompt_file", str(tmp_prompt_file)]
+    else:
+        cmd += ["--prompt", prompt]
     try:
         res = subprocess.run(
             cmd,
@@ -92,8 +167,16 @@ def run_infer_one(
             timeout=timeout,
         )
         raw = (res.stdout or "") + "\n" + (res.stderr or "")
+        if strict_context and res.returncode != 0:
+            return f"(infer_error: strict_context rc={res.returncode} {res.stderr.strip()})", [], round(time.time() - t0, 2)
     except Exception as e:
         return f"(infer_error: {e})", [], round(time.time() - t0, 2)
+    finally:
+        if tmp_prompt_file is not None:
+            try:
+                tmp_prompt_file.unlink()
+            except OSError:
+                pass
 
     gen_lines: list[str] = []
     prob_lines: list[str] = []

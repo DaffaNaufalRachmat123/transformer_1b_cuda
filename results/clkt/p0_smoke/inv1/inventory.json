@@ -1,0 +1,208 @@
+{
+  "by_budget_group": {
+    "alignment": {
+      "exposed_tokens": 122350,
+      "records": 80,
+      "unique_tokens": 122350
+    },
+    "code": {
+      "exposed_tokens": 128358,
+      "records": 173,
+      "unique_tokens": 128358
+    },
+    "general": {
+      "exposed_tokens": 1991015,
+      "records": 1475,
+      "unique_tokens": 1991015
+    },
+    "knowledge": {
+      "exposed_tokens": 158143,
+      "records": 251,
+      "unique_tokens": 158143
+    }
+  },
+  "by_domain": {
+    "alignment": {
+      "exposed_tokens": 122350,
+      "records": 80,
+      "unique_tokens": 122350
+    },
+    "code": {
+      "exposed_tokens": 128358,
+      "records": 173,
+      "unique_tokens": 128358
+    },
+    "general": {
+      "exposed_tokens": 1991015,
+      "records": 1475,
+      "unique_tokens": 1991015
+    },
+    "math": {
+      "exposed_tokens": 158143,
+      "records": 251,
+      "unique_tokens": 158143
+    }
+  },
+  "by_lang": {
+    "ar": {
+      "exposed_tokens": 231356,
+      "records": 193,
+      "unique_tokens": 231356
+    },
+    "code": {
+      "exposed_tokens": 3721,
+      "records": 11,
+      "unique_tokens": 3721
+    },
+    "en": {
+      "exposed_tokens": 895252,
+      "records": 1020,
+      "unique_tokens": 895252
+    },
+    "id": {
+      "exposed_tokens": 282871,
+      "records": 265,
+      "unique_tokens": 282871
+    },
+    "ja": {
+      "exposed_tokens": 246786,
+      "records": 104,
+      "unique_tokens": 246786
+    },
+    "ko": {
+      "exposed_tokens": 409241,
+      "records": 228,
+      "unique_tokens": 409241
+    },
+    "unknown": {
+      "exposed_tokens": 6365,
+      "records": 3,
+      "unique_tokens": 6365
+    },
+    "zh": {
+      "exposed_tokens": 324274,
+      "records": 155,
+      "unique_tokens": 324274
+    }
+  },
+  "by_length_bucket": {
+    "128k": {
+      "exposed_tokens": 0,
+      "records": 0,
+      "unique_tokens": 0
+    },
+    "16k": {
+      "exposed_tokens": 251853,
+      "records": 22,
+      "unique_tokens": 251853
+    },
+    "32k": {
+      "exposed_tokens": 75591,
+      "records": 4,
+      "unique_tokens": 75591
+    },
+    "4k": {
+      "exposed_tokens": 1621533,
+      "records": 1873,
+      "unique_tokens": 1621533
+    },
+    "64k": {
+      "exposed_tokens": 0,
+      "records": 0,
+      "unique_tokens": 0
+    },
+    "8k": {
+      "exposed_tokens": 450889,
+      "records": 80,
+      "unique_tokens": 450889
+    },
+    ">128k": {
+      "exposed_tokens": 0,
+      "records": 0,
+      "unique_tokens": 0
+    },
+    "unknown": {
+      "exposed_tokens": 0,
+      "records": 0,
+      "unique_tokens": 0
+    }
+  },
+  "by_task": {
+    "comparable": {
+      "exposed_tokens": 32558,
+      "records": 41,
+      "unique_tokens": 32558
+    },
+    "monolingual": {
+      "exposed_tokens": 2271151,
+      "records": 1896,
+      "unique_tokens": 2271151
+    },
+    "parallel": {
+      "exposed_tokens": 89792,
+      "records": 39,
+      "unique_tokens": 89792
+    },
+    "unknown": {
+      "exposed_tokens": 6365,
+      "records": 3,
+      "unique_tokens": 6365
+    }
+  },
+  "corpus_root": "C:\\Users\\naufa\\Documents\\transformer_1b_cuda\\sample_data_10mb",
+  "counts": {
+    "accepted": 1979,
+    "accounting_ok": true,
+    "duplicate_content_hashes": 0,
+    "duplicate_record_ids": 0,
+    "quarantined": 0,
+    "repeated_groups": 0,
+    "total_input": 1979,
+    "unidentified_source_records": 1979,
+    "unique_groups": 1979
+  },
+  "directions_summary": {
+    "covered_of_30": 4,
+    "empty_directions": [
+      "en->zh",
+      "en->ar",
+      "ja->en",
+      "ja->id",
+      "ja->ko",
+      "ja->zh",
+      "ja->ar",
+      "id->en",
+      "id->ja",
+      "id->ko",
+      "id->zh",
+      "id->ar",
+      "ko->ja",
+      "ko->id",
+      "ko->zh",
+      "ko->ar",
+      "zh->en",
+      "zh->ja",
+      "zh->id",
+      "zh->ko",
+      "zh->ar",
+      "ar->en",
+      "ar->ja",
+      "ar->id",
+      "ar->ko",
+      "ar->zh"
+    ],
+    "unknown_direction_records": 3
+  },
+  "label_origins": {
+    "explicit": 39,
+    "inferred": 1937,
+    "unknown": 3
+  },
+  "schema_version": "clkt.v1",
+  "token_mode": "byte_estimate",
+  "tokens": {
+    "exposed_tokens": 2399866,
+    "unique_tokens": 2399866,
+    "unknown_lang_tokens": 6365
+  }
+}

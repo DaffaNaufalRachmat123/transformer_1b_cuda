@@ -28,7 +28,10 @@ import time
 import unicodedata
 import zlib
 from pathlib import Path
-import zstandard as zstd
+try:
+    import zstandard as zstd
+except ImportError:
+    zstd = None  # optional when only text scrubbers are imported
 
 DOC_SEP = "\n<|endoftext|>\n"
 MB = 1024 * 1024
@@ -406,13 +409,14 @@ def is_broken_ocr_table(s: str) -> bool:
     return False
 
 
-def scrub_parallel_doc(doc: str, counters: dict) -> str | None:
+def scrub_parallel_doc(doc: str, counters: dict, single_record_mode: bool = False, task: str = "parallel") -> str | None:
     """
-    V2 Repair for 02e_multilingual_parallel:
-      - Strips stray <|end|>, HTML entities/tags, mojibake, invisible chars!
-      - Repairs mislabeled <|lang_*|> tags using V2 ratio-based detect_lang_6()!
-      - Deduplicates repeated sentence pairs inside a parallel block!
-      - Drops non-6-language pairs cleanly.
+    V2/P2.06 Repair for 02e_multilingual_parallel and single-record CLKT pairs:
+      - Skips translation-only stripping for `anchor` and `comparable` tasks!
+      - Recognizes ALL 6 canonical tags (<|lang_en/ja/id/ko|>, [ZH], [AR]) on BOTH sides before
+        language detection so [ZH]/[AR] are never stripped or mis-detected!
+      - Supports `single_record_mode=True` (or single-pair documents) so 1 valid pair survives.
+      - Idempotent: scrub_parallel_doc(scrub_parallel_doc(x)) == scrub_parallel_doc(x).
     """
     doc = doc.replace("<|end|>", "")
     doc = RE_CTRL.sub("", doc)
@@ -421,19 +425,28 @@ def scrub_parallel_doc(doc: str, counters: dict) -> str | None:
         doc = html.unescape(doc)
     doc = repair_mojibake(doc)
 
+    # P2.06: Never send anchor or comparable blocks through the translation-only pair scrubber
+    if task in ("anchor", "comparable"):
+        cleaned = doc.strip()
+        return cleaned if len(cleaned) >= 6 else None
+
     chunks = re.split(r"\n{2,}", doc.strip())
     kept = []
     seen_pairs: set[str] = set()
     tag_map = {"en": "<|lang_en|>", "ja": "<|lang_ja|>", "id": "<|lang_id|>", "ko": "<|lang_ko|>", "zh": "[ZH]", "ar": "[AR]"}
+    tag_re = re.compile(r"^\s*(<\|lang_[a-z]+\|>|\[ZH\]|\[AR\])\s*(.*)$", re.S)
 
     for block in chunks:
         if "<|translate|>" not in block:
             continue
-        left, right = block.split("<|translate|>", 1)
-        left = RE_HTML_TAG_STRIP.sub("", left).strip()
-        m = re.match(r"^\s*(<\|lang_[a-z]+\|>)\s*(.*)$", right, re.S)
-        orig_tag = m.group(1) if m else ""
-        target_txt = RE_HTML_TAG_STRIP.sub("", (m.group(2) if m else right)).strip()
+        left_raw, right = block.split("<|translate|>", 1)
+        ml = tag_re.match(left_raw)
+        orig_src_tag = ml.group(1) if ml else ""
+        left = RE_HTML_TAG_STRIP.sub("", (ml.group(2) if ml else left_raw)).strip()
+
+        mr = tag_re.match(right)
+        orig_tag = mr.group(1) if mr else ""
+        target_txt = RE_HTML_TAG_STRIP.sub("", (mr.group(2) if mr else right)).strip()
         if len(left) < 12 or len(target_txt) < 12:
             continue
         if RE_BOILER_LINE.search(left) or RE_BOILER_LINE.search(target_txt):
@@ -446,8 +459,11 @@ def scrub_parallel_doc(doc: str, counters: dict) -> str | None:
         if src_lang == "other" or tgt_lang == "other":
             continue
 
+        fixed_src_tag = tag_map[src_lang]
         fixed_tag = tag_map[tgt_lang]
         if orig_tag and orig_tag != fixed_tag:
+            counters["tag_repaired"] += 1
+        if orig_src_tag and orig_src_tag != fixed_src_tag:
             counters["tag_repaired"] += 1
 
         pair_key = RE_WS.sub(" ", (left + "=>" + target_txt).lower())
@@ -455,9 +471,11 @@ def scrub_parallel_doc(doc: str, counters: dict) -> str | None:
             counters["parallel_pair_deduped"] += 1
             continue
         seen_pairs.add(pair_key)
-        kept.append(f"{left}\n<|translate|>{fixed_tag}\n{target_txt}")
+        src_prefix = f"{fixed_src_tag}\n" if orig_src_tag else ""
+        kept.append(f"{src_prefix}{left}\n<|translate|>{fixed_tag}\n{target_txt}")
 
-    if len(kept) < 2:
+    min_kept = 1 if (single_record_mode or len(chunks) == 1) else 2
+    if len(kept) < min_kept:
         return None
     return "\n\n".join(kept)
 
@@ -615,12 +633,21 @@ def iter_zst_docs(shard_path: Path, tok_bytes: list, max_raw_bytes: int):
 
 
 def route_bucket(branch: str, text: str, lang: str) -> str | None:
-    if branch == "02e_multilingual_parallel":
+    if branch in ("02e_multilingual_parallel", "03h_parallel_6lang_longctx"):
         return "mixed"
     if branch == "01a_formal_math_code":
         code_hits = sum(1 for p in ("#include", "int ", "void ", "return ", "function ", "const ", "class ", "struct ", "func ", "package ", "public ", "def ", "=>", "->", "};") if p in text[:3000])
         return "code" if code_hits >= 3 else "math"
-    if branch in ("01b_natural_sciences", "01c_social_sciences", "01d_humanities", "01e_applied_sciences", "01f_interdisciplinary"):
+    if branch in ("03b_ar_stem_code_math_cyber", "03c_zh_edu_stem_code_math", "03e_ko_longctx_stem_code", "03f_ja_longctx_stem_code", "03g_id_longctx_stem_code"):
+        low = text[:3000].lower()
+        code_hits = sum(1 for p in ("#include", "function ", "return ", "class ", "struct ", "import ", "const ", "def ", "=>", "};", "```") if p in low)
+        math_hits = sum(1 for p in ("\\frac", "\\begin{", "$$", "theorem", "equation", "معادلة", "رياضيات", "数学", "方程", "방정식", "수학", "matematika", "persamaan") if p in low)
+        if code_hits >= 3:
+            return "code"
+        if math_hits >= 2:
+            return "math"
+        return {"en": "english", "ja": "japanese", "id": "indonesian", "ko": "korean", "zh": "chinese", "ar": "arabic"}.get(lang)
+    if branch in ("01b_natural_sciences", "01c_social_sciences", "01d_humanities", "01e_applied_sciences", "01f_interdisciplinary", "03a_ar_general_longctx", "03d_zh_general_longctx"):
         return {"en": "english", "ja": "japanese", "id": "indonesian", "ko": "korean", "zh": "chinese", "ar": "arabic"}.get(lang)
     if branch == "02b_id_fineweb":
         return "indonesian" if lang == "id" else None
@@ -628,7 +655,7 @@ def route_bucket(branch: str, text: str, lang: str) -> str | None:
         return "japanese" if lang == "ja" else None
     if branch == "02b_ko_fineweb":
         return "korean" if lang == "ko" else None
-    if branch in ("02b_core4_id_en_ja_ko", "02c_macro9_world"):
+    if branch in ("02b_core4_id_en_ja_ko", "02c_macro9_world", "02d_1800_longtail_langs"):
         return {"en": "english", "ja": "japanese", "id": "indonesian", "ko": "korean", "zh": "chinese", "ar": "arabic"}.get(lang)
     return None
 
@@ -650,6 +677,7 @@ def main() -> int:
     vocab_old = Path(r"D:\transformer_175b_data\tokenizer_v10_65k\vocab.txt")
     c175 = Path(r"D:\transformer_175b_data\corpus_175b")
     c50 = Path(r"D:\transformer_50b_ext\corpus_50b_ext")
+    c25 = Path(r"D:\transformer_175b_data\corpus_balance_25b")
 
     print(f"=== V2 8-Stage Zero-NSFW Surgical Cleaner ({args.mode.upper()} mode) -> {args.out_dir} ===", flush=True)
     tok_bytes = load_old_decoder(vocab_old)
@@ -669,6 +697,7 @@ def main() -> int:
         ("175b", c175 / "02b_ja_fineweb_b"),
         ("175b", c175 / "02b_ko_fineweb"),
         ("175b", c175 / "02c_macro9_world"),
+        ("175b", c175 / "02d_1800_longtail_langs"),
         ("175b", c175 / "02e_multilingual_parallel"),
         ("50b_ext", c50 / "01a_formal_math_code"),
         ("50b_ext", c50 / "01b_natural_sciences"),
@@ -678,7 +707,16 @@ def main() -> int:
         ("50b_ext", c50 / "01f_interdisciplinary"),
         ("50b_ext", c50 / "02b_core4_id_en_ja_ko"),
         ("50b_ext", c50 / "02c_macro9_world"),
+        ("50b_ext", c50 / "02d_1800_longtail_langs"),
         ("50b_ext", c50 / "02e_multilingual_parallel"),
+        ("bal_25b", c25 / "03a_ar_general_longctx"),
+        ("bal_25b", c25 / "03b_ar_stem_code_math_cyber"),
+        ("bal_25b", c25 / "03c_zh_edu_stem_code_math"),
+        ("bal_25b", c25 / "03d_zh_general_longctx"),
+        ("bal_25b", c25 / "03e_ko_longctx_stem_code"),
+        ("bal_25b", c25 / "03f_ja_longctx_stem_code"),
+        ("bal_25b", c25 / "03g_id_longctx_stem_code"),
+        ("bal_25b", c25 / "03h_parallel_6lang_longctx"),
     ]
 
     args.out_dir.mkdir(parents=True, exist_ok=True)
@@ -707,6 +745,12 @@ def main() -> int:
     bucket_docs = collections.Counter()
     tier_bytes = collections.Counter()
     tier_docs = collections.Counter()
+    # Multi-tier bundler for 02e_multilingual_parallel (grouped by target tag)
+    # so `mixed/` has genuine 8K..128K multi-block parallel sequences in --mode full!
+    par_targets = [("ctx8k", 6000), ("ctx16k", 12000), ("ctx32k", 24000), ("ctx64k", 48000), ("ctx128k", 96000)]
+    par_bufs: dict[tuple[str, str], list[str]] = collections.defaultdict(list)
+    par_toks: dict[tuple[str, str], float] = collections.Counter()
+    par_seq_i = 0
 
     try:
         for corpus_tag, bdir in active_branches:
@@ -738,7 +782,7 @@ def main() -> int:
                     if "\ufffd" in txt or RE_DISTILL_OR_FOREIGN_TAG.search(txt):
                         counters["drop_distill_or_foreign_tok"] += 1
                         continue
-                    is_parallel = (bdir.name == "02e_multilingual_parallel")
+                    is_parallel = (bdir.name in ("02e_multilingual_parallel", "03h_parallel_6lang_longctx"))
                     min_toks = 32 if (is_parallel or bdir.name == "01a_formal_math_code") else 64
                     if old_tok_len < min_toks or len(txt) < 80:
                         counters["drop_stub_short"] += 1
@@ -805,6 +849,30 @@ def main() -> int:
                         txt = txt.replace("<|endoftext|>", "")
                     if "<|end|>" in txt:
                         txt = txt.replace("<|end|>", "")
+                    if split_tiers and bucket == "mixed" and is_parallel:
+                        par_seq_i += 1
+                        est_t = len(txt.encode("utf-8")) / bpt_by_bucket["mixed"]
+                        # Route 35% of clean 02e blocks into cohesive same-pair 8K..128K volumes
+                        if est_t <= 4096 and (par_seq_i % 20) < 7:
+                            t_slot, t_goal = par_targets[(par_seq_i // 20) % len(par_targets)]
+                            m_tag = re.search(r"<\|translate\|>(<\|lang_[a-z]+\|>|\[[A-Z]{2}\])", txt)
+                            pair_tag = m_tag.group(1) if m_tag else "multi"
+                            pkey = (pair_tag, t_slot)
+                            par_bufs[pkey].append(txt)
+                            par_toks[pkey] += est_t
+                            if par_toks[pkey] >= t_goal:
+                                bundled = "\n\n".join(par_bufs[pkey]) + DOC_SEP
+                                nb_b = len(bundled.encode("utf-8"))
+                                out_files[("mixed", t_slot)].write(bundled)
+                                bucket_bytes["mixed"] += nb_b
+                                bucket_docs["mixed"] += 1
+                                tier_bytes[("mixed", t_slot)] += nb_b
+                                tier_docs[("mixed", t_slot)] += 1
+                                counters["docs_kept"] += 1
+                                b_kept += 1
+                                par_bufs[pkey].clear()
+                                par_toks[pkey] = 0.0
+                            continue
                     rec = txt + DOC_SEP
                     nb = len(rec.encode("utf-8"))
                     if split_tiers:

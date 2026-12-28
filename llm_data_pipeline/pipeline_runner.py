@@ -422,6 +422,34 @@ class PipelineRunner:
 
         loader = BenchmarkLoader(cache_dir="data/benchmarks", benchmarks=bench_names)
         benchmarks = loader.load_cached()
+        clkt_cfg = cfg.get("clkt", {})
+        if clkt_cfg.get("enabled", False):
+            # P1.04: Mandatory CLKT leakage audit — distinct from optional general benchmark cache
+            from pathlib import Path
+            import sys as _sys
+            _repo_root = Path(__file__).resolve().parent.parent
+            if str(_repo_root / "scripts") not in _sys.path:
+                _sys.path.insert(0, str(_repo_root / "scripts"))
+            from audit_crosslingual_leakage import run_full_audit
+
+            corpus_p = Path(clkt_cfg.get("corpus", ""))
+            probes_p = Path(clkt_cfg.get("probes", ""))
+            unseen_p = Path(clkt_cfg.get("unseen", ""))
+            exposures_p = Path(clkt_cfg["exposures"]) if clkt_cfg.get("exposures") else None
+            out_p = Path(clkt_cfg.get("report_file", "results/clkt/leakage_audit.json"))
+            if not (corpus_p and probes_p.is_file() and unseen_p.is_file()):
+                raise RuntimeError("[runner][CLKT] Mandatory CLKT audit inputs missing; blocking pipeline.")
+            clkt_rep = run_full_audit(
+                corpus_root=corpus_p,
+                probes_path=probes_p,
+                unseen_path=unseen_p,
+                exposures_path=exposures_p,
+                out_report=out_p,
+                require_exposures_present=bool(exposures_p),
+            )
+            if not clkt_rep.get("passed"):
+                raise RuntimeError(f"[runner][CLKT] Leakage audit FAILED: {clkt_rep.get('summary')}")
+
         if not benchmarks:
             print("[runner] No cached benchmarks — run benchmark_loader.load_all(download=True) first")
             print("[runner] Skipping contamination check")

@@ -1,0 +1,33 @@
+{
+  "confirmed_leaks": [],
+  "corpus_root": "C:\\Users\\naufa\\Documents\\transformer_1b_cuda\\data\\clkt\\train",
+  "exposures_path": "C:\\Users\\naufa\\Documents\\transformer_1b_cuda\\data\\clkt\\manifests\\exposures.jsonl",
+  "exposures_verification": {
+    "counts_by_fact": {
+      "sf-002": 1,
+      "sf-003": 1,
+      "sf-004": 1,
+      "sf-005": 1,
+      "sf-006": 1,
+      "sf-007": 1,
+      "sf-008": 1,
+      "sf-009": 1,
+      "sf-010": 1,
+      "sf-012": 1
+    },
+    "expected_facts": 10,
+    "missing_exposures": [],
+    "verified_facts": 10
+  },
+  "passed": true,
+  "probes_path": "C:\\Users\\naufa\\Documents\\transformer_1b_cuda\\eval_data\\clkt\\probes.jsonl",
+  "quarantined_candidates": [],
+  "schema_version": "clkt.v1",
+  "summary": {
+    "confirmed_leaks": 0,
+    "docs_scanned": 10,
+    "missing_exposures": 0,
+    "quarantined_candidates": 0
+  },
+  "unseen_path": "C:\\Users\\naufa\\Documents\\transformer_1b_cuda\\eval_data\\clkt\\unseen.jsonl"
+}

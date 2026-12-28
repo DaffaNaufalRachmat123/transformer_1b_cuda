@@ -73,7 +73,7 @@ inline Language lang_from_dirname(const std::string& name) {
 //       ID=1.015x, ZH=1.176x, JA=1.267x, KO=1.327x, AR=1.737x.
 //     Token shares (AR > KO > JA > ZH > ID > EN) so all 6 languages receive
 //     equal semantic capacity (~10.5 semantic units each + EN share in Code/Math/Mixed):
-//     EN 0.095 / ID 0.105 / ZH 0.125 / JA 0.135 / KO 0.140 / AR 0.180 / Code 0.090 / Math 0.070 / Mixed 0.060.
+//     EN 0.090 / ID 0.105 / ZH 0.125 / JA 0.135 / KO 0.140 / AR 0.185 / Code 0.090 / Math 0.070 / Mixed 0.060.
 // Weights are overridable via environment variables:
 //   TW_W_EN, TW_W_JA, TW_W_ID, TW_W_KO, TW_W_ZH, TW_W_AR, TW_W_CODE, TW_W_MATH, TW_W_MIXED
 inline float lang_sample_weight(Language l, int phase = 0,
@@ -101,12 +101,12 @@ inline float lang_sample_weight(Language l, int phase = 0,
             BucketWeights(bool with_id, bool with_ko, bool with_zh, bool with_ar) {
                 if (with_id && with_ko && with_zh && with_ar) {
                     // 9-bucket 6-language Tier A (1.37B, V=98304) — vocab_10 fertility-adjusted
-                    en    = env_or("TW_W_EN",    0.095f);
+                    en    = env_or("TW_W_EN",    0.090f);
                     id    = env_or("TW_W_ID",    0.105f);
                     zh    = env_or("TW_W_ZH",    0.125f);
                     ja    = env_or("TW_W_JA",    0.135f);
                     ko    = env_or("TW_W_KO",    0.140f);
-                    ar    = env_or("TW_W_AR",    0.180f);
+                    ar    = env_or("TW_W_AR",    0.185f);
                     code  = env_or("TW_W_CODE",  0.090f);
                     math  = env_or("TW_W_MATH",  0.070f);
                     mixed = env_or("TW_W_MIXED", 0.060f);
@@ -197,6 +197,44 @@ enum class CtxTier : uint8_t {
 };
 
 // ---------------------------------------------------------------------------
+// CLKT Pair-Preserving Metadata & Index Types (P3.01 / P3.04 / P4.04)
+// ---------------------------------------------------------------------------
+enum class PairFit { Added, NeedFiller, TooLong };
+
+struct PairSpan {
+    std::string record_id;
+    std::string group_id;
+    std::string domain;
+    std::string task;
+    std::string src_lang;
+    std::string tgt_lang;
+    uint32_t begin        = 0;  // inclusive [begin, end)
+    uint32_t target_begin = 0;  // first target token index in sequence
+    uint32_t end          = 0;  // exclusive
+};
+
+struct IndexedRecordEntry {
+    std::string record_id;
+    std::string group_id;
+    std::string domain;
+    std::string task;
+    std::string src_lang;
+    std::string tgt_lang;
+    uint64_t    byte_offset        = 0;
+    uint64_t    byte_length        = 0;
+    uint64_t    target_byte_offset = 0;
+    uint32_t    token_count        = 0;
+    std::string checksum;
+};
+
+struct ClktBatchMeta {
+    std::vector<std::vector<PairSpan>> sample_spans;
+    uint64_t pairs_complete = 0;
+    uint64_t pairs_skipped  = 0;
+    uint64_t pairs_too_long = 0;
+};
+
+// ---------------------------------------------------------------------------
 // CorpusFile descriptor
 // ---------------------------------------------------------------------------
 struct CorpusFile {
@@ -213,6 +251,10 @@ struct CorpusFile {
     // Exact context-size tier detected from filename tag (_ctx4k.._ctx128k)
     // or probed average document token length on vocab_10.
     CtxTier     ctx_tier    = CtxTier::T4K;
+    // P3.01/P3.02: Optional CLKT indexed-pair companion index (kept outside corpus_root)
+    std::string index_path;
+    bool        is_indexed_pair = false;
+    std::vector<IndexedRecordEntry> index_entries;
 };
 
 // ---------------------------------------------------------------------------
@@ -246,6 +288,11 @@ struct PretrainDatasetConfig {
     // (stripped between continuation chunks of long 64K-128K documents).
     uint32_t    bos_id          = 0;          // <|endoftext|>
     uint32_t    eos_id          = 4;          // <|end|>
+    uint32_t    pad_id          = 15;         // <|pad|>
+
+    // P3.01/P4.04: Optional CLKT manifest JSON path. Empty = legacy behavior unchanged.
+    std::string manifest_path;
+    uint32_t    clkt_max_group_repeats = 4;   // hard epoch cap per group_id in CLKT mode
 
     // A line equal to this marks the end of a document. Corpora written by
     // scripts/build_pretrain_corpus.py use it so that multi-line documents
@@ -277,9 +324,12 @@ struct PretrainDatasetConfig {
 struct Shard {
     // tokens[i * seq_len .. (i+1)*seq_len - 1] is one training sequence
     std::vector<uint32_t> tokens;
-    uint32_t seq_len   = 0;
-    uint32_t n_samples = 0;
-    Language lang = Language::Unknown;
+    std::vector<std::vector<PairSpan>> sample_spans;
+    uint32_t seq_len    = 0;
+    uint32_t n_samples  = 0;
+    uint64_t generation = 0;
+    Language lang       = Language::Unknown;
+    uint64_t too_long_rejections = 0;
 };
 
 // ---------------------------------------------------------------------------
@@ -311,7 +361,30 @@ public:
     // Blocking: fill batch with the next n_samples sequences.
     // tokens_out must have space for n_samples * seq_len tokens.
     // Returns false at end-of-corpus OR if interrupt() was called.
-    bool next_batch(uint32_t* tokens_out, uint32_t n_samples);
+    bool next_batch(uint32_t* tokens_out, uint32_t n_samples, ClktBatchMeta* meta_out);
+    bool next_batch(uint32_t* tokens_out, uint32_t n_samples) {
+        return next_batch(tokens_out, n_samples, nullptr);
+    }
+
+    // P4.05: Synchronize phase/quota transition (works even if new_seq == old_seq!)
+    void transition_phase(uint32_t new_stage, uint32_t new_seq);
+
+    // P3.07 / P4.04: CLKT counters & quota accounting
+    uint64_t clkt_pairs_too_long() const { return clkt_too_long_.load(std::memory_order_relaxed); }
+    uint64_t clkt_pairs_skipped()  const { return clkt_skipped_.load(std::memory_order_relaxed); }
+    uint64_t clkt_pairs_consumed() const { return clkt_consumed_.load(std::memory_order_relaxed); }
+    void     set_clkt_phase_alignment_weight(float w) {
+        {
+            std::lock_guard<std::mutex> lock(dist_mtx_);
+            clkt_alignment_weight_override_ = w;
+        }
+        update_lang_weights();
+        rebuild_distribution();
+    }
+
+    // P4.08: Per-rank deterministic sampler state snapshot / restore (pauses producer safely)
+    bool save_sampler_state(const std::string& path, int step, int world_size);
+    bool load_sampler_state(const std::string& path, int expected_world_size);
 
     // Unblock any pending next_batch() call immediately (call from signal handler).
     void interrupt() {
@@ -372,8 +445,18 @@ private:
         ring_cv_not_full_.notify_all();
     }
 
+    // P3.02: Load and validate CLKT indexed-pair shards declared in cfg_.manifest_path
+    bool load_clkt_manifest_indexes();
+
     PretrainDatasetConfig cfg_;
     std::atomic<uint32_t> seq_len_atomic_{256};
+    std::atomic<uint64_t> generation_{1};
+    std::atomic<bool>     pause_prefetch_{false};
+    std::atomic<bool>     prefetch_is_paused_{false};
+    std::atomic<uint64_t> clkt_too_long_{0};
+    std::atomic<uint64_t> clkt_skipped_{0};
+    std::atomic<uint64_t> clkt_consumed_{0};
+    float                 clkt_alignment_weight_override_ = -1.0f;
     std::vector<CorpusFile> files_;
     uint32_t stage_idx_ = 0;
 
@@ -480,19 +563,30 @@ public:
     // Feed token ids from one document.
     void feed(const std::vector<uint32_t>& ids);
 
+    // P3.04: Feed an intact A->B pair without ever splitting across sequences.
+    // Rejects empty ids or ids.size() > seq_len_ with TooLong without mutating buffer_.
+    // If buffer_.size() + ids.size() > seq_len_, returns NeedFiller without mutating buffer_.
+    PairFit try_feed_pair(const std::vector<uint32_t>& ids, const PairSpan& span_template = {});
+
+    // Append `count` masked PAD tokens (used when filler queue is exhausted before pop).
+    void feed_filler_pad(uint32_t count, uint32_t pad_id = 15);
+
     // Returns true if a complete packed sequence is available.
     bool has_sequence() const { return buffer_.size() >= seq_len_; }
 
-    // Pop one packed sequence into dst[0..seq_len-1]. Returns true on success.
-    bool pop_sequence(uint32_t* dst);
+    // Pop one packed sequence into dst[0..seq_len-1] and optionally extract intact PairSpans.
+    bool pop_sequence(uint32_t* dst, std::vector<PairSpan>* spans_out = nullptr);
 
-    void reset() { buffer_.clear(); }
+    void reset() { buffer_.clear(); pending_spans_.clear(); }
 
+    size_t   buffered() const { return buffer_.size(); }
+    uint32_t seq_len()  const { return seq_len_; }
     uint64_t sequences_produced() const { return n_seqs_; }
 
 private:
     uint32_t seq_len_;
     uint32_t eos_id_;
     std::deque<uint32_t> buffer_;
+    std::vector<PairSpan> pending_spans_;
     uint64_t n_seqs_ = 0;
 };

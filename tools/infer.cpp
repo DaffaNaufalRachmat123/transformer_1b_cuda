@@ -46,9 +46,11 @@ static void print_usage(const char* prog) {
         << "  --bpe    FILE    alternative to --vocab: path to packed bpe.bin (BP2)\n"
         << "\n"
         << "Input:\n"
-        << "  --prompt TEXT    single prompt, generate and exit\n"
-        << "  --stdin          read prompts from stdin (one per line)\n"
-        << "  (no flag)        interactive multi-turn chat REPL\n"
+        << "  --prompt TEXT        single prompt, generate and exit\n"
+        << "  --prompt_file PATH   read UTF-8 multiline prompt from file, generate and exit\n"
+        << "  --stdin              read prompts from stdin (one per line)\n"
+        << "  --strict_context     fail nonzero before prefix truncation if prompt+max_tokens > ctx\n"
+        << "  (no flag)            interactive multi-turn chat REPL\n"
         << "\n"
         << "Generation:\n"
         << "  --ctx N          cap KV-cache context length (default: config max_seq_len)\n"
@@ -222,7 +224,24 @@ static void stream_generate(
         return;
     }
 
-    const int max_ctx = (int)model.max_ctx();
+static bool g_strict_context = false;
+
+static bool check_strict_context(size_t prompt_toks, int max_new_tokens, int max_ctx) {
+    const size_t reserve = (max_new_tokens > 0) ? (size_t)max_new_tokens : 0u;
+    const size_t total_needed = prompt_toks + reserve;
+    const bool would_exceed = (total_needed > (size_t)max_ctx) || ((int)prompt_toks >= max_ctx);
+    std::cerr << "[infer] prompt_tokens=" << prompt_toks
+              << " max_new_tokens=" << max_new_tokens
+              << " ctx=" << max_ctx
+              << " truncated=" << ((would_exceed && !g_strict_context) ? 1 : 0) << "\n";
+    if (g_strict_context && would_exceed) {
+        std::cerr << "[infer] ERROR (--strict_context): prompt (" << prompt_toks
+                  << ") + max_tokens (" << max_new_tokens
+                  << ") = " << total_needed << " exceeds ctx (" << max_ctx << ")\n";
+        return false;
+    }
+    return true;
+}
     int kv_pos = (keep_kv && io_kv_pos) ? *io_kv_pos : 0;
     if (!keep_kv || kv_pos == 0) {
         model.reset_kv_cache();
@@ -431,7 +450,7 @@ static void stream_generate(
 int main(int argc, char** argv) {
     // ---- Parse args --------------------------------------------------------
     std::string model_path, config_path, vocab_dir, bpe_path;
-    std::string prompt_text, system_text;
+    std::string prompt_text, prompt_file, system_text;
     bool use_stdin     = false;
     bool chat_format   = false;
     bool show_help     = false;
@@ -467,6 +486,8 @@ int main(int argc, char** argv) {
             else if (key == "--vocab")                 vocab_dir   = need_val(key, i);
             else if (key == "--bpe")                   bpe_path    = need_val(key, i);
             else if (key == "--prompt")                prompt_text = need_val(key, i);
+            else if (key == "--prompt_file")           prompt_file = need_val(key, i);
+            else if (key == "--strict_context")        g_strict_context = true;
             else if (key == "--system")              { system_text = need_val(key, i); chat_format = true; }
             else if (key == "--ctx")                   ctx_cap = (uint32_t)std::stoul(need_val(key, i));
             else if (key == "--max_tokens")            gcfg.max_new_tokens = std::stoi(need_val(key, i));
@@ -506,6 +527,24 @@ int main(int argc, char** argv) {
     if (gcfg.max_new_tokens < 0) {
         std::cerr << "[infer] ERROR: --max_tokens must be >= 0\n";
         return 1;
+    }
+    // P5.03: Reject conflicting input mode combinations
+    {
+        int input_modes = (!prompt_text.empty() ? 1 : 0) + (!prompt_file.empty() ? 1 : 0) + (use_stdin ? 1 : 0);
+        if (input_modes > 1) {
+            std::cerr << "[infer] ERROR: --prompt, --prompt_file, and --stdin are mutually exclusive\n";
+            return 1;
+        }
+        if (!prompt_file.empty()) {
+            std::ifstream pf(prompt_file, std::ios::binary);
+            if (!pf) {
+                std::cerr << "[infer] ERROR: cannot open --prompt_file: " << prompt_file << "\n";
+                return 1;
+            }
+            std::ostringstream ss;
+            ss << pf.rdbuf();
+            prompt_text = ss.str();
+        }
     }
 
     std::mt19937 rng(has_seed ? (uint32_t)seed_val : std::random_device{}());
@@ -569,9 +608,12 @@ int main(int argc, char** argv) {
         return include_system_and_bos ? with_bos(std::move(ids)) : ids;
     };
 
-    // ---- Mode: single --prompt ---------------------------------------------
-    if (!prompt_text.empty() && !use_stdin) {
+    // ---- Mode: single --prompt / --prompt_file -----------------------------
+    if ((!prompt_text.empty() || !prompt_file.empty()) && !use_stdin) {
         auto ids = build_prompt_ids(prompt_text, true);
+        if (!check_strict_context(ids.size(), gcfg.max_new_tokens, (int)model.max_ctx())) {
+            return 2;
+        }
         stream_generate(model, enc, ids, gcfg, rng, rep_penalty, rep_window, show_probs, show_probs_topk);
         return 0;
     }

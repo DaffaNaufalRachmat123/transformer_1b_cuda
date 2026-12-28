@@ -14,12 +14,26 @@ Exit code 0 = safe to train, 1 = at least one check failed.
 
 import argparse
 import json
+import os
 import struct
+import subprocess
 import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "scripts"))
+from llm_data_pipeline.common.clkt_schema import (  # noqa: E402
+    BOS_ID,
+    CLKT_TOKENIZER_FIXTURES,
+    END_ID,
+    PAD_ID,
+    SCHEMA_VERSION,
+    collect_tw_overrides,
+    compute_run_fingerprint,
+    file_sha256,
+    stable_sha256,
+)
 
 DOC_SEP = "<|endoftext|>"
 BUCKETS_5 = ("english", "japanese", "code", "math", "mixed")
@@ -34,8 +48,8 @@ BYTES_PER_TOKEN = {
 TARGET_SHARE_5 = {"english": 0.27, "japanese": 0.30, "code": 0.19, "math": 0.15, "mixed": 0.09}
 # Fertility-adjusted 9-bucket Tier A 1.37B shares (AR > KO > JA > ZH > ID > EN)
 TARGET_SHARE_9 = {
-    "english": 0.095, "indonesian": 0.105, "chinese": 0.125,
-    "japanese": 0.135, "korean": 0.140, "arabic": 0.180,
+    "english": 0.090, "indonesian": 0.105, "chinese": 0.125,
+    "japanese": 0.135, "korean": 0.140, "arabic": 0.185,
     "code": 0.090, "math": 0.070, "mixed": 0.060,
 }
 TARGET_SHARE = TARGET_SHARE_9
@@ -146,6 +160,16 @@ def main() -> int:
                     help="target tokens/param (~131 for 180B on 1.374B)")
     ap.add_argument('--extension_anchor', type=int,
                     help='Validate extension buckets and show remaining budget from anchor')
+    ap.add_argument('--clkt_manifest', default="",
+                    help='Optional CLKT manifest JSON to validate and record in run.json (P0.03)')
+    ap.add_argument('--run_json', default="",
+                    help='Write reproducible run.json fingerprint before training (P0.05)')
+    ap.add_argument('--dataset_check_bin', default="",
+                    help='Optional path to compiled dataset_check binary for Python vs C++ ID parity')
+    ap.add_argument('--seed', type=int, default=42,
+                    help='Training seed recorded in run.json')
+    ap.add_argument('--world_size', type=int, default=1,
+                    help='World size recorded in run.json')
     args = ap.parse_args()
 
     expected_vocab = args.model_vocab
@@ -197,6 +221,7 @@ def main() -> int:
     check(len(set(toks[16:272])) == 256, "256 byte-level base tokens present")
 
     print("\n=== tokenizer probes (bytes per token) ===")
+    enc = None
     try:
         from bpe_reference import BPEReference
         enc = BPEReference(vocab_dir)
@@ -208,7 +233,76 @@ def main() -> int:
                   f"({nb/max(1,len(ids)):.2f} B/tok) roundtrip={'ok' if rt else 'BROKEN'}")
             check(rt, f"{name} round-trips through encode/decode")
     except Exception as e:  # noqa: BLE001 - preflight must report, not crash
-        warn(f"reference tokenizer unavailable: {e}")
+        check(False, "reference tokenizer available for probes", str(e))
+
+    # P0.03: CLKT 6-tag, translate marker, sentinel, whitespace & multibyte fixtures
+    print("\n=== CLKT tokenizer parity fixtures (P0.03) ===")
+    clkt_fixture_ids = {}
+    if enc is not None:
+        for fx in CLKT_TOKENIZER_FIXTURES:
+            fname, ftext = fx["name"], fx["text"]
+            ids_plain = enc.encode(ftext, add_bos=False, add_eos=False)
+            ids_wrapped = enc.encode(ftext, add_bos=True, add_eos=True)
+            rt_plain = enc.decode(ids_plain, skip_special=False) == ftext
+            rt_wrapped = (
+                len(ids_wrapped) == len(ids_plain) + 2
+                and ids_wrapped[0] == BOS_ID
+                and ids_wrapped[-1] == END_ID
+                and ids_wrapped[1:-1] == ids_plain
+            )
+            check(rt_plain, f"CLKT fixture '{fname}' round-trips (skip_special=False)")
+            check(rt_wrapped, f"CLKT fixture '{fname}' BOS/END wrapping matches plain IDs")
+            # Ensure [ZH] and [AR] stay normal text tokens (>=16), never allocating ID 16/17 as specials
+            if fname in ("tag_zh", "tag_ar"):
+                check(all(t >= 16 for t in ids_plain),
+                      f"CLKT fixture '{fname}' uses no special IDs < 16 (preserves vocab_10 IDs)")
+            if fname == "pad_marker":
+                check(ids_plain == [PAD_ID], f"CLKT pad_marker encodes to PAD_ID={PAD_ID}", str(ids_plain))
+            clkt_fixture_ids[fname] = {"plain": ids_plain, "wrapped": ids_wrapped}
+
+        # Optional C++ runtime parity check via dataset_check --encode_clkt_fixtures
+        if args.dataset_check_bin:
+            dc_bin = _resolve(args.dataset_check_bin)
+            if check(dc_bin.is_file(), "dataset_check binary exists", str(dc_bin)):
+                src_arg = str(bpe_path if bpe_path.exists() else vocab_dir)
+                proc = subprocess.run(
+                    [str(dc_bin), "--encode_clkt_fixtures", src_arg],
+                    capture_output=True, text=True, timeout=60,
+                )
+                if check(proc.returncode == 0, "dataset_check --encode_clkt_fixtures exited 0", proc.stderr.strip()):
+                    try:
+                        cpp_fx = json.loads(proc.stdout)
+                        for fx in CLKT_TOKENIZER_FIXTURES:
+                            fname = fx["name"]
+                            py_rec = clkt_fixture_ids[fname]
+                            cpp_rec = cpp_fx.get(fname, {})
+                            check(
+                                cpp_rec.get("plain") == py_rec["plain"]
+                                and cpp_rec.get("wrapped") == py_rec["wrapped"],
+                                f"Python vs C++ ID parity for '{fname}'",
+                            )
+                    except Exception as e:
+                        check(False, "parse dataset_check JSON output", str(e))
+
+    clkt_manifest_obj = None
+    clkt_manifest_hash = None
+    if args.clkt_manifest:
+        print(f"\n=== CLKT manifest: {args.clkt_manifest} ===")
+        mpath = _resolve(args.clkt_manifest)
+        if check(mpath.is_file(), "CLKT manifest exists", str(mpath)):
+            try:
+                clkt_manifest_obj = json.loads(mpath.read_text(encoding="utf-8"))
+                clkt_manifest_hash = file_sha256(mpath)
+                check(isinstance(clkt_manifest_obj, dict), "CLKT manifest is a JSON object")
+                # If manifest specifies leakage audit gate, enforce it (P1.04 hook)
+                audit_report = clkt_manifest_obj.get("leakage_audit_report")
+                if audit_report:
+                    apath = _resolve(audit_report)
+                    if check(apath.is_file(), "CLKT leakage audit report exists", str(apath)):
+                        ares = json.loads(apath.read_text(encoding="utf-8"))
+                        check(ares.get("passed") is True, "CLKT leakage audit passed", str(ares.get("summary", "")))
+            except Exception as e:
+                check(False, "CLKT manifest valid JSON", str(e))
 
     print(f"\n=== corpus: {args.data_dir} ===")
     data_dir = _resolve(args.data_dir)
@@ -321,6 +415,67 @@ def main() -> int:
     if args.max_seq:
         print(f"  ~{total/args.max_seq:,.0f} sequences of {args.max_seq} tokens")
 
+    # P0.05: Write reproducible run.json snapshot if requested
+    if args.run_json:
+        run_json_path = _resolve(args.run_json)
+        run_json_path.parent.mkdir(parents=True, exist_ok=True)
+        git_rev = "unknown"
+        try:
+            r = subprocess.run(
+                ["git", "rev-parse", "HEAD"], cwd=str(ROOT),
+                capture_output=True, text=True, timeout=5,
+            )
+            if r.returncode == 0:
+                git_rev = r.stdout.strip()
+        except Exception:
+            pass
+        cfg_path = _resolve(args.arch_config)
+        # Strip --run_json output path from fingerprinted CLI so identical configs match
+        fp_cli = []
+        argv_tail = sys.argv[1:]
+        i = 0
+        while i < len(argv_tail):
+            if argv_tail[i] == "--run_json":
+                i += 2
+                continue
+            if argv_tail[i].startswith("--run_json="):
+                i += 1
+                continue
+            fp_cli.append(argv_tail[i])
+            i += 1
+        run_payload = {
+            "schema_version": SCHEMA_VERSION,
+            "git_revision": git_rev,
+            "vocab_dir": args.vocab_dir,
+            "vocab_sha256": file_sha256(vocab_dir / "vocab.txt"),
+            "merges_sha256": file_sha256(vocab_dir / "merges.txt"),
+            "bpe_path": args.bpe,
+            "bpe_sha256": file_sha256(bpe_path) if bpe_path.exists() else None,
+            "arch_config": args.arch_config,
+            "arch_config_sha256": file_sha256(cfg_path) if cfg_path.is_file() else None,
+            "data_dir": args.data_dir,
+            "clkt_manifest": args.clkt_manifest or None,
+            "clkt_manifest_sha256": clkt_manifest_hash,
+            "seed": args.seed,
+            "world_size": args.world_size,
+            "max_seq": args.max_seq,
+            "effective_cli": fp_cli,
+            "tw_weight_overrides": collect_tw_overrides(),
+            "token_estimation": {
+                "mode": "byte_estimate",
+                "bucket_bytes": bucket_bytes,
+                "estimated_tokens": {k: int(round(v)) for k, v in tokens.items()},
+                "total_estimated_tokens": int(round(total)),
+            },
+            "tokenizer_fixture_sha256": stable_sha256(clkt_fixture_ids),
+            "preflight_ok": ok,
+        }
+        run_payload["config_fingerprint"] = compute_run_fingerprint(run_payload)
+        run_json_path.write_text(
+            json.dumps(run_payload, indent=2, ensure_ascii=False, sort_keys=True) + "\n",
+            encoding="utf-8",
+        )
+        print(f"  [RUN.JSON] wrote {run_json_path} (fingerprint={run_payload['config_fingerprint']})")
 
     print("\n" + ("PREFLIGHT OK" if ok else "PREFLIGHT FAILED"))
     return 0 if ok else 1

@@ -1,0 +1,213 @@
+{
+  "alignment_pct": 10,
+  "alignment_subquotas_total": {
+    "anchor": 2444444446,
+    "code_switch": 1222222221,
+    "interleaved": 3666666666,
+    "parallel": 7333333334,
+    "qa": 2444444445,
+    "wiki_comparable": 4888888888
+  },
+  "arch_config": "config_1b_128k.json",
+  "budget_shares_pct": {
+    "alignment": 10,
+    "code": 20,
+    "general": 25,
+    "knowledge": 45
+  },
+  "budget_totals": {
+    "alignment": 22000000000,
+    "code": 44000000000,
+    "general": 55000000000,
+    "knowledge": 99000000000
+  },
+  "budget_unit": "exposure_tokens",
+  "curriculum": "4096:143000000000@500000,8192:33000000000@500000,16384:17600000000@750000,32768:13200000000@1000000,65536:8800000000@2500000,131072:4400000000@5000000",
+  "indexed_shards": [],
+  "languages": [
+    "en",
+    "ja",
+    "id",
+    "ko",
+    "zh",
+    "ar"
+  ],
+  "leakage_audit_report": null,
+  "lr_schedule": "wsd",
+  "masterplan_domain_mapping": {
+    "alignment": "alignment",
+    "anchor": "alignment",
+    "applied_science": "knowledge",
+    "books": "general",
+    "code": "code",
+    "code_switch": "alignment",
+    "comparable": "alignment",
+    "cybersec": "knowledge",
+    "defensive_security": "knowledge",
+    "fiction": "knowledge",
+    "general": "general",
+    "humanities": "knowledge",
+    "interdisciplinary": "knowledge",
+    "interleaved": "alignment",
+    "knowledge": "knowledge",
+    "math": "knowledge",
+    "mixed": "alignment",
+    "natural_science": "knowledge",
+    "news": "general",
+    "parallel": "alignment",
+    "qa": "alignment",
+    "science": "knowledge",
+    "social_science": "knowledge",
+    "web": "general",
+    "wiki": "knowledge"
+  },
+  "max_group_repeats": 4,
+  "mode": "full",
+  "n_directions": 30,
+  "phases": [
+    {
+      "alignment_subquotas": {
+        "anchor": 1588888889,
+        "code_switch": 794444444,
+        "interleaved": 2383333333,
+        "parallel": 4766666667,
+        "qa": 1588888889,
+        "wiki_comparable": 3177777778
+      },
+      "alignment_tokens": 14300000000,
+      "budget_tokens": {
+        "alignment": 14300000000,
+        "code": 28600000000,
+        "general": 35750000000,
+        "knowledge": 64350000000
+      },
+      "label": "base_4k",
+      "phase_idx": 0,
+      "phase_pct": 65,
+      "phase_tokens": 143000000000,
+      "rope_theta_global": 500000,
+      "seq_len": 4096
+    },
+    {
+      "alignment_subquotas": {
+        "anchor": 366666667,
+        "code_switch": 183333333,
+        "interleaved": 550000000,
+        "parallel": 1100000000,
+        "qa": 366666667,
+        "wiki_comparable": 733333333
+      },
+      "alignment_tokens": 3300000000,
+      "budget_tokens": {
+        "alignment": 3300000000,
+        "code": 6600000000,
+        "general": 8250000000,
+        "knowledge": 14850000000
+      },
+      "label": "mid_8k",
+      "phase_idx": 1,
+      "phase_pct": 15,
+      "phase_tokens": 33000000000,
+      "rope_theta_global": 500000,
+      "seq_len": 8192
+    },
+    {
+      "alignment_subquotas": {
+        "anchor": 195555556,
+        "code_switch": 97777778,
+        "interleaved": 293333333,
+        "parallel": 586666667,
+        "qa": 195555555,
+        "wiki_comparable": 391111111
+      },
+      "alignment_tokens": 1760000000,
+      "budget_tokens": {
+        "alignment": 1760000000,
+        "code": 3520000000,
+        "general": 4400000000,
+        "knowledge": 7920000000
+      },
+      "label": "long_16k",
+      "phase_idx": 2,
+      "phase_pct": 8,
+      "phase_tokens": 17600000000,
+      "rope_theta_global": 750000,
+      "seq_len": 16384
+    },
+    {
+      "alignment_subquotas": {
+        "anchor": 146666667,
+        "code_switch": 73333333,
+        "interleaved": 220000000,
+        "parallel": 440000000,
+        "qa": 146666667,
+        "wiki_comparable": 293333333
+      },
+      "alignment_tokens": 1320000000,
+      "budget_tokens": {
+        "alignment": 1320000000,
+        "code": 2640000000,
+        "general": 3300000000,
+        "knowledge": 5940000000
+      },
+      "label": "long_32k",
+      "phase_idx": 3,
+      "phase_pct": 6,
+      "phase_tokens": 13200000000,
+      "rope_theta_global": 1000000,
+      "seq_len": 32768
+    },
+    {
+      "alignment_subquotas": {
+        "anchor": 97777778,
+        "code_switch": 48888889,
+        "interleaved": 146666667,
+        "parallel": 293333333,
+        "qa": 97777778,
+        "wiki_comparable": 195555555
+      },
+      "alignment_tokens": 880000000,
+      "budget_tokens": {
+        "alignment": 880000000,
+        "code": 1760000000,
+        "general": 2200000000,
+        "knowledge": 3960000000
+      },
+      "label": "long_64k",
+      "phase_idx": 4,
+      "phase_pct": 4,
+      "phase_tokens": 8800000000,
+      "rope_theta_global": 2500000,
+      "seq_len": 65536
+    },
+    {
+      "alignment_subquotas": {
+        "anchor": 48888889,
+        "code_switch": 24444444,
+        "interleaved": 73333333,
+        "parallel": 146666667,
+        "qa": 48888889,
+        "wiki_comparable": 97777778
+      },
+      "alignment_tokens": 440000000,
+      "budget_tokens": {
+        "alignment": 440000000,
+        "code": 880000000,
+        "general": 1100000000,
+        "knowledge": 1980000000
+      },
+      "label": "long_128k",
+      "phase_idx": 5,
+      "phase_pct": 2,
+      "phase_tokens": 4400000000,
+      "rope_theta_global": 5000000,
+      "seq_len": 131072
+    }
+  ],
+  "plan_fingerprint": "fd25a90ef050f4d22b38106b",
+  "plan_name": "clkt_220b",
+  "schema_version": "clkt.v1",
+  "seed": 42,
+  "total_tokens": 220000000000,
+  "vocab_dir": "vocab_10"
+}

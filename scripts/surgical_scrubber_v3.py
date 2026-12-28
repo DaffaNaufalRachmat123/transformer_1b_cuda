@@ -206,8 +206,29 @@ def clean_mdn_parallel_v3(mdn_path: Path, counters: dict) -> None:
             out_p.append(seg)
 
         cleaned = "".join(out_p)
-        cleaned = unwrap_aggressive_prose(cleaned, "en")
-        cleaned = normalize_ws_and_fences(c180.RE_CTRL.sub("", cleaned), fix_fences=True)
+        # P2.06: Preserve multilingual tag boundaries (<|translate|>, <|lang_*|>, [ZH], [AR])
+        # by cleaning each language block independently instead of unwrapping across tags.
+        lang_seg_re = re.compile(r"((?:<\|translate\|>)?(?:<\|lang_[a-z]+\|>|\[ZH\]|\[AR\]))")
+        lparts = lang_seg_re.split(cleaned)
+        if len(lparts) > 1:
+            rebuilt = []
+            cur_lang = "en"
+            for lp in lparts:
+                if lang_seg_re.fullmatch(lp):
+                    rebuilt.append(lp)
+                    if "[ZH]" in lp: cur_lang = "zh"
+                    elif "[AR]" in lp: cur_lang = "ar"
+                    elif "lang_ja" in lp: cur_lang = "ja"
+                    elif "lang_ko" in lp: cur_lang = "ko"
+                    elif "lang_id" in lp: cur_lang = "id"
+                    else: cur_lang = "en"
+                elif lp:
+                    seg_clean = unwrap_aggressive_prose(lp, cur_lang)
+                    rebuilt.append(normalize_ws_and_fences(c180.RE_CTRL.sub("", seg_clean), fix_fences=True))
+            cleaned = "\n".join(x for x in rebuilt if x)
+        else:
+            cleaned = unwrap_aggressive_prose(cleaned, "en")
+            cleaned = normalize_ws_and_fences(c180.RE_CTRL.sub("", cleaned), fix_fences=True)
         if len(cleaned) >= 200:
             kept.append(cleaned)
     tmp = mdn_path.with_suffix(".txt.tmp")

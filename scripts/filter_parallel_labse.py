@@ -21,13 +21,44 @@ Usage:
 """
 
 import argparse
+import json
 import sys
 import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "labse_bpe_colab"))
 from pair_ok import pair_ok  # noqa: E402
+from llm_data_pipeline.mixing.crosslingual import check_numbers_preserved  # noqa: E402
+
+
+def validate_parallel_pair(
+    src_text: str,
+    tgt_text: str,
+    score: float,
+    src_lang: str,
+    tgt_lang: str,
+    threshold: float = 0.70,
+    cand_min: float = 0.65,
+    check_numbers: bool = True,
+) -> dict:
+    """P2.03: Per-direction LaBSE + numeric preservation decision with metadata."""
+    nums_ok = check_numbers_preserved(src_text, tgt_text) if check_numbers else True
+    if score >= threshold:
+        status = "kept" if nums_ok else "quarantined_number_mismatch"
+    elif score >= cand_min:
+        status = "candidate" if nums_ok else "quarantined_number_mismatch"
+    else:
+        status = "dropped"
+    return {
+        "src_lang": src_lang,
+        "tgt_lang": tgt_lang,
+        "score": round(float(score), 5),
+        "threshold": threshold,
+        "numbers_match": nums_ok,
+        "status": status,
+    }
 
 
 def _resolve(p: str) -> Path:
@@ -44,6 +75,12 @@ def main():
     ap.add_argument("--threshold", type=float, default=0.70)
     ap.add_argument("--out_cand", default="",
                     help="optional candidate output: cand_min <= score < threshold")
+    ap.add_argument("--out_meta", default="",
+                    help="P2.03: optional JSONL metadata per pair (score, direction, numbers_match, status)")
+    ap.add_argument("--thresholds_json", default="",
+                    help="P2.03: optional per-direction calibrated threshold JSON e.g. {'en->ja': 0.70}")
+    ap.add_argument("--no_check_numbers", action="store_true",
+                    help="disable quarantining pairs whose numbers differ")
     ap.add_argument("--cand_min", type=float, default=0.65)
     ap.add_argument("--batch", type=int, default=512)
     ap.add_argument("--max_seq", type=int, default=96)
@@ -81,11 +118,23 @@ def main():
     t0 = time.time()
     buf = []
 
+    eff_threshold = args.threshold
+    if args.thresholds_json:
+        tmap = json.loads(_resolve(args.thresholds_json).read_text(encoding="utf-8"))
+        dkey = f"{args.src_lang}->{args.tgt_lang}"
+        if dkey in tmap:
+            eff_threshold = float(tmap[dkey])
+
     f_cand = None
     if args.out_cand:
         out_cand = _resolve(args.out_cand)
         out_cand.parent.mkdir(parents=True, exist_ok=True)
         f_cand = out_cand.open("w", encoding="utf-8")
+    f_meta = None
+    if args.out_meta:
+        out_meta = _resolve(args.out_meta)
+        out_meta.parent.mkdir(parents=True, exist_ok=True)
+        f_meta = out_meta.open("w", encoding="utf-8")
 
     def flush(f, f_cand, buf):
         nonlocal kept, cand
@@ -98,10 +147,17 @@ def main():
         b = model.encode(rhs, batch_size=args.batch, convert_to_tensor=True,
                          normalize_embeddings=True, show_progress_bar=False)
         for (e, j), s in zip(buf, (a * b).sum(-1).tolist()):
-            if s >= args.threshold:
+            meta = validate_parallel_pair(
+                e, j, s, args.src_lang, args.tgt_lang,
+                threshold=eff_threshold, cand_min=args.cand_min,
+                check_numbers=not args.no_check_numbers,
+            )
+            if f_meta is not None:
+                f_meta.write(json.dumps(meta, ensure_ascii=False, sort_keys=True) + "\n")
+            if meta["status"] == "kept":
                 f.write(f"{e}\t{j}\n")
                 kept += 1
-            elif f_cand is not None and s >= args.cand_min:
+            elif f_cand is not None and meta["status"] == "candidate":
                 f_cand.write(f"{e}\t{j}\n")
                 cand += 1
 

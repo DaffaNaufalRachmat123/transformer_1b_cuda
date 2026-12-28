@@ -19,6 +19,7 @@ Environment auto-detection:
 """
 
 import argparse
+import json
 import os
 import re
 import shutil
@@ -156,6 +157,14 @@ def build_pretrain_cmd(args, _env):
         cmd += ["--resume"]
     if args.ddp:
         cmd += ["--ddp", "--num_gpus", str(args.num_gpus)]
+    if getattr(args, "clkt_manifest", ""):
+        cmd += ["--clkt_manifest", args.clkt_manifest]
+    if getattr(args, "clkt_eval_probes", ""):
+        cmd += ["--clkt_eval_probes", args.clkt_eval_probes]
+    if getattr(args, "clkt_eval_unseen", ""):
+        cmd += ["--clkt_eval_unseen", args.clkt_eval_unseen]
+    if getattr(args, "clkt_eval_out", ""):
+        cmd += ["--clkt_eval_out", args.clkt_eval_out]
     return cmd
 
 
@@ -207,6 +216,14 @@ def build_sft_cmd(args, _env):
         cmd += ["--resume"]
     if args.ddp:
         cmd += ["--ddp", "--num_gpus", str(args.num_gpus)]
+    if getattr(args, "clkt_manifest", ""):
+        cmd += ["--clkt_manifest", args.clkt_manifest]
+    if getattr(args, "clkt_eval_probes", ""):
+        cmd += ["--clkt_eval_probes", args.clkt_eval_probes]
+    if getattr(args, "clkt_eval_unseen", ""):
+        cmd += ["--clkt_eval_unseen", args.clkt_eval_unseen]
+    if getattr(args, "clkt_eval_out", ""):
+        cmd += ["--clkt_eval_out", args.clkt_eval_out]
     return cmd
 
 
@@ -271,18 +288,92 @@ def build_dpo_cmd(args, _env):
         cmd += ["--resume"]
     if args.ddp:
         cmd += ["--ddp", "--num_gpus", str(args.num_gpus)]
+    if getattr(args, "clkt_manifest", ""):
+        cmd += ["--clkt_manifest", args.clkt_manifest]
+    if getattr(args, "clkt_eval_probes", ""):
+        cmd += ["--clkt_eval_probes", args.clkt_eval_probes]
+    if getattr(args, "clkt_eval_unseen", ""):
+        cmd += ["--clkt_eval_unseen", args.clkt_eval_unseen]
+    if getattr(args, "clkt_eval_out", ""):
+        cmd += ["--clkt_eval_out", args.clkt_eval_out]
     return cmd
 
 
-def stage_already_done(ckpt_dir, stage):
-    """Check if a stage's final checkpoint already exists."""
+def stage_already_done(ckpt_dir, stage, expected_fingerprint=""):
+    """Check if a stage's final checkpoint already exists (and matches fingerprint when CLKT active)."""
     patterns = {
         "pretrain": "ckpt_pretrain_final.safetensors",
         "sft": "ckpt_sft_final.safetensors",
         "dpo": "ckpt_dpo_final.safetensors",
     }
     p = patterns.get(stage)
-    return bool(p and (Path(ckpt_dir) / p).exists())
+    if not (p and (Path(ckpt_dir) / p).exists()):
+        return False
+    if expected_fingerprint:
+        fp_file = Path(ckpt_dir) / f"run_fingerprint_{stage}.txt"
+        if not fp_file.exists():
+            return False
+        return fp_file.read_text(encoding="utf-8").strip() == expected_fingerprint
+    return True
+
+
+def write_pipeline_run_json(args, cmd, work_dir, stage, run_json_path):
+    """P0.05 / P4.02: emit reproducible run.json before invoking trainer."""
+    repo_root = Path(__file__).resolve().parent.parent
+    sys.path.insert(0, str(repo_root))
+    from llm_data_pipeline.common.clkt_schema import (
+        SCHEMA_VERSION,
+        collect_tw_overrides,
+        compute_run_fingerprint,
+        file_sha256,
+    )
+
+    def _r(p):
+        if not p:
+            return None
+        pp = Path(p)
+        return pp if pp.is_absolute() else (Path(work_dir) / pp)
+
+    git_rev = "unknown"
+    try:
+        r = subprocess.run(["git", "rev-parse", "HEAD"], cwd=str(work_dir), capture_output=True, text=True, timeout=5)
+        if r.returncode == 0:
+            git_rev = r.stdout.strip()
+    except Exception:
+        pass
+
+    vocab_dir = _r(args.vocab_dir)
+    bpe_path = _r(args.bpe)
+    arch_path = _r(args.arch_config)
+    manifest_path = _r(getattr(args, "clkt_manifest", ""))
+    payload = {
+        "schema_version": SCHEMA_VERSION,
+        "stage": stage,
+        "git_revision": git_rev,
+        "data_dir": args.data_dir,
+        "checkpoint_dir": args.checkpoint_dir,
+        "vocab_dir": args.vocab_dir,
+        "vocab_sha256": file_sha256(vocab_dir / "vocab.txt") if vocab_dir else None,
+        "merges_sha256": file_sha256(vocab_dir / "merges.txt") if vocab_dir else None,
+        "bpe_sha256": file_sha256(bpe_path) if bpe_path else None,
+        "arch_config": args.arch_config,
+        "arch_config_sha256": file_sha256(arch_path) if arch_path else None,
+        "clkt_manifest": getattr(args, "clkt_manifest", "") or None,
+        "clkt_manifest_sha256": file_sha256(manifest_path) if manifest_path else None,
+        "max_tokens": args.max_tokens,
+        "curriculum": args.curriculum,
+        "lr_schedule": args.lr_schedule,
+        "seed": getattr(args, "seed", 42),
+        "world_size": args.num_gpus if args.ddp else 1,
+        "effective_cli": cmd,
+        "tw_weight_overrides": collect_tw_overrides(),
+        "token_count_mode": "tokenizer_manifest" if manifest_path else "byte_estimate",
+    }
+    payload["config_fingerprint"] = compute_run_fingerprint(payload)
+    out = Path(run_json_path)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(json.dumps(payload, indent=2, ensure_ascii=False, sort_keys=True) + "\n", encoding="utf-8")
+    return payload
 
 
 def main():
@@ -341,6 +432,19 @@ def main():
     parser.add_argument("--eval_infer_bin", default="./build_infer/infer")
     parser.add_argument("--arch_config", default="config_1b.json",
                         help="architecture JSON [config_1b.json]")
+    parser.add_argument("--clkt_manifest", default="",
+                        help="CLKT 5D manifest JSON path (enables CLKT budget/audit gate)")
+    parser.add_argument("--clkt_eval_probes", default="",
+                        help="Optional CLKT dev probes JSONL for phase-end evaluation")
+    parser.add_argument("--clkt_eval_unseen", default="",
+                        help="Optional CLKT unseen control JSONL for phase-end evaluation")
+    parser.add_argument("--clkt_eval_out", default="",
+                        help="Optional CLKT phase-end eval output root")
+    parser.add_argument("--run_json", default="",
+                        help="Path to write reproducible run.json before trainer launch (P0.05)")
+    parser.add_argument("--seed", type=int, default=42)
+    parser.add_argument("--dry_run", action="store_true",
+                        help="Validate config, write run.json, print effective CLI without launching")
 
     # ─── SFT flags ──────────────────────────────────────────────────────
     parser.add_argument("--sft_dir", default="sft_train_data")
@@ -424,13 +528,45 @@ def main():
     results = {}
     t_pipeline_start = time.time()
 
-    for stage in stages:
-        skip = args.skip_done and not args.no_skip_done
-        if skip and stage_already_done(args.checkpoint_dir, stage):
-            print(f"\n[SKIP] {stage} already has *_final checkpoint — skipping.")
-            results[stage] = 0
-            continue
+    # P4.02 / P1.04: Validate CLKT manifest consistency & leakage audit gate before launching
+    if args.clkt_manifest:
+        mpath = Path(args.clkt_manifest)
+        if not mpath.is_absolute():
+            mpath = Path(work_dir) / mpath
+        if not mpath.is_file():
+            print(f"[CLKT] ERROR: --clkt_manifest not found: {mpath}")
+            sys.exit(1)
+        mobj = json.loads(mpath.read_text(encoding="utf-8"))
+        plan_tokens = int(mobj.get("total_tokens", 0))
+        if plan_tokens > 0 and args.max_tokens != plan_tokens:
+            # Reject silent 180B default conflict when running a 220B (or pilot) manifest
+            print(
+                f"[CLKT] ERROR: --max_tokens ({args.max_tokens}) conflicts with manifest "
+                f"total_tokens ({plan_tokens}). Pass --max_tokens {plan_tokens} explicitly."
+            )
+            sys.exit(1)
+        if mobj.get("curriculum") and not args.curriculum:
+            args.curriculum = mobj["curriculum"]
+        elif mobj.get("curriculum") and args.curriculum != mobj["curriculum"]:
+            print(
+                f"[CLKT] ERROR: --curriculum ({args.curriculum}) conflicts with manifest "
+                f"curriculum ({mobj['curriculum']})."
+            )
+            sys.exit(1)
+        audit_report = mobj.get("leakage_audit_report")
+        if audit_report:
+            apath = Path(audit_report)
+            if not apath.is_absolute():
+                apath = Path(work_dir) / apath
+            if not apath.is_file():
+                print(f"[CLKT] ERROR: mandatory leakage audit report missing: {apath}")
+                sys.exit(1)
+            ares = json.loads(apath.read_text(encoding="utf-8"))
+            if ares.get("passed") is not True:
+                print(f"[CLKT] ERROR: leakage audit did not pass: {ares.get('summary')}")
+                sys.exit(1)
 
+    for stage in stages:
         if stage == "pretrain":
             cmd = build_pretrain_cmd(args, env)
         elif stage == "sft":
@@ -448,8 +584,30 @@ def main():
             results[stage] = 1
             break
 
+        run_json_target = args.run_json or (
+            os.path.join(args.checkpoint_dir, f"run_{stage}.json") if args.clkt_manifest else ""
+        )
+        run_fp = ""
+        if run_json_target:
+            rj = write_pipeline_run_json(args, cmd, work_dir, stage, run_json_target)
+            run_fp = rj["config_fingerprint"]
+            print(f"[RUN.JSON] {run_json_target} (fingerprint={run_fp})")
+
+        skip = args.skip_done and not args.no_skip_done
+        if skip and stage_already_done(args.checkpoint_dir, stage, expected_fingerprint=run_fp if args.clkt_manifest else ""):
+            print(f"\n[SKIP] {stage} already has *_final checkpoint — skipping.")
+            results[stage] = 0
+            continue
+
+        if args.dry_run:
+            print(f"\n[DRY-RUN] {stage}: {' '.join(cmd)}")
+            results[stage] = 0
+            continue
+
         rc = run_stage(cmd, work_dir, env_vars, stage.upper())
         results[stage] = rc
+        if rc == 0 and run_fp:
+            (Path(args.checkpoint_dir) / f"run_fingerprint_{stage}.txt").write_text(run_fp + "\n", encoding="utf-8")
 
         if rc != 0:
             print(f"\n[PIPELINE] Stage '{stage}' failed (rc={rc}). Stopping pipeline.")

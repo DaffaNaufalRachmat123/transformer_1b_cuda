@@ -10,6 +10,7 @@
 #   bash scripts/run_1b_opt.sh ablation          # 2B-token Muon vs AdamW comparison (Gate G2)
 #   bash scripts/run_1b_opt.sh pretrain100b      # Full 100B-token production curriculum launch
 #   bash scripts/run_1b_opt.sh pretrain180b_128k # Tier A 1.37B 180B 4K->128K curriculum w/ phase upload + VRAM OOM gate
+#   bash scripts/run_1b_opt.sh pretrain220b_128k # Tier A 1.37B 220B Fertility-Balanced 4K->128K curriculum (recommended)
 #
 # Optional env overrides:
 #   DATA_DIR=data/corpus_180b_6lang
@@ -204,8 +205,96 @@ case "$MODE" in
             $FP8_ARGS $DDP_ARGS
         ;;
 
+    pretrain220b_128k)
+        detect_gpus
+        detect_fp8
+        ARCH_128K="${ARCH_CFG_128K:-config_1b_128k.json}"
+        echo "=== [Production Tier A 1.37B] 220B-Token Fertility-Balanced 4K->8K->16K->32K->64K->128K ==="
+        echo "  GPUs=${NUM_GPUS} | FP8='${FP8_ARGS:-off}' | Arch=${ARCH_128K} | Vocab=${VOCAB_DIR} | Ckpt=${CKPT_DIR}"
+        echo "  WSD Decay: 18B (202B->220B, mid-64K through 128K) | Phase-End Sync Upload: ON | Auto VRAM OOM Gate: ON"
+        mkdir -p "$CKPT_DIR"
+        ./build/train_pretrain_cuda \
+            --arch_config "$ARCH_128K" \
+            --data_dir "$DATA_DIR" \
+            --vocab_dir "$VOCAB_DIR" \
+            --checkpoint_dir "$CKPT_DIR" \
+            --optimizer muon \
+            --muon_beta 0.95 --muon_lr_mult 1.0 --muon_ns_steps 5 \
+            --lr_schedule wsd --wsd_warmup_tokens 2B --wsd_decay_tokens 18B --wsd_decay_shape sqrt \
+            --curriculum 220b_128k \
+            --upload_on_phase_end \
+            --vram_probe_on_switch \
+            --batch_size "$BATCH_SIZE" \
+            --global_batch_tokens 262144 \
+            --grad_ckpt auto \
+            --ce_chunk_size 2048 \
+            --z_loss 1e-4 \
+            --lr "$LR" \
+            --grad_clip 0.5 \
+            --safety light \
+            --log_every 10 \
+            --save_every 500 \
+            --resume \
+            $FP8_ARGS $DDP_ARGS
+        ;;
+
+    pretrain_clkt)
+        # P4.02: Dedicated CLKT 5D mode reading budget & curriculum from compiled manifest JSON.
+        # Usage: CLKT_MANIFEST=results/clkt/plan_180b.json [DRY_RUN=1] bash scripts/run_1b_opt.sh pretrain_clkt
+        if [ -z "${CLKT_MANIFEST:-}" ] || [ ! -f "${CLKT_MANIFEST}" ]; then
+            echo "[CLKT] ERROR: set CLKT_MANIFEST=<path/to/compiled_manifest.json> first."
+            exit 1
+        fi
+        detect_gpus
+        detect_fp8
+        ARCH_128K="${ARCH_CFG_128K:-config_1b_128k.json}"
+        CLKT_TOKENS=$(python3 -c "import json,sys; print(json.load(open(sys.argv[1]))['total_tokens'])" "$CLKT_MANIFEST")
+        CLKT_CURRIC=$(python3 -c "import json,sys; print(json.load(open(sys.argv[1]))['curriculum'])" "$CLKT_MANIFEST")
+        CLKT_CKPT_DIR="${CLKT_CKPT_DIR:-${CKPT_DIR}_clkt}"
+        CLKT_EVAL_ARGS=""
+        if [ -n "${CLKT_EVAL_PROBES:-}" ]; then
+            CLKT_EVAL_ARGS="--clkt_eval_probes ${CLKT_EVAL_PROBES}"
+            [ -n "${CLKT_EVAL_UNSEEN:-}" ] && CLKT_EVAL_ARGS="${CLKT_EVAL_ARGS} --clkt_eval_unseen ${CLKT_EVAL_UNSEEN}"
+            [ -n "${CLKT_EVAL_OUT:-}" ]    && CLKT_EVAL_ARGS="${CLKT_EVAL_ARGS} --clkt_eval_out ${CLKT_EVAL_OUT}"
+        fi
+        echo "=== [CLKT 5D] Manifest=${CLKT_MANIFEST} | Tokens=${CLKT_TOKENS} | Ckpt=${CLKT_CKPT_DIR} ==="
+        mkdir -p "$CLKT_CKPT_DIR"
+        CMD=(python3 scripts/train_pipeline.py
+            --stages pretrain
+            --arch_config "$ARCH_128K"
+            --data_dir "$DATA_DIR"
+            --vocab_dir "$VOCAB_DIR"
+            --checkpoint_dir "$CLKT_CKPT_DIR"
+            --clkt_manifest "$CLKT_MANIFEST"
+            --max_tokens "$CLKT_TOKENS"
+            --curriculum "$CLKT_CURRIC"
+            --optimizer muon
+            --lr_schedule wsd
+            --batch_size "$BATCH_SIZE"
+            --global_batch_tokens 262144
+            --grad_ckpt auto
+            --ce_chunk_size 2048
+            --z_loss 1e-4
+            --lr "$LR"
+            --grad_clip 0.5
+            --safety light
+            --log_every 10
+            --save_every 500
+            --vram_probe_on_switch
+        )
+        [ -n "${FP8_ARGS:-}" ] && CMD+=(--fp8)
+        [ "${NUM_GPUS:-1}" -gt 1 ] && CMD+=(--ddp --num_gpus "$NUM_GPUS")
+        [ "${DRY_RUN:-0}" = "1" ] && CMD+=(--dry_run)
+        if [ -n "${CLKT_EVAL_PROBES:-}" ]; then
+            CMD+=(--clkt_eval_probes "$CLKT_EVAL_PROBES")
+            [ -n "${CLKT_EVAL_UNSEEN:-}" ] && CMD+=(--clkt_eval_unseen "$CLKT_EVAL_UNSEEN")
+            [ -n "${CLKT_EVAL_OUT:-}" ]    && CMD+=(--clkt_eval_out "$CLKT_EVAL_OUT")
+        fi
+        "${CMD[@]}"
+        ;;
+
     *)
-        echo "Usage: bash scripts/run_1b_opt.sh {verify|smoke|ablation|pretrain100b|pretrain180b_128k}"
+        echo "Usage: bash scripts/run_1b_opt.sh {verify|smoke|ablation|pretrain100b|pretrain180b_128k|pretrain220b_128k|pretrain_clkt}"
         exit 1
         ;;
 esac

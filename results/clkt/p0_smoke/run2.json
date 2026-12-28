@@ -1,0 +1,53 @@
+{
+  "arch_config": "config_1b_128k.json",
+  "arch_config_sha256": "42dc2c6b0ff38e75ec84cd9d5221547eac47829a0ef6ff6f339a4b1da9923d86",
+  "bpe_path": "bpe_v10.bin",
+  "bpe_sha256": "65cffc6e0e0e5d385a3e4edd10614c6c5f26459c94dfc7fd80490d10c05998c3",
+  "clkt_manifest": null,
+  "clkt_manifest_sha256": null,
+  "config_fingerprint": "ffa4b6d5a5f016ff218423fa",
+  "data_dir": "sample_data_10mb",
+  "effective_cli": [
+    "--data_dir",
+    "sample_data_10mb",
+    "--arch_config",
+    "config_1b_128k.json"
+  ],
+  "git_revision": "fd53a4b58d778a457d5acc17ed5b080b7fca6ca8",
+  "max_seq": 4096,
+  "merges_sha256": "561224310201e425d465800ceca00a5ca4f78a64ca1a8ff460131d6cd103273d",
+  "preflight_ok": true,
+  "schema_version": "clkt.v1",
+  "seed": 42,
+  "token_estimation": {
+    "bucket_bytes": {
+      "arabic": 755954,
+      "chinese": 926482,
+      "code": 468295,
+      "english": 1924149,
+      "indonesian": 1183503,
+      "japanese": 927695,
+      "korean": 1304406,
+      "math": 579481,
+      "mixed": 440016
+    },
+    "estimated_tokens": {
+      "arabic": 233031,
+      "chinese": 325196,
+      "code": 154044,
+      "english": 528177,
+      "indonesian": 283950,
+      "japanese": 247253,
+      "korean": 380737,
+      "math": 162684,
+      "mixed": 125719
+    },
+    "mode": "byte_estimate",
+    "total_estimated_tokens": 2440792
+  },
+  "tokenizer_fixture_sha256": "adc03d9e802f7df1d6d385fdc5eb756fc6cc3a21f993da4297b532eea4498daa",
+  "tw_weight_overrides": {},
+  "vocab_dir": "vocab_10",
+  "vocab_sha256": "2a265bdcd5c5beb0cbfddf0e5820e8c4b20e10fc701b987185ed87428e4f725d",
+  "world_size": 1
+}

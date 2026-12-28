@@ -54,18 +54,22 @@ import clean_dedup_corpus_180b as c180
 import deep_scan_full_exhaustive as ds
 import integrate_korpus_bahasa_into_180b as ikb
 
+ROOT_REPO = SCRIPT_DIR.parent
+sys.path.insert(0, str(ROOT_REPO))
+from llm_data_pipeline.common.clkt_schema import CANONICAL_LANG_TAGS, LANGS as LANGS_6  # noqa: E402
+from llm_data_pipeline.mixing.crosslingual import render_interleaved, rotate_interleaved_order  # noqa: E402
+
 DOC_SEP = "\n<|endoftext|>\n"
 MB = 1024 * 1024
 UA = "transformer-1b-cuda-6lang-filler/1.0 (https://github.com/DaffaNaufalRachmat123/transformer_1b_cuda)"
 
-LANGS_6 = ("en", "ja", "id", "ko", "zh", "ar")
 LANG_TO_BUCKET = {
-    "en": ("english", "<|lang_en|>"),
-    "ja": ("japanese", "<|lang_ja|>"),
-    "id": ("indonesian", "<|lang_id|>"),
-    "ko": ("korean", "<|lang_ko|>"),
-    "zh": ("chinese", "[ZH]"),
-    "ar": ("arabic", "[AR]"),
+    "en": ("english", CANONICAL_LANG_TAGS["en"]),
+    "ja": ("japanese", CANONICAL_LANG_TAGS["ja"]),
+    "id": ("indonesian", CANONICAL_LANG_TAGS["id"]),
+    "ko": ("korean", CANONICAL_LANG_TAGS["ko"]),
+    "zh": ("chinese", CANONICAL_LANG_TAGS["zh"]),
+    "ar": ("arabic", CANONICAL_LANG_TAGS["ar"]),
 }
 
 OPENALEX_SPAM = (
@@ -437,28 +441,25 @@ def build_wiki_6lang_domain(
                         counts[lg] += 1
                         nbytes[lg] += len(rec_s.encode("utf-8"))
 
-                # Emit compact 6-language aligned <|translate|> parallel bridge (lead intro per language!)
-                # Compact single-paragraph lead (no \n\n inside) prevents cross-file paragraph dupes!
+                # P2.05: Emit compact 6-language COMPARABLE Wikipedia bridge (rotated opening lang, NO false <|translate|>)
                 if "en" in cleaned_bundle and len(cleaned_bundle) >= 4:
-                    parts = []
+                    lead_by_lang = {}
                     for lg in LANGS_6:
                         if lg not in cleaned_bundle:
                             continue
                         title, full_txt = cleaned_bundle[lg]
-                        # Take first 1,600 chars of clean lead prose collapsed to single paragraph
                         body_only = re.sub(r"^#\s*\[[^\]]+\]\s*[^\n]*\n+", "", full_txt).strip()
                         lead = " ".join(body_only[:1800].split())
-                        # Trim to last clean sentence ending so no dangling cutoff
                         m_end = list(re.finditer(r"[.!?。！？؟](?:\s|$)", lead))
                         if m_end and m_end[-1].end() > 160:
                             lead = lead[: m_end[-1].end()].strip()
                         if len(lead) < 100:
                             continue
-                        _, tag = LANG_TO_BUCKET[lg]
-                        pref = tag if not parts else f"<|translate|>{tag}"
-                        parts.append(f"{pref}\n{title}: {lead}")
-                    if len(parts) >= 4:
-                        pdoc = "\n".join(parts)
+                        lead_by_lang[lg] = f"{title}: {lead}"
+                    if len(lead_by_lang) >= 4:
+                        import random as _rnd
+                        order = rotate_interleaved_order(lead_by_lang.keys(), _rnd.Random(topic))
+                        pdoc = render_interleaved(lead_by_lang, order, task="comparable")
                         dh = ikb.doc_hash(pdoc)
                         if dh not in seen_hashes:
                             seen_hashes.add(dh)

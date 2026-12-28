@@ -27,6 +27,66 @@ static std::string utf8_truncate_safe(const std::string& s, size_t max_bytes) {
 }
 
 int main(int argc, char** argv) {
+    // --encode_clkt_fixtures <vocab_dir|bpe.bin>: export runtime ID vectors
+    // (plain and BOS/END wrapped) as JSON for P0.04 parity against Python.
+    if (argc > 2 && std::string(argv[1]) == "--encode_clkt_fixtures") {
+        BPEEncoder e;
+        std::string src = argv[2];
+        if (src.size() > 4 && src.substr(src.size() - 4) == ".bin") {
+            if (!e.load_binary(src)) { fprintf(stderr, "load_binary failed\n"); return 1; }
+        } else {
+            e.load_vocab(src);
+        }
+        if (e.vocab_size() == 0) { fprintf(stderr, "empty tokenizer\n"); return 1; }
+        // Verify vocab_10 invariants: no new special IDs allocated at 16/17 for [ZH]/[AR]
+        const std::vector<std::pair<std::string, std::string>> fixtures = {
+            {"tag_en", "<|lang_en|>Hello world."},
+            {"tag_ja", "<|lang_ja|>東京は日本の首都です。"},
+            {"tag_id", "<|lang_id|>Jakarta adalah ibu kota Indonesia."},
+            {"tag_ko", "<|lang_ko|>서울은 대한민국의 수도입니다."},
+            {"tag_zh", "[ZH]北京是中国的首都。"},
+            {"tag_ar", "[AR]القاهرة عاصمة مصر."},
+            {"translate_en_ja", "<|lang_en|>Water boils at 100 C.<|translate|><|lang_ja|>水は100度で沸騰します。"},
+            {"translate_zh_ar", "[ZH]光速约为每秒三十万公里。<|translate|>[AR]تبلغ سرعة الضوء نحو ثلاثمائة ألف كيلومتر في الثانية."},
+            {"translate_ko_id", "<|lang_ko|>지구는 태양 주위를 공전합니다.<|translate|><|lang_id|>Bumi mengorbit matahari."},
+            {"sentinels", "<|system|>sys<|user|>hi<|assistant|>ok<|end|>"},
+            {"pad_marker", "<|pad|>"},
+            {"whitespace_blank", "  leading and  \n\n  trailing spaces  "},
+            {"multibyte_mix", "Neral-47 / ネラル47 / 네랄47 / 涅拉尔47 / نيرال-47 — 2143年"},
+        };
+        auto print_vec = [](const std::vector<TokenID>& v) {
+            printf("[");
+            for (size_t i = 0; i < v.size(); ++i) printf("%s%u", i ? "," : "", v[i]);
+            printf("]");
+        };
+        printf("{\n");
+        for (size_t fi = 0; fi < fixtures.size(); ++fi) {
+            const auto& name = fixtures[fi].first;
+            const auto& text = fixtures[fi].second;
+            auto plain = e.encode(text, false, false);
+            auto wrapped = e.encode(text, true, true);
+            if ((name == "tag_zh" || name == "tag_ar")) {
+                for (TokenID id : plain) {
+                    if (id < 16) {
+                        fprintf(stderr, "FAIL: %s used special ID %u < 16\n", name.c_str(), id);
+                        return 2;
+                    }
+                }
+            }
+            if (e.decode(plain, false) != text) {
+                fprintf(stderr, "FAIL: round-trip mismatch on %s\n", name.c_str());
+                return 3;
+            }
+            printf("  \"%s\": {\"plain\": ", name.c_str());
+            print_vec(plain);
+            printf(", \"wrapped\": ");
+            print_vec(wrapped);
+            printf("}%s\n", (fi + 1 < fixtures.size()) ? "," : "");
+        }
+        printf("}\n");
+        return 0;
+    }
+
     // --encode_stdin <vocab_dir|bpe.bin>: read one text per line, print the
     // token ids. Used to diff the C++ encoder against scripts/bpe_reference.py.
     if (argc > 2 && std::string(argv[1]) == "--encode_stdin") {

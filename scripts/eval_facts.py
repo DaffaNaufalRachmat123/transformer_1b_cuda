@@ -92,21 +92,29 @@ def canonical_number(token):
     return f"{value:.6f}".rstrip("0").rstrip(".")
 
 
+_AR_DIGITS_MAP = str.maketrans("٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹", "01234567890123456789")
+_AR_TASHKEEL_RE = re.compile(r"[\u064B-\u065F\u0670\u0640]")
+
+
 def normalize_text(s, lang):
     s = nfkc_text(s).strip()
+    if lang == "ar":
+        s = s.translate(_AR_DIGITS_MAP)
+        s = _AR_TASHKEEL_RE.sub("", s)
+        s = s.replace("أ", "ا").replace("إ", "ا").replace("آ", "ا").replace("ى", "ي").replace("ة", "ه")
     latin = lang in {"en", "id"}
     s = s.casefold() if latin else s
     if latin:
         s = strip_diacritics(s)
     s = s.replace("’", "'").replace("‘", "'")
     s = re.sub(r"[‐‑‒–—―]", "-", s)
-    s = re.sub(r'[\(\)\[\]\{\}",.。:：;；!?！？/\\]', " ", s)
+    s = re.sub(r'[\(\)\[\]\{\}",.。:：;；!?！？/\\،؟]', " ", s)
     s = re.sub(r"\s+", " ", s).strip()
     return s
 
 
 def make_lookup_forms(s, lang):
-    raw = nfkc_text(s)
+    raw = nfkc_text(s).translate(_AR_DIGITS_MAP)
     norm = normalize_text(raw, lang)
     compact = re.sub(r"\s+", "", norm)
     numbers = {
@@ -154,7 +162,10 @@ def value_aliases(row, lang):
         extra_key = "aliases_en"
     elif lang == "id":
         value = row.get("value_id") or row.get("value_en")
-        extra_key = "aliases_en"  # no ID-specific aliases; EN aliases apply (Latin script)
+        extra_key = "aliases_id" if row.get("aliases_id") else "aliases_en"
+    elif lang in ("ko", "zh", "ar"):
+        value = row.get(f"value_{lang}") or row.get("value_en")
+        extra_key = f"aliases_{lang}"
     else:
         value = row.get("value_ja")
         extra_key = "aliases_ja"
@@ -214,6 +225,8 @@ def _subject_field(row, lang):
         return row.get("subject_en")
     if lang == "id":
         return row.get("subject_id") or row.get("subject_en")
+    if lang in ("ko", "zh", "ar"):
+        return row.get(f"subject_{lang}") or row.get("subject_en")
     return row.get("subject_ja")
 
 
