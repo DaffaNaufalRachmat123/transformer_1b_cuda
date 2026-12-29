@@ -23,6 +23,7 @@ from __future__ import annotations
 import argparse
 import json
 import random
+import re
 import sys
 from collections import defaultdict
 from pathlib import Path
@@ -144,11 +145,17 @@ def generate_controlled_facts(
     n_exposed: int = 600,
     n_unseen: int = 120,
     seed: int = 42,
+    two_track: bool = False,
+    n_paraphrases: int = 1,
 ) -> list[dict[str, Any]]:
-    """BUG-21: Generate deterministic stratified 6-domain x 6-language fictional closed-book facts.
+    """BUG-21 / CLKT v2: Generate deterministic stratified 6-domain x 6-language fictional closed-book facts.
 
-    Produces `n_exposed + n_unseen` unique entity groups (default 600 exposed + 120 unseen = 720),
-    each with guaranteed zero answer-in-prompt leakage and distinct entity names across all 6 scripts.
+    Produces `n_exposed + n_unseen` unique entity groups, each with guaranteed zero answer-in-prompt
+    leakage. When `two_track=True`, splits facts evenly between:
+      - Track 1 (`shared_anchor`): identical canonical entity token (e.g. `KEV-100`) across all 6 scripts
+      - Track 2 (`cross_script_linked`): distinct cross-script aliases (`Kevorata-301` <-> `ケヴオラタ301` ...)
+    When `n_paraphrases > 1` (up to 6), emits multi-paraphrase source statements per Allen-Zhu & Li (ICML 2024)
+    plus deterministic 10-way multiple-choice distractors (`mc_candidates`) from the same category.
     """
     total = int(n_exposed) + int(n_unseen)
     if total <= 0:
@@ -159,17 +166,24 @@ def generate_controlled_facts(
     rng = random.Random(seed ^ 0xC17B001)
     combos = [(a, b, c) for a in _SYL_A for b in _SYL_B for c in _SYL_C]
     rng.shuffle(combos)
+    n_para = max(1, min(6, int(n_paraphrases)))
 
     facts: list[dict[str, Any]] = []
     for idx in range(total):
         a, b, c = combos[idx]
         dom = _CONTROLLED_DOMAINS[idx % len(_CONTROLLED_DOMAINS)]
         code_num = 100 + idx
-        en_ent = f"{a[0]}{b[0]}{c[0]}-{code_num}"
-        ja_ent = f"{a[1]}{b[1]}{c[1]}{code_num}"
-        ko_ent = f"{a[2]}{b[2]}{c[2]}{code_num}"
-        zh_ent = f"{a[3]}{b[3]}{c[3]}{code_num}号"
-        ar_ent = f"{a[4]}{b[4]}{c[4]}-{code_num}"
+        # Alternate Track 1 (shared_anchor) and Track 2 (cross_script_linked) so splits stay 50/50 balanced
+        track = ("shared_anchor" if (idx % 2 == 0) else "cross_script_linked") if two_track else "cross_script"
+        if track == "shared_anchor":
+            canon = f"{a[0].upper()}{b[0][:2].upper()}-{code_num}"
+            en_ent = ja_ent = ko_ent = zh_ent = ar_ent = canon
+        else:
+            en_ent = f"{a[0]}{b[0]}{c[0]}-{code_num}"
+            ja_ent = f"{a[1]}{b[1]}{c[1]}{code_num}"
+            ko_ent = f"{a[2]}{b[2]}{c[2]}{code_num}"
+            zh_ent = f"{a[3]}{b[3]}{c[3]}{code_num}号"
+            ar_ent = f"{a[4]}{b[4]}{c[4]}-{code_num}"
         fid = f"cf-{idx + 1:04d}"
         gid = f"ent:ctrl_{idx + 1:04d}"
 
@@ -179,13 +193,55 @@ def generate_controlled_facts(
             val = str(2310 + idx)
             ar_val = val.translate(_AR_DIGITS_MAP)
             cat = "founding_year"
-            stmts = {
-                "en": f"The observatory of {en_ent} opened in {val}.",
-                "ja": f"{ja_ent}の観測館は{val}年に開館しました。",
-                "id": f"Observatorium {en_ent} dibuka pada tahun {val}.",
-                "ko": f"{ko_ent} 관측관은 {val}년에 개관했습니다.",
-                "zh": f"{zh_ent}观测馆于{val}年开馆。",
-                "ar": f"افتُتح مرصد {ar_ent} في عام {val}.",
+            para_all = {
+                "en": [
+                    f"The observatory of {en_ent} opened in {val}.",
+                    f"In {val}, the observatory of {en_ent} was officially established.",
+                    f"Historical records state that the opening year of the {en_ent} observatory is {val}.",
+                    f"Founded in {val}, the {en_ent} observatory serves regional astronomers.",
+                    f"The founding year of the observatory of {en_ent} was {val}.",
+                    f"Archives list {val} as the year the {en_ent} observatory first opened.",
+                ],
+                "ja": [
+                    f"{ja_ent}の観測館は{val}年に開館しました。",
+                    f"{val}年、{ja_ent}の観測館が正式に開設されました。",
+                    f"公式記録によれば、{ja_ent}の観測館の開館年は{val}年です。",
+                    f"{ja_ent}観測館は{val}年に設立され、地域の天文学研究に活用されています。",
+                    f"{ja_ent}の観測館が開館した年は{val}年と記録されています。",
+                    f"歴史資料では{ja_ent}の観測館の開館は{val}年とされています。",
+                ],
+                "id": [
+                    f"Observatorium {en_ent} dibuka pada tahun {val}.",
+                    f"Pada tahun {val}, Observatorium {en_ent} secara resmi didirikan.",
+                    f"Catatan sejarah mencatat tahun pembukaan Observatorium {en_ent} adalah {val}.",
+                    f"Didirikan pada {val}, Observatorium {en_ent} melayani pengamatan astronomi regional.",
+                    f"Tahun berdirinya Observatorium {en_ent} tercatat pada {val}.",
+                    f"Arsip resmi mencantumkan {val} sebagai tahun dibukanya Observatorium {en_ent}.",
+                ],
+                "ko": [
+                    f"{ko_ent} 관측관은 {val}년에 개관했습니다.",
+                    f"{val}년에 {ko_ent} 관측관이 공식적으로 설립되었습니다.",
+                    f"공식 기록에 따르면 {ko_ent} 관측관의 개관 연도는 {val}년입니다.",
+                    f"{val}년에 세워진 {ko_ent} 관측관은 지역 천문 관측에 기여합니다.",
+                    f"{ko_ent} 관측관이 문을 연 해는 {val}년으로 알려져 있습니다.",
+                    f"역사 자료는 {ko_ent} 관측관의 개관 시기를 {val}년으로 기록합니다.",
+                ],
+                "zh": [
+                    f"{zh_ent}观测馆于{val}年开馆。",
+                    f"{val}年，{zh_ent}观测馆正式建成开放。",
+                    f"官方档案记载，{zh_ent}观测馆的开馆年份是{val}年。",
+                    f"始建于{val}年的{zh_ent}观测馆服务于区域天文研究。",
+                    f"{zh_ent}观测馆开馆的时间为{val}年。",
+                    f"历史文献将{zh_ent}观测馆的开馆年份记录为{val}年。",
+                ],
+                "ar": [
+                    f"افتُتح مرصد {ar_ent} في عام {val}.",
+                    f"في عام {val}، تأسس مرصد {ar_ent} رسمياً للرصد الفلكي.",
+                    f"تذكر السجلات التاريخية أن عام افتتاح مرصد {ar_ent} هو {val}.",
+                    f"أُنشئ مرصد {ar_ent} سنة {val} لخدمة علماء الفلك في المنطقة.",
+                    f"سُجّل عام {val} تاريخاً لافتتاح مرصد {ar_ent}.",
+                    f"توثّق الأرشيفات الرسمية افتتاح مرصد {ar_ent} في سنة {val}.",
+                ],
             }
             qs = {
                 "en": f"In which year did the observatory of {en_ent} open? Answer in a full English sentence.",
@@ -196,12 +252,20 @@ def generate_controlled_facts(
                 "ar": f"في أي عام افتُتح مرصد {ar_ent}؟ أجب بجملة عربية كاملة.",
             }
             comps = {
-                "en": f"The observatory of {en_ent} opened in the year",
-                "ja": f"{ja_ent}の観測館が開館した年は",
+                "en": f"The observatory of {en_ent} opened in",
+                "ja": f"{ja_ent}の観測館の開館年は",
                 "id": f"Observatorium {en_ent} dibuka pada tahun",
-                "ko": f"{ko_ent} 관측관이 개관한 연도는",
+                "ko": f"{ko_ent} 관측관의 개관 연도는",
                 "zh": f"{zh_ent}观测馆的开馆年份是",
                 "ar": f"افتُتح مرصد {ar_ent} في عام",
+            }
+            comps_para = {
+                "en": f"The founding year of the {en_ent} observatory is",
+                "ja": f"{ja_ent}の観測館が開館した年は",
+                "id": f"Tahun pembukaan Observatorium {en_ent} adalah",
+                "ko": f"{ko_ent} 관측관이 개관한 연도는",
+                "zh": f"{zh_ent}观测馆开馆的时间为",
+                "ar": f"عام افتتاح مرصد {ar_ent} هو",
             }
             ans = {
                 "en": [val], "ja": [val, f"{val}年"], "id": [val],
@@ -212,13 +276,55 @@ def generate_controlled_facts(
             val = str(5120 + idx * 5)
             ar_val = val.translate(_AR_DIGITS_MAP)
             cat = "elevation"
-            stmts = {
-                "en": f"Peak {en_ent} rises to an elevation of {val} meters.",
-                "ja": f"{ja_ent}峰の標高は{val}メートルです。",
-                "id": f"Puncak {en_ent} memiliki ketinggian {val} meter.",
-                "ko": f"{ko_ent} 봉우리의 해발 고도는 {val}미터입니다.",
-                "zh": f"{zh_ent}峰的海拔高度为{val}米。",
-                "ar": f"يرتفع جبل {ar_ent} إلى علو {val} متراً.",
+            para_all = {
+                "en": [
+                    f"Peak {en_ent} rises to an elevation of {val} meters.",
+                    f"The elevation of Peak {en_ent} is {val} meters above sea level.",
+                    f"Surveyors measured the summit height of Peak {en_ent} at {val} meters.",
+                    f"Standing at {val} meters, Peak {en_ent} dominates the surrounding ridge.",
+                    f"Topographic charts list Peak {en_ent} with an elevation of {val} meters.",
+                    f"Peak {en_ent} reaches a maximum altitude of {val} meters.",
+                ],
+                "ja": [
+                    f"{ja_ent}峰の標高は{val}メートルです。",
+                    f"{ja_ent}峰は海抜{val}メートルの高さに達します。",
+                    f"測量記録によると、{ja_ent}峰の山頂高度は{val}メートルです。",
+                    f"標高{val}メートルの{ja_ent}峰は周辺の尾根で最も高くそびえます。",
+                    f"地形図では{ja_ent}峰の高さが{val}メートルと記されています。",
+                    f"{ja_ent}峰の最高標高は{val}メートルと測定されています。",
+                ],
+                "id": [
+                    f"Puncak {en_ent} memiliki ketinggian {val} meter.",
+                    f"Ketinggian Puncak {en_ent} adalah {val} meter di atas permukaan laut.",
+                    f"Tim survei mengukur tinggi puncak Puncak {en_ent} sebesar {val} meter.",
+                    f"Berdiri setinggi {val} meter, Puncak {en_ent} mendominasi punggungan sekitarnya.",
+                    f"Peta topografi mencatat ketinggian Puncak {en_ent} mencapai {val} meter.",
+                    f"Elevasi maksimum Puncak {en_ent} tercatat pada {val} meter.",
+                ],
+                "ko": [
+                    f"{ko_ent} 봉우리의 해발 고도는 {val}미터입니다.",
+                    f"{ko_ent} 봉우리는 해발 {val}미터 높이까지 솟아 있습니다.",
+                    f"측량 자료에 따르면 {ko_ent} 봉우리의 정상 높이는 {val}미터입니다.",
+                    f"해발 {val}미터에 달하는 {ko_ent} 봉우리는 인근 능선을 압도합니다.",
+                    f"지형도에는 {ko_ent} 봉우리의 고도가 {val}미터로 표기되어 있습니다.",
+                    f"{ko_ent} 봉우리의 최고 고도는 {val}미터로 측정되었습니다.",
+                ],
+                "zh": [
+                    f"{zh_ent}峰的海拔高度为{val}米。",
+                    f"{zh_ent}峰的海拔高度是{val}米，高耸于群山之上。",
+                    f"测绘记录显示，{zh_ent}峰峰顶高度达到{val}米。",
+                    f"海拔{val}米的{zh_ent}峰是该山脉最显著的高峰。",
+                    f"地形图标注{zh_ent}峰的高度为{val}米。",
+                    f"{zh_ent}峰的最高海拔经测定为{val}米。",
+                ],
+                "ar": [
+                    f"يرتفع جبل {ar_ent} إلى علو {val} متراً.",
+                    f"ارتفاع جبل {ar_ent} هو {val} متراً فوق سطح البحر.",
+                    f"سجّلت المسوحات الطبوغرافية علو قمة جبل {ar_ent} عند {val} متراً.",
+                    f"يبلغ ارتفاع جبل {ar_ent} نحو {val} متراً مهيمنًا على السلسلة المجاورة.",
+                    f"تُدرج الخرائط الجغرافية جبل {ar_ent} بارتفاع قدره {val} متراً.",
+                    f"تصل أعلى نقطة في جبل {ar_ent} إلى {val} متراً.",
+                ],
             }
             qs = {
                 "en": f"What is the elevation of Peak {en_ent} in meters? Answer in a full English sentence.",
@@ -236,6 +342,14 @@ def generate_controlled_facts(
                 "zh": f"{zh_ent}峰的海拔高度是",
                 "ar": f"ارتفاع جبل {ar_ent} هو",
             }
+            comps_para = {
+                "en": f"Peak {en_ent} rises to an elevation of",
+                "ja": f"{ja_ent}峰の山頂高度は",
+                "id": f"Puncak {en_ent} memiliki ketinggian",
+                "ko": f"{ko_ent} 봉우리의 최고 고도는",
+                "zh": f"{zh_ent}峰的海拔高度为",
+                "ar": f"يرتفع جبل {ar_ent} إلى علو",
+            }
             ans = {
                 "en": [val, f"{val} meters"], "ja": [val, f"{val}メートル"],
                 "id": [val, f"{val} meter"], "ko": [val, f"{val}미터"],
@@ -246,13 +360,55 @@ def generate_controlled_facts(
             val = str(1105 + idx * 3)
             ar_val = val.translate(_AR_DIGITS_MAP)
             cat = "river_length"
-            stmts = {
-                "en": f"The {en_ent} River has a total length of {val} km.",
-                "ja": f"{ja_ent}川の全長は{val}キロメートルです。",
-                "id": f"Panjang total Sungai {en_ent} adalah {val} km.",
-                "ko": f"{ko_ent} 강의 전체 길이는 {val}km입니다.",
-                "zh": f"{zh_ent}河全长为{val}公里。",
-                "ar": f"يبلغ الطول الإجمالي لنهر {ar_ent} {val} كيلومتراً.",
+            para_all = {
+                "en": [
+                    f"The {en_ent} River has a total length of {val} km.",
+                    f"The total length of the {en_ent} River is {val} km.",
+                    f"Hydrological surveys record the {en_ent} River as {val} km long.",
+                    f"Stretching for {val} km, the {en_ent} River crosses the central basin.",
+                    f"Atlas entries state that the {en_ent} River measures {val} km in length.",
+                    f"From source to estuary, the {en_ent} River spans {val} km.",
+                ],
+                "ja": [
+                    f"{ja_ent}川の全長は{val}キロメートルです。",
+                    f"{ja_ent}川は全長{val}キロメートルにわたって流れています。",
+                    f"水文調査によると、{ja_ent}川の総延長は{val}キロメートルとされています。",
+                    f"長さ{val}キロメートルの{ja_ent}川は中央盆地を貫いています。",
+                    f"地図帳には{ja_ent}川の全長が{val}キロメートルと記載されています。",
+                    f"源流から河口まで、{ja_ent}川の距離は{val}キロメートルです。",
+                ],
+                "id": [
+                    f"Panjang total Sungai {en_ent} adalah {val} km.",
+                    f"Sungai {en_ent} memiliki panjang total {val} km.",
+                    f"Survei hidrologi mencatat Sungai {en_ent} membentang sepanjang {val} km.",
+                    f"Membentang sejauh {val} km, Sungai {en_ent} melintasi cekungan tengah.",
+                    f"Atlas geografi mencantumkan panjang Sungai {en_ent} sebesar {val} km.",
+                    f"Dari hulu hingga muara, Sungai {en_ent} berukuran {val} km.",
+                ],
+                "ko": [
+                    f"{ko_ent} 강의 전체 길이는 {val}km입니다.",
+                    f"{ko_ent} 강은 총 길이 {val}km에 걸쳐 흐릅니다.",
+                    f"수문 조사에 따르면 {ko_ent} 강의 총연장은 {val}km입니다.",
+                    f"{val}km 길이의 {ko_ent} 강은 중앙 분지를 가로지릅니다.",
+                    f"지리 사전에는 {ko_ent} 강의 길이가 {val}km로 기록되어 있습니다.",
+                    f"발원지에서 하구까지 {ko_ent} 강의 거리는 {val}km입니다.",
+                ],
+                "zh": [
+                    f"{zh_ent}河全长为{val}公里。",
+                    f"{zh_ent}河的全长是{val}公里。",
+                    f"水文调查记录显示，{zh_ent}河总长度达{val}公里。",
+                    f"绵延{val}公里的{zh_ent}河穿行于中部盆地。",
+                    f"地理图册标注{zh_ent}河的长度为{val}公里。",
+                    f"从源头到入海口，{zh_ent}河流经{val}公里。",
+                ],
+                "ar": [
+                    f"يبلغ الطول الإجمالي لنهر {ar_ent} {val} كيلومتراً.",
+                    f"الطول الكلي لنهر {ar_ent} هو {val} كيلومتراً.",
+                    f"تسجّل المسوحات المائية أن طول نهر {ar_ent} يبلغ {val} كيلومتراً.",
+                    f"يمتد نهر {ar_ent} لمسافة {val} كيلومتراً عبر الحوض الأوسط.",
+                    f"تذكر الأطالس الجغرافية أن نهر {ar_ent} يمتد بطول {val} كيلومتراً.",
+                    f"من المنبع إلى المصب، يقطع نهر {ar_ent} مسافة {val} كيلومتراً.",
+                ],
             }
             qs = {
                 "en": f"How long is the {en_ent} River in km? Answer in a full English sentence.",
@@ -270,11 +426,22 @@ def generate_controlled_facts(
                 "zh": f"{zh_ent}河的全长是",
                 "ar": f"يبلغ الطول الإجمالي لنهر {ar_ent}",
             }
+            comps_para = {
+                "en": f"The {en_ent} River has a total length of",
+                "ja": f"{ja_ent}川の総延長は",
+                "id": f"Sungai {en_ent} memiliki panjang total",
+                "ko": f"{ko_ent} 강의 총연장은",
+                "zh": f"{zh_ent}河全长为",
+                "ar": f"الطول الكلي لنهر {ar_ent} هو",
+            }
             ans = {
                 "en": [val, f"{val} km"], "ja": [val, f"{val}km", f"{val}キロメートル"],
                 "id": [val, f"{val} km"], "ko": [val, f"{val}km"],
                 "zh": [val, f"{val}公里"], "ar": [val, ar_val],
             }
+
+        stmts = {lg: para_all[lg][0] for lg in LANGS}
+        paraphrases = {lg: para_all[lg][:n_para] for lg in LANGS}
 
         # Closed-book invariant: answer value NEVER appears in any language's question!
         for lg in LANGS:
@@ -286,17 +453,79 @@ def generate_controlled_facts(
             "group_id": gid,
             "domain": dom,
             "category": cat,
+            "track": track,
             "entity": en_ent,
             "aliases": {
                 "en": [en_ent], "ja": [ja_ent], "id": [en_ent],
                 "ko": [ko_ent], "zh": [zh_ent], "ar": [ar_ent],
             },
             "statements": stmts,
+            "paraphrases": paraphrases,
             "questions": qs,
             "completions": comps,
+            "completions_paraphrased": comps_para,
             "answers": ans,
+            "canonical_value": val,
         })
+
+    # Attach deterministic 10-way Multiple-Choice distractors drawn from same category (Schaeffer et al. 2023)
+    by_cat_vals: dict[str, list[str]] = defaultdict(list)
+    for f in facts:
+        by_cat_vals[f["category"]].append(f["canonical_value"])
+    for f in facts:
+        val = f["canonical_value"]
+        pool = [v for v in by_cat_vals[f["category"]] if v != val]
+        frng = random.Random(int(stable_sha256(f"{seed}:{f['fact_id']}:mc")[:8], 16))
+        distractors = frng.sample(pool, k=min(9, len(pool)))
+        cands = [val] + distractors
+        frng.shuffle(cands)
+        f["mc_candidates"] = cands
     return facts
+
+
+def write_entity_alias_bridge(
+    facts: list[dict[str, Any]],
+    out_path: Path,
+    seed: int = 42,
+    repeats: int = 6,
+) -> dict[str, Any]:
+    """Emit pure cross-script entity-alias mappings (ZERO fact values!) for Track 2 Shared Warm-Start.
+
+    Placed in Shared Warm-Start BEFORE forking Arm A vs Arm C so both arms start with identical
+    entity-name alignment (zero confound), mirroring real-world Wikipedia interlanguage links.
+    """
+    from llm_data_pipeline.common.clkt_schema import ALL_30_DIRECTIONS, CANONICAL_LANG_TAGS
+
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    rng = random.Random(seed ^ 0xE17A11A5)
+    linked = [f for f in facts if f.get("track") == "cross_script_linked"]
+    forbidden_vals = {str(f.get("canonical_value", "")) for f in facts if f.get("canonical_value")}
+
+    docs: list[str] = []
+    for _ in range(repeats):
+        for f in linked:
+            al = f.get("aliases") or {}
+            # Group 6 script aliases cleanly as bidirectional entity glossary entries
+            pairs = list(ALL_30_DIRECTIONS)
+            rng.shuffle(pairs)
+            # 6 balanced pairs per repeat covering all 6 scripts (no fact value anywhere!)
+            lines = []
+            for sl, tl in pairs[:6]:
+                sa = al[sl][0]
+                ta = al[tl][0]
+                if sa != ta:
+                    lines.append(f"{CANONICAL_LANG_TAGS[sl]} {sa} = {CANONICAL_LANG_TAGS[tl]} {ta}")
+            if lines:
+                doc = "\n".join(lines)
+                for fv in forbidden_vals:
+                    if fv and re.search(r"(?<![0-9])" + re.escape(fv) + r"(?![0-9])", doc):
+                        raise AssertionError(f"Fact value {fv} leaked into pure entity alias bridge!")
+                docs.append(doc)
+    rng.shuffle(docs)
+    with out_path.open("w", encoding="utf-8", newline="\n") as fh:
+        for d in docs:
+            fh.write(d + "\n" + DOC_SEP + "\n")
+    return {"linked_facts": len(linked), "docs_written": len(docs), "path": str(out_path)}
 
 
 _FILLER_TOPICS = {
@@ -486,7 +715,7 @@ def write_splits(
     probes = dev_rows + test_rows
 
     def _probe_view(r: dict[str, Any]) -> dict[str, Any]:
-        return {
+        view = {
             "schema_version": SCHEMA_VERSION,
             "fact_id": r["fact_id"],
             "group_id": r["group_id"],
@@ -501,6 +730,15 @@ def write_splits(
             "answers": r["answers"],
             "seed": seed,
         }
+        if r.get("track"):
+            view["track"] = r["track"]
+        if r.get("completions_paraphrased"):
+            view["completions_paraphrased"] = r["completions_paraphrased"]
+        if r.get("mc_candidates"):
+            view["mc_candidates"] = r["mc_candidates"]
+        if r.get("canonical_value"):
+            view["canonical_value"] = r["canonical_value"]
+        return view
 
     def _write_jsonl(path: Path, items: list[dict[str, Any]]) -> None:
         with path.open("w", encoding="utf-8") as fh:
@@ -512,16 +750,18 @@ def write_splits(
     _write_jsonl(eval_out / "test_probes.jsonl", [_probe_view(r) for r in test_rows])
     _write_jsonl(eval_out / "unseen.jsonl", [_probe_view(r) for r in unseen_rows])
 
-    # Write ONLY source_only statements into train_out/<lang>/source.txt (NEVER unseen, NEVER questions)
+    # Write ONLY source_only statements (single or multi-paraphrase) into train_out/<lang>/source.txt
     by_lang_docs: dict[str, list[str]] = defaultdict(list)
     exposure_rows: list[dict[str, Any]] = []
     for r in probes:
         src = r["src_lang"]
-        stmt = normalize_text_nfc(r["statements"][src])
+        para_list = (r.get("paraphrases") or {}).get(src)
+        src_stmts = [normalize_text_nfc(s) for s in para_list] if para_list else [normalize_text_nfc(r["statements"][src])]
         exp_n = int(r.get("exposure_count", 1))
         for _ in range(exp_n):
-            by_lang_docs[src].append(stmt)
-        exposure_rows.append({
+            for s in src_stmts:
+                by_lang_docs[src].append(s)
+        row_exp = {
             "schema_version": SCHEMA_VERSION,
             "fact_id": r["fact_id"],
             "group_id": r["group_id"],
@@ -531,11 +771,15 @@ def write_splits(
             "languages": [src],
             "task": "source_only",
             "split": r["split"],
-            "exposure_count": exp_n,
-            "statement": stmt,
-            "checksum": stable_sha256(stmt),
+            "exposure_count": exp_n * len(src_stmts),
+            "statement": src_stmts[0],
+            "statements": src_stmts,
+            "checksum": stable_sha256("\n".join(src_stmts)),
             "seed": seed,
-        })
+        }
+        if r.get("track"):
+            row_exp["track"] = r["track"]
+        exposure_rows.append(row_exp)
 
     for lg in LANGS:
         subdir = LANG_TO_BUCKET_DIR[lg] if use_bucket_names else lg

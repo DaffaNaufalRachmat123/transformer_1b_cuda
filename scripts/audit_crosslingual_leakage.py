@@ -386,13 +386,12 @@ def scan_free_text(
     """Scan all free text & JSONL in corpus_root for leaks, question overlaps, and quarantine items."""
     denied = {str(s).strip().casefold() for s in (denied_suites if denied_suites is not None else DEFAULT_DENIED_SUITES)}
 
-    # Registered allowed source_only statements keyed by (fact_id, src_lang) -> normalized text
-    allowed_stmts: dict[str, tuple[str, str]] = {}
+    # Registered allowed source_only statements (supports both single `statement` & multi-paraphrase `statements`)
+    allowed_stmts: dict[str, tuple[str, set[str]]] = {}
     for e in exposures:
-        allowed_stmts[e["fact_id"]] = (
-            normalize_lang(e["src_lang"]),
-            normalize_for_audit(e.get("statement", "")),
-        )
+        stmt_list = e.get("statements") if isinstance(e.get("statements"), list) and e.get("statements") else [e.get("statement", "")]
+        norms = {normalize_for_audit(s) for s in stmt_list if str(s).strip()}
+        allowed_stmts[e["fact_id"]] = (normalize_lang(e["src_lang"]), norms)
 
     # Build question n-gram index across ALL probes and unseen
     question_ngrams: dict[str, tuple[str, str]] = {}
@@ -477,10 +476,10 @@ def scan_free_text(
             if not alias_matched:
                 continue
 
-            # Check if this exact document is the registered allowed source_only statement
+            # Check if this exact document is one of the registered allowed source_only statements
             if pf["kind"] == "probe" and fid in allowed_stmts:
-                reg_lang, reg_norm = allowed_stmts[fid]
-                if reg_norm and norm_doc == reg_norm and (doc_lang == reg_lang or doc_lang == "unknown"):
+                reg_lang, reg_norms = allowed_stmts[fid]
+                if norm_doc in reg_norms and (doc_lang == reg_lang or doc_lang == "unknown"):
                     continue
 
             ans_matched = any(_contains_term(norm_doc, v) for v in pf["answers"])
@@ -538,8 +537,14 @@ def verify_exposures(corpus_root: Path, exposures: list[dict[str, Any]]) -> dict
     found_counts: dict[str, int] = defaultdict(int)
     by_norm: dict[tuple[str, str], list[str]] = defaultdict(list)
     for e in exposures:
-        key = (normalize_lang(e["src_lang"]), normalize_for_audit(e.get("statement", "")))
-        by_norm[key].append(e["fact_id"])
+        lg = normalize_lang(e["src_lang"])
+        stmt_list = e.get("statements") if isinstance(e.get("statements"), list) and e.get("statements") else [e.get("statement", "")]
+        seen_n: set[str] = set()
+        for s in stmt_list:
+            ns = normalize_for_audit(s)
+            if ns and ns not in seen_n:
+                seen_n.add(ns)
+                by_norm[(lg, ns)].append(e["fact_id"])
 
     for _rel, _off, doc_lang, text, _obj in _iter_corpus_docs(corpus_root):
         nd = normalize_for_audit(text)

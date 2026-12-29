@@ -49,6 +49,7 @@ static void print_usage(const char* prog) {
         << "  --prompt TEXT        single prompt, generate and exit\n"
         << "  --prompt_file PATH   read UTF-8 multiline prompt from file, generate and exit\n"
         << "  --stdin              read prompts from stdin (one per line)\n"
+        << "  --score_stdin        score candidate continuations from stdin (PROMPT\\tC1\\tC2...)\n"
         << "  --strict_context     fail nonzero before prefix truncation if prompt+max_tokens > ctx\n"
         << "  (no flag)            interactive multi-turn chat REPL\n"
         << "\n"
@@ -455,6 +456,7 @@ int main(int argc, char** argv) {
     std::string model_path, config_path, vocab_dir, bpe_path;
     std::string prompt_text, prompt_file, system_text;
     bool use_stdin     = false;
+    bool score_stdin   = false;
     bool chat_format   = false;
     bool show_help     = false;
     bool has_seed      = false;
@@ -505,6 +507,7 @@ int main(int argc, char** argv) {
             else if (key == "--show_probs_topk")       show_probs_topk = std::stoi(need_val(key, i));
             else if (key == "--chat_format")           chat_format = true;
             else if (key == "--stdin")                 use_stdin = true;
+            else if (key == "--score_stdin")           score_stdin = true;
             else if (key == "--eot_marker")            g_eot_marker = true;
             else if (key == "--hard_block")            g_hard_block = std::stoi(need_val(key, i));
             else if (key == "--no_bos")                g_add_bos = false;
@@ -533,9 +536,9 @@ int main(int argc, char** argv) {
     }
     // P5.03: Reject conflicting input mode combinations
     {
-        int input_modes = (!prompt_text.empty() ? 1 : 0) + (!prompt_file.empty() ? 1 : 0) + (use_stdin ? 1 : 0);
+        int input_modes = (!prompt_text.empty() ? 1 : 0) + (!prompt_file.empty() ? 1 : 0) + (use_stdin ? 1 : 0) + (score_stdin ? 1 : 0);
         if (input_modes > 1) {
-            std::cerr << "[infer] ERROR: --prompt, --prompt_file, and --stdin are mutually exclusive\n";
+            std::cerr << "[infer] ERROR: --prompt, --prompt_file, --stdin, and --score_stdin are mutually exclusive\n";
             return 1;
         }
         if (!prompt_file.empty()) {
@@ -618,6 +621,93 @@ int main(int argc, char** argv) {
             return 2;
         }
         stream_generate(model, enc, ids, gcfg, rng, rep_penalty, rep_window, show_probs, show_probs_topk);
+        return 0;
+    }
+
+    // ---- Mode: --score_stdin (fast KV-reusing candidate log-prob scoring) ---
+    if (score_stdin) {
+        auto log_prob_of = [](const std::vector<float>& lg, uint32_t tok) -> double {
+            if (tok >= lg.size()) return -1e9;
+            float mx = -1e38f;
+            for (float v : lg) if (std::isfinite(v) && v > mx) mx = v;
+            double sum = 0.0;
+            for (float v : lg) if (std::isfinite(v)) sum += std::exp((double)(v - mx));
+            if (!(sum > 0.0) || !std::isfinite(sum)) return -1e9;
+            return (double)(lg[tok] - mx) - std::log(sum);
+        };
+        const int max_ctx = (int)model.max_ctx();
+        std::string line;
+        while (std::getline(std::cin, line)) {
+            if (!line.empty() && line.back() == '\r') line.pop_back();
+            if (line.empty()) continue;
+            // Split by '\t': field 0 = prompt, fields 1..K = candidate continuations
+            std::vector<std::string> fields;
+            size_t start = 0;
+            while (true) {
+                size_t tab = line.find('\t', start);
+                if (tab == std::string::npos) { fields.push_back(line.substr(start)); break; }
+                fields.push_back(line.substr(start, tab - start));
+                start = tab + 1;
+            }
+            if (fields.size() < 2) {
+                std::cout << "\n";
+                if (g_eot_marker) std::cout << "<<<EOT>>>\n";
+                std::cout << std::flush;
+                continue;
+            }
+            const std::string& prompt_s = fields[0];
+            auto prompt_ids = build_prompt_ids(prompt_s, true);
+            if (prompt_ids.empty() || (int)prompt_ids.size() >= max_ctx - 2) {
+                for (size_t c = 1; c < fields.size(); ++c) {
+                    if (c > 1) std::cout << "\t";
+                    std::cout << "-1e9";
+                }
+                std::cout << "\n";
+                if (g_eot_marker) std::cout << "<<<EOT>>>\n";
+                std::cout << std::flush;
+                continue;
+            }
+            // Prefill prompt KV-cache ONCE
+            model.reset_kv_cache();
+            std::vector<float> prompt_logits;
+            for (size_t i = 0; i < prompt_ids.size(); ++i) {
+                model.forward_one_token(prompt_logits, (int)prompt_ids[i], (int)i);
+            }
+            bool kv_dirty = false;
+            std::vector<float> step_logits;
+            for (size_t c = 1; c < fields.size(); ++c) {
+                auto full_ids = build_prompt_ids(prompt_s + fields[c], true);
+                size_t cp = 0;
+                while (cp < prompt_ids.size() && cp < full_ids.size() && prompt_ids[cp] == full_ids[cp]) ++cp;
+                double lp = -1e9;
+                if (full_ids.size() > cp && (int)full_ids.size() < max_ctx) {
+                    if (cp == prompt_ids.size() && !kv_dirty) {
+                        // Fast path: reuse intact prompt KV cache [0..P-1] & prompt_logits
+                        lp = log_prob_of(prompt_logits, full_ids[cp]);
+                        int kv_pos = (int)cp;
+                        for (size_t t = cp; t + 1 < full_ids.size(); ++t) {
+                            model.forward_one_token(step_logits, (int)full_ids[t], kv_pos++);
+                            lp += log_prob_of(step_logits, full_ids[t + 1]);
+                        }
+                    } else {
+                        // Rare BPE boundary merge across prompt/candidate seam: clean rescore
+                        model.reset_kv_cache();
+                        kv_dirty = true;
+                        lp = 0.0;
+                        int kv_pos = 0;
+                        for (size_t t = 0; t + 1 < full_ids.size(); ++t) {
+                            model.forward_one_token(step_logits, (int)full_ids[t], kv_pos++);
+                            if (t + 1 >= cp) lp += log_prob_of(step_logits, full_ids[t + 1]);
+                        }
+                    }
+                }
+                if (c > 1) std::cout << "\t";
+                std::cout << std::fixed << std::setprecision(6) << lp;
+            }
+            std::cout << "\n";
+            if (g_eot_marker) std::cout << "<<<EOT>>>\n";
+            std::cout << std::flush;
+        }
         return 0;
     }
 

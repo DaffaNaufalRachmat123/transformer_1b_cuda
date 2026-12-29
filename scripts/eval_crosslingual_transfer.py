@@ -250,6 +250,11 @@ def format_probe_prompt(probe: dict[str, Any], lang: str, prompt_mode: str = "in
         if comp:
             return comp
         return (probe.get("questions") or {}).get(lang, "")
+    if prompt_mode == "completion_paraphrased":
+        comp = (probe.get("completions_paraphrased") or {}).get(lang) or (probe.get("completions") or {}).get(lang)
+        if comp:
+            return comp
+        return (probe.get("questions") or {}).get(lang, "")
     q = (probe.get("questions") or {}).get(lang, "")
     return f"<|user|>{q}<|assistant|>"
 
@@ -297,7 +302,8 @@ def _run_persistent_infer_batch(
         q.put((idx, prompt))
     results: dict[int, tuple[str, float, str]] = {}
     lock = threading.Lock()
-    omp_threads = max(1, (os.cpu_count() or 4) // n_workers)
+    # Force 1 OpenMP thread per worker to avoid N*cores oversubscription on many-core cloud CPUs!
+    omp_threads = 1
 
     def _worker() -> None:
         env = os.environ.copy()
@@ -409,6 +415,327 @@ def _run_persistent_infer_batch(
     for t in threads:
         t.join()
     return results
+
+
+def _run_persistent_score_batch(
+    items: list[tuple[int, str, list[str]]],
+    infer_bin: str,
+    model_path: str,
+    config_path: str,
+    vocab_dir: str,
+    timeout: int = 120,
+    workers: int = 1,
+    infer_ctx: int = 256,
+) -> dict[int, tuple[list[float], float, str]]:
+    """Score candidate continuations via persistent `./build_infer/infer --score_stdin --eot_marker`."""
+    if not items:
+        return {}
+    n_workers = max(1, min(int(workers), len(items)))
+    bpe_bin = ROOT / "bpe_v10.bin"
+    base_cmd = [
+        infer_bin,
+        "--model", model_path,
+        "--config", config_path,
+        "--score_stdin",
+        "--eot_marker",
+    ]
+    if bpe_bin.is_file() and Path(vocab_dir).name == "vocab_10":
+        base_cmd += ["--bpe", str(bpe_bin)]
+    else:
+        base_cmd += ["--vocab", vocab_dir]
+    if infer_ctx > 0:
+        base_cmd += ["--ctx", str(infer_ctx)]
+
+    q: queue.Queue[tuple[int, str, list[str]]] = queue.Queue()
+    for it in items:
+        q.put(it)
+    results: dict[int, tuple[list[float], float, str]] = {}
+    lock = threading.Lock()
+
+    def _worker() -> None:
+        env = os.environ.copy()
+        env["OMP_NUM_THREADS"] = "1"
+        proc = None
+
+        def _spawn():
+            return subprocess.Popen(
+                base_cmd,
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.DEVNULL,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                bufsize=1,
+                env=env,
+            )
+
+        try:
+            proc = _spawn()
+            while True:
+                try:
+                    idx, prompt, cands = q.get_nowait()
+                except queue.Empty:
+                    break
+                t0 = time.time()
+                if proc is None or proc.poll() is not None:
+                    proc = _spawn()
+                try:
+                    assert proc.stdin is not None and proc.stdout is not None
+                    clean_p = prompt.replace("\t", " ").replace("\n", " ").replace("\r", " ")
+                    clean_c = [c.replace("\t", " ").replace("\n", " ").replace("\r", " ") for c in cands]
+                    proc.stdin.write("\t".join([clean_p] + clean_c) + "\n")
+                    proc.stdin.flush()
+                    lines: list[str] = []
+                    deadline = time.time() + max(10, timeout)
+                    while True:
+                        if time.time() > deadline:
+                            raise TimeoutError("score_stdin timed out")
+                        ln = proc.stdout.readline()
+                        if ln == "":
+                            break
+                        s = ln.rstrip("\r\n")
+                        if s == "<<<EOT>>>":
+                            break
+                        if s:
+                            lines.append(s)
+                    lat = round(time.time() - t0, 3)
+                    if not lines:
+                        with lock:
+                            results[idx] = ([], lat, "error")
+                        proc.kill()
+                        proc = None
+                        continue
+                    vals = [float(x) for x in lines[0].split("\t")]
+                    if len(vals) != len(cands):
+                        with lock:
+                            results[idx] = ([], lat, "error")
+                    else:
+                        with lock:
+                            results[idx] = (vals, lat, "ok")
+                except TimeoutError:
+                    if proc is not None:
+                        try:
+                            proc.kill()
+                        except OSError:
+                            pass
+                        proc = None
+                    with lock:
+                        results[idx] = ([], round(time.time() - t0, 3), "timeout")
+                except Exception:
+                    if proc is not None:
+                        try:
+                            proc.kill()
+                        except OSError:
+                            pass
+                        proc = None
+                    with lock:
+                        results[idx] = ([], round(time.time() - t0, 3), "error")
+        finally:
+            if proc is not None:
+                try:
+                    if proc.stdin:
+                        proc.stdin.close()
+                    proc.wait(timeout=5)
+                except Exception:
+                    try:
+                        proc.kill()
+                    except OSError:
+                        pass
+
+    threads = [threading.Thread(target=_worker, daemon=True) for _ in range(n_workers)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    return results
+
+
+def _candidate_prefix_for_lang(lang: str) -> str:
+    # Space-delimited languages need a leading space after completion prefix; CJK attaches directly
+    return "" if lang in ("ja", "zh") else " "
+
+
+def run_mc_scoring(
+    probes: list[dict[str, Any]],
+    out_scores: Path,
+    checkpoint: str,
+    score_fn: Optional[Callable[[str, list[str], str, dict[str, Any]], tuple[list[float], float, str]]] = None,
+    infer_bin: str = "./build_infer/infer",
+    config_path: str = "config_proxy_160m.json",
+    vocab_dir: str = "vocab_10",
+    prompt_mode: str = "completion",
+    timeout: int = 120,
+    workers: int = 4,
+    infer_ctx: int = 256,
+) -> list[dict[str, Any]]:
+    """Compute smooth continuous log-prob, 10-way MC accuracy, rank & MRR (Schaeffer et al. 2023; Qi et al. 2023)."""
+    out_scores.parent.mkdir(parents=True, exist_ok=True)
+    # Build items for probes that have mc_candidates
+    items: list[tuple[int, str, list[str]]] = []
+    meta_list: list[tuple[dict[str, Any], str, str, list[str], str]] = []
+    idx = 0
+    for probe in probes:
+        cands = probe.get("mc_candidates") or []
+        true_val = str(probe.get("canonical_value") or ((probe.get("answers") or {}).get("en") or [""])[0].split()[0])
+        if len(cands) < 2 or true_val not in cands:
+            continue
+        for lg in LANGS:
+            prompt = format_probe_prompt(probe, lg, prompt_mode=prompt_mode)
+            pref = _candidate_prefix_for_lang(lg)
+            cand_strs = [pref + str(c) for c in cands]
+            items.append((idx, prompt, cand_strs))
+            meta_list.append((probe, lg, prompt, [str(c) for c in cands], true_val))
+            idx += 1
+
+    batch_res: dict[int, tuple[list[float], float, str]] = {}
+    if score_fn is None and items:
+        batch_res = _run_persistent_score_batch(
+            items=items,
+            infer_bin=infer_bin,
+            model_path=checkpoint,
+            config_path=config_path,
+            vocab_dir=vocab_dir,
+            timeout=timeout,
+            workers=workers,
+            infer_ctx=infer_ctx,
+        )
+
+    rows: list[dict[str, Any]] = []
+    for i, (probe, lg, prompt, cands, true_val) in enumerate(meta_list):
+        if score_fn is not None:
+            lps, lat, st = score_fn(prompt, cands, lg, probe)
+        else:
+            lps, lat, st = batch_res.get(i, ([], 0.0, "error"))
+        true_idx = cands.index(true_val)
+        if st == "ok" and len(lps) == len(cands) and all(math.isfinite(x) for x in lps):
+            true_lp = lps[true_idx]
+            mx = max(lps)
+            exps = [math.exp(x - mx) for x in lps]
+            z = sum(exps) or 1.0
+            probs = [e / z for e in exps]
+            true_prob = probs[true_idx]
+            best_idx = max(range(len(lps)), key=lambda j: lps[j])
+            mc_correct = (best_idx == true_idx)
+            rank = 1 + sum(1 for x in lps if x > true_lp)
+            mrr = 1.0 / rank
+            nll = -true_lp
+        else:
+            true_lp, true_prob, mc_correct, rank, mrr, nll = float("nan"), 0.0, False, len(cands), 0.0, float("nan")
+        rows.append({
+            "schema_version": SCHEMA_VERSION,
+            "fact_id": probe["fact_id"],
+            "group_id": probe.get("group_id", probe["fact_id"]),
+            "domain": probe.get("domain", "general"),
+            "track": probe.get("track", "default"),
+            "split": probe.get("split", "dev"),
+            "src_lang": probe.get("src_lang"),
+            "tgt_lang": lg,
+            "n_candidates": len(cands),
+            "true_val": true_val,
+            "true_logp": round(true_lp, 6) if math.isfinite(true_lp) else None,
+            "true_nll": round(nll, 6) if math.isfinite(nll) else None,
+            "true_prob": round(true_prob, 6),
+            "mc_correct": bool(mc_correct),
+            "rank": int(rank),
+            "mrr": round(mrr, 6),
+            "latency_s": lat,
+            "status": st,
+        })
+
+    tmp = out_scores.with_suffix(".jsonl.tmp")
+    with tmp.open("w", encoding="utf-8") as fh:
+        for r in rows:
+            fh.write(json.dumps(r, ensure_ascii=False, sort_keys=True) + "\n")
+    tmp.replace(out_scores)
+    return rows
+
+
+def summarize_mc_scores(
+    score_rows: list[dict[str, Any]],
+    baseline_rows: Optional[list[dict[str, Any]]] = None,
+    n_boot: int = 500,
+    seed: int = 42,
+) -> dict[str, Any]:
+    """Summarize smooth MC10 accuracy, NLL, prob, MRR overall, per-track, and paired vs baseline."""
+    def _agg(subset: list[dict[str, Any]]) -> dict[str, Any]:
+        ok = [r for r in subset if r.get("status") == "ok" and r.get("true_nll") is not None]
+        if not ok:
+            return {"n": 0, "mc_acc": None, "mean_nll": None, "mean_prob": None, "mean_mrr": None}
+        return {
+            "n": len(ok),
+            "mc_acc": round(sum(1 for r in ok if r["mc_correct"]) / len(ok), 4),
+            "mean_nll": round(sum(float(r["true_nll"]) for r in ok) / len(ok), 4),
+            "mean_prob": round(sum(float(r["true_prob"]) for r in ok) / len(ok), 4),
+            "mean_mrr": round(sum(float(r["mrr"]) for r in ok) / len(ok), 4),
+        }
+
+    src_rows = [r for r in score_rows if r.get("src_lang") and r["tgt_lang"] == r["src_lang"]]
+    tgt_rows = [r for r in score_rows if r.get("src_lang") and r["tgt_lang"] != r["src_lang"]]
+    non_en_tgt = [r for r in tgt_rows if r["src_lang"] != "en" and r["tgt_lang"] != "en"]
+    unseen_rows = [r for r in score_rows if not r.get("src_lang")]
+
+    # Conditional MC10 transfer (on facts known in src_lang under MC10)
+    known_fids = {r["fact_id"] for r in src_rows if r.get("mc_correct")}
+    cond_tgt = [r for r in tgt_rows if r["fact_id"] in known_fids]
+
+    by_track: dict[str, Any] = {}
+    for tr in sorted({str(r.get("track", "default")) for r in score_rows}):
+        t_all = [r for r in score_rows if str(r.get("track", "default")) == tr]
+        t_src = [r for r in t_all if r.get("src_lang") and r["tgt_lang"] == r["src_lang"]]
+        t_tgt = [r for r in t_all if r.get("src_lang") and r["tgt_lang"] != r["src_lang"]]
+        t_known = {r["fact_id"] for r in t_src if r.get("mc_correct")}
+        t_cond = [r for r in t_tgt if r["fact_id"] in t_known]
+        by_track[tr] = {"src": _agg(t_src), "tgt_all": _agg(t_tgt), "tgt_cond_on_src_known": _agg(t_cond)}
+
+    paired = None
+    if baseline_rows is not None:
+        bmap = {(r["fact_id"], r["tgt_lang"]): r for r in baseline_rows if r.get("status") == "ok"}
+        cmap = {(r["fact_id"], r["tgt_lang"]): r for r in score_rows if r.get("status") == "ok"}
+        common_tgt = [
+            (bmap[k], cmap[k])
+            for k in sorted(set(bmap) & set(cmap))
+            if cmap[k].get("src_lang") and cmap[k]["tgt_lang"] != cmap[k]["src_lang"]
+        ]
+        if common_tgt:
+            d_mc = [((1.0 if c["mc_correct"] else 0.0) - (1.0 if b["mc_correct"] else 0.0)) for b, c in common_tgt]
+            d_nll = [(float(c["true_nll"]) - float(b["true_nll"])) for b, c in common_tgt]  # negative = better!
+            d_prob = [(float(c["true_prob"]) - float(b["true_prob"])) for b, c in common_tgt]
+            # Cluster bootstrap by fact_id for 95% CI on delta_mc & delta_nll
+            by_fid: dict[str, list[tuple[float, float, float]]] = defaultdict(list)
+            for (b, c), dm, dn, dp in zip(common_tgt, d_mc, d_nll, d_prob):
+                by_fid[c["fact_id"]].append((dm, dn, dp))
+            fkeys = sorted(by_fid.keys())
+            rng = random.Random(seed)
+            b_dm, b_dn = [], []
+            for _ in range(n_boot):
+                sm = sn = cnt = 0.0
+                for _ in range(len(fkeys)):
+                    for dm, dn, _ in by_fid[rng.choice(fkeys)]:
+                        sm += dm; sn += dn; cnt += 1.0
+                if cnt > 0:
+                    b_dm.append(sm / cnt)
+                    b_dn.append(sn / cnt)
+            b_dm.sort(); b_dn.sort()
+            lo, hi = int(0.025 * (len(b_dm) - 1)), int(0.975 * (len(b_dm) - 1))
+            paired = {
+                "paired_tgt_queries": len(common_tgt),
+                "delta_mc_acc": round(sum(d_mc) / len(d_mc), 4),
+                "delta_mc_acc_ci95": [round(b_dm[lo], 4), round(b_dm[hi], 4)] if b_dm else None,
+                "delta_target_nll": round(sum(d_nll) / len(d_nll), 4),
+                "delta_target_nll_ci95": [round(b_dn[lo], 4), round(b_dn[hi], 4)] if b_dn else None,
+                "delta_true_prob": round(sum(d_prob) / len(d_prob), 4),
+            }
+
+    return {
+        "src": _agg(src_rows),
+        "tgt_all_30": _agg(tgt_rows),
+        "tgt_non_en_20": _agg(non_en_tgt),
+        "tgt_cond_on_src_known": _agg(cond_tgt),
+        "unseen": _agg(unseen_rows),
+        "by_track": by_track,
+        "paired_vs_baseline": paired,
+    }
 
 
 def run_probe(
@@ -955,12 +1282,16 @@ def main() -> int:
     ap.add_argument("--infer_bin", default="./build_infer/infer")
     ap.add_argument("--config", default="config_1b_128k.json")
     ap.add_argument("--vocab", default="vocab_10")
-    ap.add_argument("--prompt_mode", choices=("instruct", "completion"), default="instruct")
+    ap.add_argument("--prompt_mode", choices=("instruct", "completion", "completion_paraphrased"), default="instruct")
     ap.add_argument("--prompt_version", default="v1")
     ap.add_argument("--max_tokens", type=int, default=48)
     ap.add_argument("--timeout", type=int, default=120)
     ap.add_argument("--persistent_infer", action="store_true",
                     help="Reuse persistent `--stdin --eot_marker` infer workers (resets KV per prompt)")
+    ap.add_argument("--score_mc", action="store_true",
+                    help="Also compute smooth continuous log-prob, 10-way MC transfer & MRR via --score_stdin")
+    ap.add_argument("--compare_mc_scores", default="",
+                    help="Optional baseline mc_scores.jsonl for paired delta_mc_acc & delta_target_nll")
     ap.add_argument("--workers", type=int, default=1,
                     help="Number of parallel persistent infer workers (with --persistent_infer)")
     ap.add_argument("--infer_ctx", type=int, default=512,
@@ -1028,6 +1359,36 @@ def main() -> int:
     base_rows = None
     if args.compare_predictions:
         base_rows = collapse_predictions_to_fact_rows(_load_jsonl(_r(args.compare_predictions)))
+
+    mc_summary = None
+    if args.score_mc:
+        mc_probes = list(probes)
+        if args.unseen:
+            mc_probes.extend(_load_jsonl(_r(args.unseen)))
+        mc_rows = run_mc_scoring(
+            probes=mc_probes,
+            out_scores=out_dir / "mc_scores.jsonl",
+            checkpoint=args.checkpoint,
+            infer_bin=args.infer_bin,
+            config_path=args.config,
+            vocab_dir=args.vocab,
+            prompt_mode=(args.prompt_mode if args.prompt_mode != "instruct" else "completion"),
+            timeout=args.timeout,
+            workers=max(1, args.workers),
+            infer_ctx=args.infer_ctx,
+        )
+        base_mc = _load_jsonl(_r(args.compare_mc_scores)) if args.compare_mc_scores else None
+        mc_summary = summarize_mc_scores(mc_rows, baseline_rows=base_mc, n_boot=args.n_boot)
+        (out_dir / "mc_summary.json").write_text(
+            json.dumps(mc_summary, indent=2, ensure_ascii=False, sort_keys=True) + "\n",
+            encoding="utf-8",
+        )
+        print(
+            f"[CLKT-MC10] src_mc={mc_summary['src']['mc_acc']} tgt30_mc={mc_summary['tgt_all_30']['mc_acc']} "
+            f"tgt30_nll={mc_summary['tgt_all_30']['mean_nll']} unseen_mc={mc_summary['unseen']['mc_acc']} "
+            f"paired={mc_summary['paired_vs_baseline']}",
+            flush=True,
+        )
 
     rep = write_report(
         out_dir=out_dir,
