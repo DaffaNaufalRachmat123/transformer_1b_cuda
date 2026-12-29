@@ -289,7 +289,18 @@ bool PretrainDataset::parse_clkt_shard_array(const std::string& content, const s
 
     size_t pos = 0;
     while ((pos = arr.find("\"text_path\"", pos)) != std::string::npos) {
-        size_t obj_start = arr.rfind('{', pos);
+        size_t obj_start = std::string::npos;
+        {
+            int bdepth = 0;
+            for (size_t i = pos; i > 0; --i) {
+                char c = arr[i - 1];
+                if (c == '}') ++bdepth;
+                else if (c == '{') {
+                    if (bdepth == 0) { obj_start = i - 1; break; }
+                    --bdepth;
+                }
+            }
+        }
         if (obj_start == std::string::npos) break;
         // Find matching closing '}' for this shard object (may contain nested by_direction/by_task objects!)
         int depth = 0;
@@ -310,7 +321,7 @@ bool PretrainDataset::parse_clkt_shard_array(const std::string& content, const s
         }
         if (obj_end == std::string::npos) break;
         std::string obj = arr.substr(obj_start, obj_end - obj_start + 1);
-        pos = obj_end + 1;
+        pos = std::max(pos + 11, obj_end + 1);
 
         std::string tpath, ipath;
         if (!clkt_json_get_str(obj, "text_path", tpath) || !clkt_json_get_str(obj, "index_path", ipath))
@@ -538,7 +549,19 @@ bool PretrainDataset::load_clkt_manifest_indexes() {
     if (clkt_json_extract_delimited(content, "phases", '[', ']', phases_arr)) {
         size_t pos = 0;
         while ((pos = phases_arr.find("\"phase_tokens\"", pos)) != std::string::npos) {
-            size_t os = phases_arr.rfind('{', pos);
+            // Walk backward tracking brace depth to find the enclosing phase '{' (not a sibling nested '{')
+            size_t os = std::string::npos;
+            {
+                int bdepth = 0;
+                for (size_t i = pos; i > 0; --i) {
+                    char c = phases_arr[i - 1];
+                    if (c == '}') ++bdepth;
+                    else if (c == '{') {
+                        if (bdepth == 0) { os = i - 1; break; }
+                        --bdepth;
+                    }
+                }
+            }
             if (os == std::string::npos) break;
             int depth = 0; bool in_str = false; size_t oe = std::string::npos;
             for (size_t i = os; i < phases_arr.size(); ++i) {
@@ -550,7 +573,7 @@ bool PretrainDataset::load_clkt_manifest_indexes() {
             }
             if (oe == std::string::npos) break;
             std::string pobj = phases_arr.substr(os, oe - os + 1);
-            pos = oe + 1;
+            pos = std::max(pos + 14, oe + 1);
             ClktPhaseTargets pt;
             uint64_t sl = 0;
             if (clkt_json_get_u64(pobj, "seq_len", sl)) pt.seq_len = (uint32_t)sl;
