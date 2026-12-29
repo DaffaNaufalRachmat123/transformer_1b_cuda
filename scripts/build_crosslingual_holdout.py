@@ -502,19 +502,24 @@ def write_entity_alias_bridge(
     forbidden_vals = {str(f.get("canonical_value", "")) for f in facts if f.get("canonical_value")}
 
     docs: list[str] = []
-    for _ in range(repeats):
+    for rep_i in range(repeats):
         for f in linked:
             al = f.get("aliases") or {}
-            # Group 6 script aliases cleanly as bidirectional entity glossary entries
+            # 1) Bidirectional tagged entity-alias glossary (6 balanced script pairs per repeat, 0 fact values!)
             pairs = list(ALL_30_DIRECTIONS)
             rng.shuffle(pairs)
-            # 6 balanced pairs per repeat covering all 6 scripts (no fact value anywhere!)
             lines = []
             for sl, tl in pairs[:6]:
                 sa = al[sl][0]
                 ta = al[tl][0]
                 if sa != ta:
                     lines.append(f"{CANONICAL_LANG_TAGS[sl]} {sa} = {CANONICAL_LANG_TAGS[tl]} {ta}")
+            # 2) Natural Wikipedia-style parenthetical apposition (rotates lead script, ZERO fact values!)
+            unique_names = [al["en"][0], al["ja"][0], al["ko"][0], al["zh"][0], al["ar"][0]]
+            lead = unique_names[rep_i % len(unique_names)]
+            others = [u for u in unique_names if u != lead]
+            rng.shuffle(others)
+            lines.append(f"{lead} ({' / '.join(others)})")
             if lines:
                 doc = "\n".join(lines)
                 for fv in forbidden_vals:

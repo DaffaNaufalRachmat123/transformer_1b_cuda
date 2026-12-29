@@ -1319,8 +1319,17 @@ void PretrainDataset::discover_files() {
                      "(EN 0.40 / JA 0.30 / KO 0.30)\n";
     }
     if (!has_code_math) {
+        const bool is_6lang_prose = (has_indonesian && has_korean && has_chinese && has_arabic);
+        if (is_6lang_prose) {
+            float mw = lang_sample_weight(Language::Mixed, stage_idx_, has_indonesian, false,
+                                          has_korean, has_chinese, has_arabic);
+            if (mw > 0.0f) {
+                std::cout << "[Dataset] 6-Language prose TW_W_MIXED=" << mw << " active\n";
+            }
+        }
         for (const char* v : {"TW_W_EN", "TW_W_JA", "TW_W_ID", "TW_W_KO", "TW_W_ZH", "TW_W_AR",
                               "TW_W_CODE", "TW_W_MATH", "TW_W_MIXED"}) {
+            if (is_6lang_prose && std::strcmp(v, "TW_W_MIXED") == 0) continue;
             if (std::getenv(v)) {
                 std::cout << "[Dataset] !! " << v << " is set but code/ or math/ "
                              "is empty — ALL TW_W_* overrides are being IGNORED\n";
@@ -1660,7 +1669,9 @@ size_t PretrainDataset::select_clkt_file_by_deficit() {
     }
     if (cfg_.manifest_path.empty() || fw.size() != files_.size()) return fallback_idx;
 
-    // 1) BUG-19: Locked deterministic fact-shard cadence independent of rng_ and alignment_pct!
+    // 1) BUG-19 / CLKT-v2: Locked deterministic fact-shard cadence independent of rng_ and alignment_pct!
+    // Track deliveries per `record_id` (so all multi-paraphrase variants of each fact receive equal exposure)
+    // and pick the least-delivered language fact shard (compensating for cross-script BPE fertility!).
     std::vector<size_t> fact_indices;
     for (size_t i = 0; i < files_.size(); ++i) {
         if (files_[i].is_fact_shard && !files_[i].index_entries.empty()) fact_indices.push_back(i);
@@ -1668,25 +1679,35 @@ size_t PretrainDataset::select_clkt_file_by_deficit() {
     if (!fact_indices.empty() && clkt_fact_weight_override_ > 0.0f) {
         std::lock_guard<std::mutex> qlock(clkt_quota_mtx_);
         std::vector<size_t> eligible_facts;
+        std::vector<double> shard_avg_del;
         for (size_t fi : fact_indices) {
-            if (clkt_fact_max_repeats_ == 0) {
-                eligible_facts.push_back(fi);
-                continue;
-            }
+            bool any_elig = false;
+            double sum_del = 0.0;
             for (const auto& e : files_[fi].index_entries) {
-                const std::string& fk = !e.fact_id.empty() ? e.fact_id : e.record_id;
-                if (clkt_fact_delivered_[fk] < clkt_fact_max_repeats_) {
-                    eligible_facts.push_back(fi);
-                    break;
+                const std::string& rk = !e.record_id.empty() ? e.record_id : e.fact_id;
+                uint32_t d = clkt_fact_delivered_[rk];
+                sum_del += (double)d;
+                if (clkt_fact_max_repeats_ == 0 || d < clkt_fact_max_repeats_) {
+                    any_elig = true;
                 }
+            }
+            if (any_elig) {
+                eligible_facts.push_back(fi);
+                shard_avg_del.push_back(sum_del / (double)std::max<size_t>(1, files_[fi].index_entries.size()));
             }
         }
         if (!eligible_facts.empty()) {
             fact_credit_ += (double)clkt_fact_weight_override_;
             if (fact_credit_ >= 1.0) {
                 fact_credit_ -= 1.0;
-                size_t pick = (size_t)(fact_rng_() % eligible_facts.size());
-                return eligible_facts[pick];
+                double min_avg = shard_avg_del[0];
+                for (double v : shard_avg_del) if (v < min_avg) min_avg = v;
+                std::vector<size_t> best_cands;
+                for (size_t k = 0; k < eligible_facts.size(); ++k) {
+                    if (shard_avg_del[k] <= min_avg + 1e-6) best_cands.push_back(eligible_facts[k]);
+                }
+                size_t pick = (size_t)(fact_rng_() % best_cands.size());
+                return best_cands[pick];
             }
         }
     }
@@ -1821,8 +1842,8 @@ std::shared_ptr<Shard> PretrainDataset::load_shard() {
                 for (size_t probe = 0; probe < n_entries; ++probe) {
                     size_t cand_i = (size_t)((fact_cursor_ + probe) % n_entries);
                     const auto& cand = cf.index_entries[cand_i];
-                    const std::string& fk = !cand.fact_id.empty() ? cand.fact_id : cand.record_id;
-                    uint32_t d = clkt_fact_delivered_[fk];
+                    const std::string& rk = !cand.record_id.empty() ? cand.record_id : cand.fact_id;
+                    uint32_t d = clkt_fact_delivered_[rk];
                     if (clkt_fact_max_repeats_ > 0 && d >= clkt_fact_max_repeats_) continue;
                     if (d < min_del) { min_del = d; chosen_idx = cand_i; if (d == 0) break; }
                 }
@@ -1865,7 +1886,8 @@ std::shared_ptr<Shard> PretrainDataset::load_shard() {
             }
             if (fit == PairFit::Added) {
                 std::lock_guard<std::mutex> qlock(clkt_quota_mtx_);
-                clkt_fact_delivered_[span_tpl.fact_id]++;
+                const std::string& rk = !span_tpl.record_id.empty() ? span_tpl.record_id : span_tpl.fact_id;
+                clkt_fact_delivered_[rk]++;
                 clkt_bucket_progress_["facts"].delivered_tokens += ids.size();
             }
             while (packer.has_sequence() && shard->n_samples < target_samples) {

@@ -667,41 +667,48 @@ int main(int argc, char** argv) {
                 std::cout << std::flush;
                 continue;
             }
-            // Prefill prompt KV-cache ONCE
-            model.reset_kv_cache();
-            std::vector<float> prompt_logits;
-            for (size_t i = 0; i < prompt_ids.size(); ++i) {
-                model.forward_one_token(prompt_logits, (int)prompt_ids[i], (int)i);
-            }
-            bool kv_dirty = false;
-            std::vector<float> step_logits;
+            // Pre-encode all candidates and find their shared common prefix so all K candidates
+            // condition on the EXACT same prefix tokens (zero BPE seam bias, zero kv_dirty fallback!).
+            std::vector<std::vector<uint32_t>> cand_full_ids;
+            cand_full_ids.reserve(fields.size() - 1);
+            size_t common_p = prompt_ids.size();
             for (size_t c = 1; c < fields.size(); ++c) {
-                auto full_ids = build_prompt_ids(prompt_s + fields[c], true);
+                auto fids = build_prompt_ids(prompt_s + fields[c], true);
                 size_t cp = 0;
-                while (cp < prompt_ids.size() && cp < full_ids.size() && prompt_ids[cp] == full_ids[cp]) ++cp;
+                while (cp < common_p && cp < fids.size() && prompt_ids[cp] == fids[cp]) ++cp;
+                common_p = cp;
+                cand_full_ids.push_back(std::move(fids));
+            }
+            if (common_p == 0) {
+                for (size_t c = 1; c < fields.size(); ++c) {
+                    if (c > 1) std::cout << "\t";
+                    std::cout << "-1e9";
+                }
+                std::cout << "\n";
+                if (g_eot_marker) std::cout << "<<<EOT>>>\n";
+                std::cout << std::flush;
+                continue;
+            }
+            // Prefill shared prompt KV-cache [0 .. common_p - 1] ONCE
+            model.reset_kv_cache();
+            std::vector<float> base_logits;
+            for (size_t i = 0; i < common_p; ++i) {
+                model.forward_one_token(base_logits, (int)prompt_ids[i], (int)i);
+            }
+            std::vector<float> step_logits;
+            for (size_t ci = 0; ci < cand_full_ids.size(); ++ci) {
+                const auto& full_ids = cand_full_ids[ci];
                 double lp = -1e9;
-                if (full_ids.size() > cp && (int)full_ids.size() < max_ctx) {
-                    if (cp == prompt_ids.size() && !kv_dirty) {
-                        // Fast path: reuse intact prompt KV cache [0..P-1] & prompt_logits
-                        lp = log_prob_of(prompt_logits, full_ids[cp]);
-                        int kv_pos = (int)cp;
-                        for (size_t t = cp; t + 1 < full_ids.size(); ++t) {
-                            model.forward_one_token(step_logits, (int)full_ids[t], kv_pos++);
-                            lp += log_prob_of(step_logits, full_ids[t + 1]);
-                        }
-                    } else {
-                        // Rare BPE boundary merge across prompt/candidate seam: clean rescore
-                        model.reset_kv_cache();
-                        kv_dirty = true;
-                        lp = 0.0;
-                        int kv_pos = 0;
-                        for (size_t t = 0; t + 1 < full_ids.size(); ++t) {
-                            model.forward_one_token(step_logits, (int)full_ids[t], kv_pos++);
-                            if (t + 1 >= cp) lp += log_prob_of(step_logits, full_ids[t + 1]);
-                        }
+                if (full_ids.size() > common_p && (int)full_ids.size() < max_ctx) {
+                    // Reuse intact shared KV cache [0..common_p-1] & base_logits for every candidate
+                    lp = log_prob_of(base_logits, full_ids[common_p]);
+                    int kv_pos = (int)common_p;
+                    for (size_t t = common_p; t + 1 < full_ids.size(); ++t) {
+                        model.forward_one_token(step_logits, (int)full_ids[t], kv_pos++);
+                        lp += log_prob_of(step_logits, full_ids[t + 1]);
                     }
                 }
-                if (c > 1) std::cout << "\t";
+                if (ci > 0) std::cout << "\t";
                 std::cout << std::fixed << std::setprecision(6) << lp;
             }
             std::cout << "\n";

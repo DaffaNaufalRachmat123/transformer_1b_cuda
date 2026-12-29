@@ -391,7 +391,7 @@ def extract_local_prose(clean_root: Path, sixtier_root: Path, out_dir: Path, mb_
                         if DOC_SEP in line:
                             doc = "".join(buf).strip()
                             buf.clear()
-                            if len(doc) >= 120:
+                            if len(doc) >= 120 and "<|translate|>" not in doc:
                                 if not doc.startswith("<|lang_"):
                                     doc = f"{CANONICAL_LANG_TAGS[lg]}\n{doc}"
                                 out_s = doc + "\n" + DOC_SEP + "\n"
@@ -418,17 +418,21 @@ def load_local_30dir_pairs_v2(
     by_dir: dict[tuple[str, str], list[tuple[str, str, str, str, str, str]]] = defaultdict(list)
 
     # 1. Benign real-world encyclopedic 6-way relation pairs (30/30 dirs, ZERO holdout entities/numbers!)
+    # Direction-scoped group_id so max_group_repeats never blocks 26/30 directions per epoch!
+    # Emit BOTH marked `parallel` (<|translate|>) AND unmarked `code_switch` bilingual juxtaposition
+    # (in Arm A these exact s_raw & t_raw are split into separate monolingual documents -> 100% unconfounded!).
     for item in _BENIGN_REALWORLD_6WAY:
         gid = item["gid"]
         texts = item["texts"]
         for sl, tl in ALL_30_DIRECTIONS:
-            by_dir[(sl, tl)].append((gid, "parallel", sl, tl, texts[sl], texts[tl]))
+            by_dir[(sl, tl)].append((f"{gid}:{sl}->{tl}", "parallel", sl, tl, texts[sl], texts[tl]))
+            by_dir[(sl, tl)].append((f"{gid}:cs:{sl}->{tl}", "code_switch", sl, tl, texts[sl], texts[tl]))
 
     # 2. Phrase-level relation lexicon anchors (PreAlign / SynCS, 0 holdout facts!)
     for lidx, lex in enumerate(_RELATION_LEXICON_6WAY):
         gid = f"rw:lex_{lidx:02d}"
         for sl, tl in ALL_30_DIRECTIONS:
-            by_dir[(sl, tl)].append((gid, "anchor", sl, tl, lex[sl], lex[tl]))
+            by_dir[(sl, tl)].append((f"{gid}:{sl}->{tl}", "anchor", sl, tl, lex[sl], lex[tl]))
 
     # 3. 6-way Wikipedia QID comparable articles from Disk D:
     wq = bridges_dir / "wiki_qid_comparable_6lang.txt"
@@ -443,7 +447,7 @@ def load_local_30dir_pairs_v2(
             for seg in segs:
                 m = re.match(r"\s*<\|lang_(\w+)\|>\s*(.*)", seg.strip(), flags=re.S)
                 if m and m.group(1) in LANGS:
-                    t = m.group(2).strip()[:1200]
+                    t = re.sub(r"<\|[^|>]+\|>", "", m.group(2)).strip()[:1200]
                     if len(t) >= 40:
                         texts[m.group(1)] = t
             if len(texts) >= 2:
@@ -451,7 +455,7 @@ def load_local_30dir_pairs_v2(
                 for sl in texts:
                     for tl in texts:
                         if sl != tl:
-                            by_dir[(sl, tl)].append((gid, "wiki_comparable", sl, tl, texts[sl], texts[tl]))
+                            by_dir[(sl, tl)].append((f"{gid}:{sl}->{tl}", "wiki_comparable", sl, tl, texts[sl], texts[tl]))
 
     # 4. Repo 6-way parallel fixture
     fx = ROOT / "eval_data/clkt/fixtures/pilot_30dir_pairs.jsonl"
@@ -468,53 +472,47 @@ def load_local_30dir_pairs_v2(
                     if sl != tl and sl in LANGS and tl in LANGS:
                         by_dir[(sl, tl)].append((gid, task, sl, tl, texts[sl], texts[tl]))
 
-    # 5. Local 6-tier parallel files
-    if sixtier_mixed.is_dir():
+    # 5. Local 6-tier parallel files (split cleanly on EVERY <|translate|> so no residual tag ever leaks!)
+    def _extract_translate_blocks(raw_text: str, prefix_id: str) -> None:
         pidx = 0
+        for blk in re.split(r"<\|endoftext\|>", raw_text):
+            if "<|translate|>" not in blk:
+                continue
+            segs = re.split(r"<\|translate\|>", blk)
+            parsed: list[tuple[str, str]] = []
+            for seg in segs:
+                seg_s = seg.strip()
+                if not seg_s:
+                    continue
+                m_tag = re.match(r"^(?:<\|lang_(\w+)\|>|\[(ZH|AR)\])\s*(.*)", seg_s, flags=re.S)
+                if m_tag:
+                    lg = (m_tag.group(1) or m_tag.group(2) or "").lower()
+                    body = m_tag.group(3).strip()
+                else:
+                    body = seg_s
+                    lg = _detect_lang(body)
+                # Strip any stray special tags or multi-paragraph tail
+                body = re.sub(r"<\|[^|>]+\|>", "", body).strip()[:900]
+                if lg in LANGS and len(body) >= 20:
+                    parsed.append((lg, body))
+            if len(parsed) >= 2:
+                sl, s_txt = parsed[0]
+                for tl, t_txt in parsed[1:]:
+                    if sl != tl:
+                        gid = f"{prefix_id}:{pidx:06d}"
+                        pidx += 1
+                        by_dir[(sl, tl)].append((gid, "parallel", sl, tl, s_txt, t_txt))
+                        by_dir[(tl, sl)].append((gid + ":rev", "parallel", tl, sl, t_txt, s_txt))
+
+    if sixtier_mixed.is_dir():
         for fp in sorted(sixtier_mixed.glob("mixed_parallel_*.txt")):
-            txt = fp.read_text(encoding="utf-8", errors="replace")
-            for blk in re.split(r"\n\s*\n|<\|endoftext\|>", txt):
-                m = re.search(r"<\|translate\|><\|lang_(\w+)\|>", blk)
-                if not m:
-                    continue
-                tl = m.group(1)
-                if tl not in LANGS:
-                    continue
-                s_txt = re.sub(r"^<\|lang_\w+\|>\s*", "", blk[: m.start()].strip()).strip()[:900]
-                t_txt = blk[m.end() :].strip()[:900]
-                if len(s_txt) < 20 or len(t_txt) < 20:
-                    continue
-                sl = _detect_lang(s_txt)
-                if sl == tl:
-                    continue
-                gid = f"local_6tier:{pidx:06d}"
-                pidx += 1
-                by_dir[(sl, tl)].append((gid, "parallel", sl, tl, s_txt, t_txt))
-                by_dir[(tl, sl)].append((gid + ":rev", "parallel", tl, sl, t_txt, s_txt))
+            _extract_translate_blocks(fp.read_text(encoding="utf-8", errors="replace"), f"local_6tier_{fp.stem}")
 
     # 6. Local mixed_clean_pilot.txt (first 8MB)
     if clean_mixed.is_file():
         with clean_mixed.open("r", encoding="utf-8", errors="replace") as fh:
             chunk = fh.read(8_000_000)
-        pidx = 0
-        for blk in re.split(r"\n\s*\n|<\|endoftext\|>", chunk):
-            m = re.search(r"<\|translate\|><\|lang_(\w+)\|>", blk)
-            if not m:
-                continue
-            tl = m.group(1)
-            if tl not in LANGS:
-                continue
-            s_txt = re.sub(r"^<\|lang_\w+\|>\s*", "", blk[: m.start()].strip()).strip()[:900]
-            t_txt = blk[m.end() :].strip()[:900]
-            if len(s_txt) < 20 or len(t_txt) < 20:
-                continue
-            sl = _detect_lang(s_txt)
-            if sl == tl:
-                continue
-            gid = f"local_clean:{pidx:06d}"
-            pidx += 1
-            by_dir[(sl, tl)].append((gid, "parallel", sl, tl, s_txt, t_txt))
-            by_dir[(tl, sl)].append((gid + ":rev", "parallel", tl, sl, t_txt, s_txt))
+        _extract_translate_blocks(chunk, "local_clean")
 
     # Balance across all 30 directions (always include all benign rw:* relation anchors + sampled Disk D: pairs)
     rng = random.Random(seed)
@@ -575,16 +573,23 @@ def materialize_arm_v2(
             shutil.copy2(src_f, dst_b / src_f.name)
 
     # Stream 1: Locked multi-paraphrase source_only fact shards (100% IDENTICAL across Arm A & Arm C!)
+    # Interleave by paraphrase index (all facts para 0, then all facts para 1, ..., para 5) for clean sweeps!
     by_lang_exp: dict[str, list[dict[str, Any]]] = {lg: [] for lg in LANGS}
     for e in exposures:
         by_lang_exp[e["src_lang"]].append(e)
     fact_shards = []
     for lg in LANGS:
         frecs = []
-        for e in by_lang_exp[lg]:
-            stmt_list = e.get("statements") if isinstance(e.get("statements"), list) and e.get("statements") else [e["statement"]]
-            for pidx, stmt in enumerate(stmt_list):
-                s = str(stmt)
+        max_p = max(
+            (len(e["statements"]) if isinstance(e.get("statements"), list) and e.get("statements") else 1)
+            for e in by_lang_exp[lg]
+        )
+        for pidx in range(max_p):
+            for e in by_lang_exp[lg]:
+                stmt_list = e.get("statements") if isinstance(e.get("statements"), list) and e.get("statements") else [e["statement"]]
+                if pidx >= len(stmt_list):
+                    continue
+                s = str(stmt_list[pidx])
                 chash = stable_sha256(s)
                 frecs.append({
                     "record_id": make_record_id(e["group_id"], "source_only", lg, None, chash, variant=f"fact:{pidx}"),
@@ -615,6 +620,7 @@ def materialize_arm_v2(
         per_pass_ov = 0
         with out_txt.open("w", encoding="utf-8", newline="\n") as fh:
             for gid, task, sl, tl, s_raw, t_raw in pairs:
+                assert "<|translate|>" not in s_raw and "<|translate|>" not in t_raw, f"Residual <|translate|> in {gid}"
                 s_txt = f"{CANONICAL_LANG_TAGS[sl]}\n{s_raw}"
                 t_txt = f"{CANONICAL_LANG_TAGS[tl]}\n{t_raw}"
                 fh.write(s_txt + "\n" + DOC_SEP + "\n")
@@ -669,6 +675,14 @@ def materialize_arm_v2(
     eff_tokens = int(arm_tokens) + bos_eos_comp
     cfg_copy = dict(base_cfg)
     cfg_copy["arch_config"] = arch_config
+    # Match alignment_subquotas_ratio strictly to populated bridge tasks so tiny pools are never oversampled 30x!
+    cfg_copy["alignment_subquotas_ratio"] = {
+        "parallel": 60,
+        "code_switch": 20,
+        "anchor": 10,
+        "wiki_comparable": 5,
+        "comparable": 5,
+    }
     manifest = compile_plan(
         cfg_copy,
         alignment_pct=alignment_pct,
@@ -717,14 +731,14 @@ def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--work_root", default="data/clkt_proof_v2")
     ap.add_argument("--mb_per_lang", type=float, default=12.0)
-    ap.add_argument("--per_dir_cap", type=int, default=110)
+    ap.add_argument("--per_dir_cap", type=int, default=135)
     ap.add_argument("--n_exposed", type=int, default=360)
     ap.add_argument("--n_unseen", type=int, default=60)
     ap.add_argument("--n_paraphrases", type=int, default=6)
     ap.add_argument("--arm_tokens", type=int, default=90_000_000)
     ap.add_argument("--alignment_pct", type=int, default=10)
-    ap.add_argument("--fact_budget_pct", type=float, default=5.0)
-    ap.add_argument("--fact_max_repeats", type=int, default=24)
+    ap.add_argument("--fact_budget_pct", type=float, default=1.8)
+    ap.add_argument("--fact_max_repeats", type=int, default=0)
     ap.add_argument("--arch_config", default="config_proxy_160m.json")
     ap.add_argument("--out_tar", default="")
     args = ap.parse_args()

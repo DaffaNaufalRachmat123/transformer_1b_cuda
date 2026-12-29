@@ -688,44 +688,65 @@ def summarize_mc_scores(
         t_cond = [r for r in t_tgt if r["fact_id"] in t_known]
         by_track[tr] = {"src": _agg(t_src), "tgt_all": _agg(t_tgt), "tgt_cond_on_src_known": _agg(t_cond)}
 
+    by_src_lang: dict[str, Any] = {}
+    for sl in LANGS:
+        ls_src = [r for r in src_rows if r.get("src_lang") == sl]
+        ls_tgt = [r for r in tgt_rows if r.get("src_lang") == sl]
+        ls_known = {r["fact_id"] for r in ls_src if r.get("mc_correct")}
+        ls_cond = [r for r in ls_tgt if r["fact_id"] in ls_known]
+        by_src_lang[sl] = {"src": _agg(ls_src), "tgt_all": _agg(ls_tgt), "tgt_cond_on_src_known": _agg(ls_cond)}
+
+    matrix_30: list[dict[str, Any]] = []
+    for a, b in permutations(LANGS, 2):
+        sub = [r for r in tgt_rows if r.get("src_lang") == a and r.get("tgt_lang") == b]
+        st = _agg(sub)
+        matrix_30.append({"src": a, "tgt": b, **st})
+
+    def _paired_stats(pair_list: list[tuple[dict[str, Any], dict[str, Any]]]) -> Optional[dict[str, Any]]:
+        if not pair_list:
+            return None
+        d_mc = [((1.0 if c["mc_correct"] else 0.0) - (1.0 if b["mc_correct"] else 0.0)) for b, c in pair_list]
+        d_nll = [(float(c["true_nll"]) - float(b["true_nll"])) for b, c in pair_list]  # negative = better!
+        d_prob = [(float(c["true_prob"]) - float(b["true_prob"])) for b, c in pair_list]
+        by_fid: dict[str, list[tuple[float, float, float]]] = defaultdict(list)
+        for (b, c), dm, dn, dp in zip(pair_list, d_mc, d_nll, d_prob):
+            by_fid[c["fact_id"]].append((dm, dn, dp))
+        fkeys = sorted(by_fid.keys())
+        rng = random.Random(seed)
+        b_dm, b_dn = [], []
+        for _ in range(n_boot):
+            sm = sn = cnt = 0.0
+            for _ in range(len(fkeys)):
+                for dm, dn, _ in by_fid[rng.choice(fkeys)]:
+                    sm += dm; sn += dn; cnt += 1.0
+            if cnt > 0:
+                b_dm.append(sm / cnt)
+                b_dn.append(sn / cnt)
+        b_dm.sort(); b_dn.sort()
+        lo, hi = int(0.025 * (len(b_dm) - 1)), int(0.975 * (len(b_dm) - 1))
+        return {
+            "paired_tgt_queries": len(pair_list),
+            "delta_mc_acc": round(sum(d_mc) / len(d_mc), 4),
+            "delta_mc_acc_ci95": [round(b_dm[lo], 4), round(b_dm[hi], 4)] if b_dm else None,
+            "delta_target_nll": round(sum(d_nll) / len(d_nll), 4),
+            "delta_target_nll_ci95": [round(b_dn[lo], 4), round(b_dn[hi], 4)] if b_dn else None,
+            "delta_true_prob": round(sum(d_prob) / len(d_prob), 4),
+        }
+
     paired = None
+    paired_by_track: dict[str, Any] = {}
     if baseline_rows is not None:
-        bmap = {(r["fact_id"], r["tgt_lang"]): r for r in baseline_rows if r.get("status") == "ok"}
-        cmap = {(r["fact_id"], r["tgt_lang"]): r for r in score_rows if r.get("status") == "ok"}
+        bmap = {(r["fact_id"], r["tgt_lang"]): r for r in baseline_rows if r.get("status") == "ok" and r.get("true_nll") is not None}
+        cmap = {(r["fact_id"], r["tgt_lang"]): r for r in score_rows if r.get("status") == "ok" and r.get("true_nll") is not None}
         common_tgt = [
             (bmap[k], cmap[k])
             for k in sorted(set(bmap) & set(cmap))
             if cmap[k].get("src_lang") and cmap[k]["tgt_lang"] != cmap[k]["src_lang"]
         ]
-        if common_tgt:
-            d_mc = [((1.0 if c["mc_correct"] else 0.0) - (1.0 if b["mc_correct"] else 0.0)) for b, c in common_tgt]
-            d_nll = [(float(c["true_nll"]) - float(b["true_nll"])) for b, c in common_tgt]  # negative = better!
-            d_prob = [(float(c["true_prob"]) - float(b["true_prob"])) for b, c in common_tgt]
-            # Cluster bootstrap by fact_id for 95% CI on delta_mc & delta_nll
-            by_fid: dict[str, list[tuple[float, float, float]]] = defaultdict(list)
-            for (b, c), dm, dn, dp in zip(common_tgt, d_mc, d_nll, d_prob):
-                by_fid[c["fact_id"]].append((dm, dn, dp))
-            fkeys = sorted(by_fid.keys())
-            rng = random.Random(seed)
-            b_dm, b_dn = [], []
-            for _ in range(n_boot):
-                sm = sn = cnt = 0.0
-                for _ in range(len(fkeys)):
-                    for dm, dn, _ in by_fid[rng.choice(fkeys)]:
-                        sm += dm; sn += dn; cnt += 1.0
-                if cnt > 0:
-                    b_dm.append(sm / cnt)
-                    b_dn.append(sn / cnt)
-            b_dm.sort(); b_dn.sort()
-            lo, hi = int(0.025 * (len(b_dm) - 1)), int(0.975 * (len(b_dm) - 1))
-            paired = {
-                "paired_tgt_queries": len(common_tgt),
-                "delta_mc_acc": round(sum(d_mc) / len(d_mc), 4),
-                "delta_mc_acc_ci95": [round(b_dm[lo], 4), round(b_dm[hi], 4)] if b_dm else None,
-                "delta_target_nll": round(sum(d_nll) / len(d_nll), 4),
-                "delta_target_nll_ci95": [round(b_dn[lo], 4), round(b_dn[hi], 4)] if b_dn else None,
-                "delta_true_prob": round(sum(d_prob) / len(d_prob), 4),
-            }
+        paired = _paired_stats(common_tgt)
+        for tr in sorted({str(c.get("track", "default")) for _, c in common_tgt}):
+            sub_pairs = [(b, c) for b, c in common_tgt if str(c.get("track", "default")) == tr]
+            paired_by_track[tr] = _paired_stats(sub_pairs)
 
     return {
         "src": _agg(src_rows),
@@ -734,7 +755,10 @@ def summarize_mc_scores(
         "tgt_cond_on_src_known": _agg(cond_tgt),
         "unseen": _agg(unseen_rows),
         "by_track": by_track,
+        "by_src_lang": by_src_lang,
         "paired_vs_baseline": paired,
+        "paired_by_track": paired_by_track if baseline_rows is not None else None,
+        "matrix_30": matrix_30,
     }
 
 
@@ -864,6 +888,7 @@ def run_probe(
                 "fact_id": fid,
                 "group_id": probe.get("group_id", fid),
                 "domain": probe.get("domain", "general"),
+                "track": probe.get("track", "default"),
                 "split": probe.get("split", "dev"),
                 "src_lang": probe.get("src_lang"),
                 "tgt_lang": lg,
@@ -896,6 +921,7 @@ def collapse_predictions_to_fact_rows(predictions: list[dict[str, Any]]) -> list
                 "fact_id": fid,
                 "group_id": p.get("group_id", fid),
                 "domain": p.get("domain", "general"),
+                "track": p.get("track", "default"),
                 "split": p.get("split", "dev"),
                 "src_lang": p.get("src_lang"),
                 "correct": {lg: False for lg in LANGS},
@@ -1141,11 +1167,14 @@ def write_report(
     summary = summarize_matrix(mat)
     boot = bootstrap_by_group(fact_rows, n_boot=n_boot)
 
-    # Per-domain breakdown
+    # Per-domain and per-track breakdown
     by_dom: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    by_track_rows: dict[str, list[dict[str, Any]]] = defaultdict(list)
     for r in fact_rows:
         by_dom[str(r.get("domain", "general"))].append(r)
+        by_track_rows[str(r.get("track", "default"))].append(r)
     domain_summaries = {dom: summarize_matrix(transfer_matrix(drows)) for dom, drows in sorted(by_dom.items())}
+    track_summaries = {tr: summarize_matrix(transfer_matrix(trows)) for tr, trows in sorted(by_track_rows.items())}
 
     # Negative control (unseen)
     unseen_summary = None
@@ -1216,6 +1245,7 @@ def write_report(
         "overall": summary,
         "bootstrap": boot,
         "by_domain": domain_summaries,
+        "by_track": track_summaries,
         "unseen_control": unseen_summary,
         "paired_vs_baseline": paired_vs_baseline,
         "matrix": mat,

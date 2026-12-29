@@ -139,7 +139,8 @@ inline float lang_sample_weight(Language l, int phase = 0,
         }
     }
     if (has_indonesian && has_korean && has_chinese && has_arabic) {
-        // Equal-semantic-capacity 6-language prose weights (proportional to vocab_10 fertility)
+        // Equal-semantic-capacity 6-language prose weights (proportional to vocab_10 fertility).
+        // Mixed defaults to 0.0 (preserving legacy 6-lang prose runs) unless TW_W_MIXED is explicitly set.
         switch (l) {
             case Language::English:    return 0.133f;
             case Language::Indonesian: return 0.135f;
@@ -147,6 +148,7 @@ inline float lang_sample_weight(Language l, int phase = 0,
             case Language::Japanese:   return 0.168f;
             case Language::Korean:     return 0.176f;
             case Language::Arabic:     return 0.232f;
+            case Language::Mixed:      return env_or("TW_W_MIXED", 0.000f);
             default:                   return 0.000f;
         }
     }

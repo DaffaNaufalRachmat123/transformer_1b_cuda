@@ -13,11 +13,13 @@
 
 #include <cassert>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 namespace fs = std::filesystem;
@@ -482,11 +484,128 @@ static void test_bug14_15_16_19_22_loader_invariants() {
     printf("[PASS] test_bug14_15_16_19_22_loader_invariants\n");
 }
 
+static void test_v2_multiparaphrase_and_warmstart_mixed() {
+    fs::path tmp = fs::temp_directory_path() / "clkt_v2_audit_test_dir";
+    fs::remove_all(tmp);
+    for (const char* b : {"english", "japanese", "indonesian", "korean", "chinese", "arabic"}) {
+        fs::create_directories(tmp / "corpus" / b);
+        std::ofstream ff(tmp / "corpus" / b / "prose.txt");
+        for (int i = 0; i < 8; ++i) ff << "Clean prose paragraph " << b << " " << i << ".\n<|endoftext|>\n";
+    }
+    fs::create_directories(tmp / "corpus" / "mixed");
+    {
+        std::ofstream mf(tmp / "corpus" / "mixed" / "entity_aliases_only.txt");
+        for (int i = 0; i < 20; ++i) mf << "Kevor-10" << i << " = ケヴオル10" << i << "\n<|endoftext|>\n";
+    }
+    fs::create_directories(tmp / "corpus" / "facts" / "english");
+    fs::create_directories(tmp / "indexes");
+
+    auto mock_tok = [](const std::string& text, std::vector<uint32_t>& out) {
+        out.clear();
+        if (text.empty()) return;
+        out.push_back(kBOS);
+        size_t n = std::max<size_t>(4, text.size() / 4);
+        for (size_t i = 0; i < n; ++i) out.push_back(100u + (uint32_t)(i % 500));
+        out.push_back(kEOS);
+    };
+
+    // 1) Verify TW_W_MIXED works in 6-language prose Warm-Start (without code/ or math/)
+    {
+#ifdef _WIN32
+        _putenv_s("TW_W_MIXED", "1.0");
+#else
+        setenv("TW_W_MIXED", "1.0", 1);
+#endif
+        PretrainDatasetConfig cfg;
+        cfg.corpus_root = (tmp / "corpus").generic_string();
+        cfg.seq_len = 256; cfg.batch_size = 2; cfg.shard_tokens = 256; cfg.prefetch_shards = 4;
+        cfg.curriculum = {{256, 10000, "p0"}};
+        PretrainDataset ds(cfg);
+        ds.set_tokenize_fn(mock_tok);
+        assert(ds.init());
+        std::vector<uint32_t> batch(2 * 256);
+        for (int s = 0; s < 30; ++s) assert(ds.next_batch(batch.data(), 2));
+        assert(ds.delivered(Language::Mixed) > 0);
+        ds.interrupt();
+#ifdef _WIN32
+        _putenv_s("TW_W_MIXED", "");
+#else
+        unsetenv("TW_W_MIXED");
+#endif
+    }
+
+    // 2) Verify multi-paraphrase fact shard delivers ALL 6 paraphrases across multiple shards (NOT only para 0!)
+    {
+        fs::path ftxt = tmp / "corpus" / "facts" / "english" / "source.txt";
+        fs::path fidx = tmp / "indexes" / "fact_shard_en.idx.jsonl";
+        std::ofstream tf(ftxt, std::ios::binary);
+        std::ofstream xf(fidx);
+        uint64_t off = 0;
+        const std::string sep = "\n<|endoftext|>\n";
+        for (int f = 1; f <= 2; ++f) {
+            for (int p = 0; p < 6; ++p) {
+                std::string doc = "Fact " + std::to_string(f) + " paraphrase variant " + std::to_string(p) + " archival record value 2345.";
+                tf << doc << sep;
+                xf << "{\"record_id\":\"rec:f" << f << "_p" << p << "\",\"group_id\":\"ent:f" << f
+                   << "\",\"fact_id\":\"cf-000" << f << "\",\"domain\":\"science\",\"task\":\"source_only\","
+                   << "\"src_lang\":\"en\",\"tgt_lang\":\"\",\"byte_offset\":" << off
+                   << ",\"byte_length\":" << doc.size() << ",\"target_byte_offset\":0,\"token_count\":20,"
+                   << "\"checksum\":\"" << test_sha256(doc) << "\"}\n";
+                off += doc.size() + sep.size();
+            }
+        }
+        tf.close(); xf.close();
+
+        fs::path man = tmp / "manifest_para.json";
+        {
+            std::ofstream mf(man);
+            mf << "{\"mode\":\"pilot\",\"paired_required\":false,\"alignment_pct\":0,\"fact_budget_pct\":25,"
+               << "\"fact_max_repeats\":0,\"total_tokens\":50000,"
+               << "\"fact_shards\":[{\"text_path\":\"" << ftxt.generic_string()
+               << "\",\"index_path\":\"" << fidx.generic_string() << "\"}],\"indexed_shards\":[]}\n";
+        }
+        PretrainDatasetConfig cfg;
+        cfg.corpus_root = (tmp / "corpus").generic_string();
+        cfg.manifest_path = man.generic_string();
+        cfg.seq_len = 128; cfg.batch_size = 2; cfg.shard_tokens = 128; cfg.prefetch_shards = 4;
+        cfg.curriculum = {{128, 50000, "p0"}};
+        PretrainDataset ds(cfg);
+        ds.set_tokenize_fn(mock_tok);
+        assert(ds.init());
+        std::unordered_map<std::string, int> rec_counts;
+        std::vector<uint32_t> batch(2 * 128);
+        ClktBatchMeta meta;
+        for (int s = 0; s < 32; ++s) {
+            assert(ds.next_batch(batch.data(), 2, &meta));
+            for (const auto& spv : meta.sample_spans) {
+                for (const auto& sp : spv) if (!sp.fact_id.empty()) rec_counts[sp.record_id]++;
+            }
+        }
+        ds.interrupt();
+        assert(rec_counts.size() == 12);
+        int cmin = 1000000, cmax = 0;
+        for (int f = 1; f <= 2; ++f) {
+            for (int p = 0; p < 6; ++p) {
+                std::string rk = "rec:f" + std::to_string(f) + "_p" + std::to_string(p);
+                int c = rec_counts[rk];
+                assert(c >= 1);
+                if (c < cmin) cmin = c;
+                if (c > cmax) cmax = c;
+            }
+        }
+        assert(cmax - cmin <= 1);
+    }
+
+    fs::remove_all(tmp);
+    printf("[PASS] test_v2_multiparaphrase_and_warmstart_mixed\n");
+}
+
 int main() {
     test_packer_boundary_3900_plus_300();
     test_packer_exact_4096_4097_and_empty();
     test_indexed_shard_checksum_paired_guard_and_resume();
     test_bug14_15_16_19_22_loader_invariants();
+    test_v2_multiparaphrase_and_warmstart_mixed();
     printf("ALL CLKT PACKER C++ TESTS PASSED!\n");
     return 0;
 }
