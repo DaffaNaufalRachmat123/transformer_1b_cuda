@@ -10,6 +10,8 @@ Dokumen ini melengkapi [5D_PLAN.md](5D_PLAN.md) dan [CROSS_LINGUAL.md](CROSS_LIN
 - **Mekanisme CrossIC-PT:** Kita mengambil **dokumen asli tulisan manusia** yang membahas topik sama antar-bahasa (Wikipedia QID, MDN Web Docs, OWASP/ProGit, WikiMatrix/TED comparable) lalu **menyelang-nyelingkan potongan semantik (`256–512` token)** di dalam satu context window.
 - **Mengapa SWA-Aware Chunking wajib di `config_1b_128k.json`:**
   3 dari 4 layer Transformer memakai Sliding Window Attention (`swa_window = 2048`). Menaruh artikel penuh 3.000 token EN diikuti 3.000 token ID membuat 75% layer tidak bisa saling memperhatikan antar-bahasa. Dengan `render_crossic_pt_chunks()` di `llm_data_pipeline/mixing/crosslingual.py`, jarak antar-chunk lintas bahasa selalu `< 1.024` token (`<= swa_window / 2`), sehingga **100% dari 26 layer** berpartisipasi dalam alignment *shared weights*.
+- **Mengapa tidak menggunakan *Contrastive Loss* / *Alignment Loss* eksplisit di Tahap 4:**
+  Trainer CUDA kita ([transformer/train_cuda.cu](transformer/train_cuda.cu)) sengaja memakai **murni CLM (`Cross-Entropy`) + `z_loss`** pada blok CrossIC-PT. Menambahkan *Contrastive/InfoNCE Loss* memaksa kebutuhan pasangan terjemahan paralel sejajar, memangkas throughput GPU ~40–60%, membengkakkan VRAM, dan rawan merusak kualitas generatif CLM. Penyelarasan representasi dicapai secara implisit namun bersih lewat *shared attention* di dalam jendela SWA-2048.
 - **Mengapa MTP (`D=1`) tidak digabung langsung ke mini-experiment 160M:**
   Sesuai *Gloeckle et al. (ICML 2024)*, Multi-Token Prediction justru sering menurunkan performa pada skala kecil (`<= 300M–1B`) akibat *capacity bottleneck* (pada `config_proxy_160m.json`, ~47% parameter dipakai `vocab=98,304`). MTP diuji terpisah hanya jika skala mencapai `>= 1.37B–3B` (dan dimatikan pada fase `32K–128K` agar tidak membebani LM-head CE VRAM).
 
@@ -34,8 +36,8 @@ Dokumen ini melengkapi [5D_PLAN.md](5D_PLAN.md) dan [CROSS_LINGUAL.md](CROSS_LIN
 ### C. Dimensi 3 — Semua Domain
 | Kelompok Domain | Kebijakan CrossIC-PT |
 | :--- | :--- |
-| **Knowledge (STEM, History, Geography, Humanities, Math)** | **CrossIC-PT Aktif Penuh** (Wikipedia QID + OpenAlex + artikel konsep matematika/LaTeX). |
-| **Code & Cybersec** | **CrossIC-PT Docs Aktif** (MDN, ProGit, OWASP/ASVS, repo code dengan komentar/README multibahasa). |
+| **Knowledge (STEM, Medicine, History, Geography, Humanities, Math)** | **CrossIC-PT Aktif Penuh** (Wikipedia QID lintas 8 domain + OpenAlex + artikel konsep matematika/kedokteran). |
+| **Code & Cybersec** | **CrossIC-PT Docs & QID Aktif** (MDN, ProGit, OWASP/ASVS, Wikipedia QID Cybersec/Cryptography, repo code multibahasa). |
 | **General Web & Fiction** | **Monolingual Bersih (JANGAN dipaksa CrossIC-PT)** — menghindari pasangan topik tidak akurat yang merusak language modeling loss. |
 
 ### D. Dimensi 4 — 6 Fase Context (`4K → 8K → 16K → 32K → 64K → 128K`)

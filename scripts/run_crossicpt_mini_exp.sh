@@ -24,8 +24,27 @@ OUT_DIR="${OUT_DIR:-results/crossic_pt_mini_v1}"
 BATCH_SIZE="${BATCH_SIZE:-8}"
 WARM_TOKENS="${WARM_TOKENS:-180000000}"
 WARM_ALIAS_MIX_W="${WARM_ALIAS_MIX_W:-0.025}"
+INFER_BACKEND="${INFER_BACKEND:-auto}"          # auto | gpu | cpu
+SAVE_SAFETENSORS="${SAVE_SAFETENSORS:-1}"        # 1 = stage final weight-only .safetensors (no optim) for download
+EXPORT_GGUF="${EXPORT_GGUF:-0}"                  # 1 = also convert Arm A1 to BF16 GGUF if gguf-py is installed
+UPLOAD_GDRIVE="${UPLOAD_GDRIVE:-0}"              # 1 = auto-upload exported .safetensors via scripts/upload_gdrive.py
+RUN_PARAPHRASE_EVAL="${RUN_PARAPHRASE_EVAL:-0}"  # 1 = also run Pillar-6 completion_paraphrased generalization eval
 
-EVAL_WORKERS=$(python3 -c '
+RESOLVED_INFER_BACKEND="$INFER_BACKEND"
+if [[ "$RESOLVED_INFER_BACKEND" == "auto" ]]; then
+    if python3 -c "import torch; assert torch.cuda.is_available()" 2>/dev/null; then
+        RESOLVED_INFER_BACKEND="gpu"
+    else
+        RESOLVED_INFER_BACKEND="cpu"
+    fi
+fi
+
+if [[ "$RESOLVED_INFER_BACKEND" == "gpu" ]]; then
+    EVAL_BIN="scripts/infer_gpu.py"
+    EVAL_WORKERS=1
+else
+    EVAL_BIN="./build_infer/infer"
+    EVAL_WORKERS=$(python3 -c '
 import os
 cores = os.cpu_count() or 8
 free_gb = 16
@@ -41,7 +60,8 @@ max_ram_w = max(2, free_gb - 2)
 req = int(os.environ.get("EVAL_WORKERS", "20"))
 print(max(2, min(req, cores, max_ram_w)))
 ')
-echo "[CONFIG-CROSSIC] EVAL_WORKERS=${EVAL_WORKERS} WARM_ALIAS_MIX_W=${WARM_ALIAS_MIX_W} BUDGET_USD=${BUDGET_USD} HOURLY=${HOURLY}"
+fi
+echo "[CONFIG-CROSSIC] INFER_BACKEND=${RESOLVED_INFER_BACKEND} EVAL_BIN=${EVAL_BIN} EVAL_WORKERS=${EVAL_WORKERS} SAVE_SAFETENSORS=${SAVE_SAFETENSORS} WARM_ALIAS_MIX_W=${WARM_ALIAS_MIX_W} BUDGET_USD=${BUDGET_USD} HOURLY=${HOURLY}"
 
 mkdir -p "$OUT_DIR" logs
 T0=$(date +%s)
@@ -92,12 +112,20 @@ TW_W_MIXED="$WARM_ALIAS_MIX_W" ./build/train_pretrain_cuda \
     --max_tokens 2000000 --seed 42 --log_every 5 --save_every 500 \
     --no_upload_on_phase_end --eval_every_tokens 0 --eval_infer_bin /nonexistent 2>&1 | tee "$OUT_DIR/warmstart_probe.log"
 
-echo "=== [CROSSIC STAGE 2b] Live --score_stdin Sanity Check ==="
-printf "The observatory of KEVOR-100 opened in\t 2310\t 2410\t 2510\n" | \
-    OMP_NUM_THREADS=4 ./build_infer/infer \
-        --model "$WARM_CKPT/ckpt_pretrain_final.safetensors" \
-        --config "$ARCH_CFG" --vocab "$VOCAB_DIR" \
-        --score_stdin --eot_marker --ctx 128 | tee "$OUT_DIR/score_stdin_smoke.txt"
+echo "=== [CROSSIC STAGE 2b] Live --score_stdin Sanity Check (${RESOLVED_INFER_BACKEND}) ==="
+if [[ "$RESOLVED_INFER_BACKEND" == "gpu" ]]; then
+    printf "The observatory of KEVOR-100 opened in\t 2310\t 2410\t 2510\n" | \
+        python3 scripts/infer_gpu.py \
+            --model "$WARM_CKPT/ckpt_pretrain_final.safetensors" \
+            --config "$ARCH_CFG" --vocab "$VOCAB_DIR" \
+            --score_stdin --eot_marker --ctx 128 | tee "$OUT_DIR/score_stdin_smoke.txt"
+else
+    printf "The observatory of KEVOR-100 opened in\t 2310\t 2410\t 2510\n" | \
+        OMP_NUM_THREADS=4 ./build_infer/infer \
+            --model "$WARM_CKPT/ckpt_pretrain_final.safetensors" \
+            --config "$ARCH_CFG" --vocab "$VOCAB_DIR" \
+            --score_stdin --eot_marker --ctx 128 | tee "$OUT_DIR/score_stdin_smoke.txt"
+fi
 grep -q "<<<EOT>>>" "$OUT_DIR/score_stdin_smoke.txt" || { echo "[FATAL] --score_stdin smoke test failed!"; exit 1; }
 
 MEASURED_TPS=$(python3 -c "
@@ -115,7 +143,8 @@ echo "[THROUGHPUT-CROSSIC] Measured 160.8M tok/s = ${MEASURED_TPS}" | tee -a "$O
 AUTO_WARM=$(python3 -c "
 tps = max(5000, int('$MEASURED_TPS'))
 total_sec = float('$BUDGET_USD') / max(0.05, float('$HOURLY')) * 3600.0
-arms_and_eval_sec = (180_000_000.0 / tps) + 3200.0
+eval_sec = 400.0 if '$RESOLVED_INFER_BACKEND' == 'gpu' else 3200.0
+arms_and_eval_sec = (180_000_000.0 / tps) + eval_sec
 warm_sec = max(600.0, total_sec - arms_and_eval_sec)
 print(min(int('$WARM_TOKENS'), max(60_000_000, int(warm_sec * tps))))
 ")
@@ -170,7 +199,7 @@ run_arm() {
 run_arm "A0"
 run_arm "A1"
 
-echo "=== [CROSSIC STAGE 4] Fast Dual-Metric Eval (MC10 + NLL + Greedy EM --max_tokens 10, workers=${EVAL_WORKERS}) ==="
+echo "=== [CROSSIC STAGE 4] Fast Dual-Metric Eval (MC10 + NLL + Greedy EM --max_tokens 10, backend=${RESOLVED_INFER_BACKEND}, workers=${EVAL_WORKERS}) ==="
 python3 scripts/eval_crosslingual_transfer.py \
     --checkpoint "$OUT_DIR/ckpt_arm_A0_seed42/ckpt_pretrain_final.safetensors" \
     --probes "$WORK_DATA/eval_v2/dev_probes.jsonl" \
@@ -179,7 +208,7 @@ python3 scripts/eval_crosslingual_transfer.py \
     --max_tokens 10 --allow_below_threshold \
     --persistent_infer --score_mc --workers "$EVAL_WORKERS" --infer_ctx 256 \
     --out "$OUT_DIR/eval_arm_A0_seed42" \
-    --infer_bin ./build_infer/infer --config "$ARCH_CFG" --vocab "$VOCAB_DIR" | tee "$OUT_DIR/eval_A0.log" || true
+    --infer_bin "$EVAL_BIN" --config "$ARCH_CFG" --vocab "$VOCAB_DIR" | tee "$OUT_DIR/eval_A0.log" || true
 
 python3 scripts/eval_crosslingual_transfer.py \
     --checkpoint "$OUT_DIR/ckpt_arm_A1_seed42/ckpt_pretrain_final.safetensors" \
@@ -191,11 +220,24 @@ python3 scripts/eval_crosslingual_transfer.py \
     --max_tokens 10 --allow_below_threshold \
     --persistent_infer --score_mc --workers "$EVAL_WORKERS" --infer_ctx 256 \
     --out "$OUT_DIR/eval_arm_A1_vs_A0_seed42" \
-    --infer_bin ./build_infer/infer --config "$ARCH_CFG" --vocab "$VOCAB_DIR" | tee "$OUT_DIR/eval_A1.log" || true
+    --infer_bin "$EVAL_BIN" --config "$ARCH_CFG" --vocab "$VOCAB_DIR" | tee "$OUT_DIR/eval_A1.log" || true
+
+if [[ "$RUN_PARAPHRASE_EVAL" == "1" ]]; then
+    echo "=== [CROSSIC STAGE 4b] Paraphrase Generalization Eval (completion_paraphrased) ==="
+    python3 scripts/eval_crosslingual_transfer.py \
+        --checkpoint "$OUT_DIR/ckpt_arm_A1_seed42/ckpt_pretrain_final.safetensors" \
+        --probes "$WORK_DATA/eval_v2/dev_probes.jsonl" \
+        --unseen "$WORK_DATA/eval_v2/unseen.jsonl" \
+        --prompt_mode completion_paraphrased \
+        --max_tokens 10 --allow_below_threshold \
+        --persistent_infer --score_mc --workers "$EVAL_WORKERS" --infer_ctx 256 \
+        --out "$OUT_DIR/eval_arm_A1_paraphrased_seed42" \
+        --infer_bin "$EVAL_BIN" --config "$ARCH_CFG" --vocab "$VOCAB_DIR" | tee "$OUT_DIR/eval_A1_paraphrased.log" || true
+fi
 
 log_budget "stage4_eval_done"
 
-echo "=== [CROSSIC STAGE 5] Packaging Proof Bundle ==="
+echo "=== [CROSSIC STAGE 5] Packaging Proof Bundle & Optional Model Export ==="
 tar -czf "$OUT_DIR/crossic_pt_bundle_v1.tar.gz" \
     "$OUT_DIR"/*.log "$OUT_DIR"/*.txt \
     "$OUT_DIR/eval_arm_A0_seed42" "$OUT_DIR/eval_arm_A1_vs_A0_seed42" \
@@ -207,6 +249,29 @@ tar -czf "$OUT_DIR/crossic_pt_bundle_v1.tar.gz" \
     "$WORK_DATA/arm_A1_seed42/leakage_audit.json" \
     "$WORK_DATA/arm_A0_seed42/manifest.json" \
     "$WORK_DATA/arm_A1_seed42/manifest.json" 2>/dev/null || true
+
+if [[ "$SAVE_SAFETENSORS" == "1" ]]; then
+    EXPORT_DIR="$OUT_DIR/export_models"
+    mkdir -p "$EXPORT_DIR"
+    cp -f "$ARCH_CFG" "$EXPORT_DIR/config.json"
+    for arm_code in A0 A1; do
+        src_st="$OUT_DIR/ckpt_arm_${arm_code}_seed42/ckpt_pretrain_final.safetensors"
+        if [[ -f "$src_st" ]]; then
+            cp -f "$src_st" "$EXPORT_DIR/arm_${arm_code}_final.safetensors"
+        fi
+    done
+    if [[ "$EXPORT_GGUF" == "1" && -f "$EXPORT_DIR/arm_A1_final.safetensors" ]]; then
+        python3 scripts/convert_to_gguf.py \
+            --model "$EXPORT_DIR/arm_A1_final.safetensors" \
+            --config "$ARCH_CFG" --vocab "$VOCAB_DIR" \
+            --outtype bf16 --outfile "$EXPORT_DIR/arm_A1_final-bf16.gguf" || true
+    fi
+    (cd "$EXPORT_DIR" && sha256sum *.safetensors *.gguf config.json 2>/dev/null > sha256sums.txt || true)
+    ls -lh "$EXPORT_DIR"
+    if [[ "$UPLOAD_GDRIVE" == "1" && -f "scripts/upload_gdrive.py" && -f "$EXPORT_DIR/arm_A1_final.safetensors" ]]; then
+        python3 scripts/upload_gdrive.py --file "$EXPORT_DIR/arm_A1_final.safetensors" || true
+    fi
+fi
 
 log_budget "stage5_done"
 echo "EXIT_CODE=0" > "$OUT_DIR/DONE.flag"

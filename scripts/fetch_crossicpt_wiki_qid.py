@@ -38,7 +38,11 @@ TARGET_LANGS = ("ja", "id", "ko", "zh", "ar")
 VITAL_L4_PAGES: list[tuple[str, str]] = [
     ("science", "Wikipedia:Vital articles/Level/4/Physical sciences"),
     ("science", "Wikipedia:Vital articles/Level/4/Biological and health sciences"),
+    ("medicine", "Wikipedia:Vital articles/Level/5/Biological and health sciences/Health"),
+    ("medicine", "Outline of medicine"),
     ("technology", "Wikipedia:Vital articles/Level/4/Technology"),
+    ("cybersec", "Outline of computer security"),
+    ("cybersec", "Outline of cryptography"),
     ("math", "Wikipedia:Vital articles/Level/4/Mathematics"),
     ("history", "Wikipedia:Vital articles/Level/4/History"),
     ("geography", "Wikipedia:Vital articles/Level/4/Geography"),
@@ -46,6 +50,35 @@ VITAL_L4_PAGES: list[tuple[str, str]] = [
     ("humanities", "Wikipedia:Vital articles/Level/4/Society and social sciences"),
     ("humanities", "Wikipedia:Vital articles/Level/4/Arts"),
 ]
+
+# Guaranteed high-coverage 6-language seed titles for specialized Stage-3/4 domains
+# (ensures medicine & cybersec always yield rich multilingual QIDs alongside Vital/Outline crawls).
+CURATED_DOMAIN_SEEDS: dict[str, list[str]] = {
+    "medicine": [
+        "Antibiotic", "Vaccine", "Insulin", "Hypertension", "Diabetes", "Asthma",
+        "Tuberculosis", "Malaria", "Influenza", "Pneumonia", "Myocardial infarction",
+        "Stroke", "Cancer", "Immune system", "Hemoglobin", "DNA", "RNA", "Virus",
+        "Bacteria", "Pathogen", "Pharmacology", "Surgery", "Anesthesia", "Electrocardiography",
+        "Magnetic resonance imaging", "Chemotherapy", "Kidney", "Liver", "Heart", "Lung",
+        "Brain", "Neuron", "Red blood cell", "White blood cell", "Platelet", "Inflammation",
+        "Allergy", "Anemia", "Hepatitis", "Dengue fever", "Cholera", "Sepsis",
+    ],
+    "cybersec": [
+        "Computer security", "Cryptography", "Public-key cryptography", "Transport Layer Security",
+        "Advanced Encryption Standard", "RSA (cryptosystem)", "SHA-2", "Digital signature",
+        "Firewall (computing)", "SQL injection", "Cross-site scripting", "Buffer overflow",
+        "Phishing", "Malware", "Ransomware", "Trojan horse (computing)", "Computer worm",
+        "Denial-of-service attack", "Man-in-the-middle attack", "Zero-day (computing)",
+        "Virtual private network", "Multi-factor authentication", "OAuth", "Kerberos (protocol)",
+        "Domain Name System Security Extensions", "Intrusion detection system",
+        "Penetration test", "Vulnerability (computing)", "Access control", "HTTPS",
+        "Secure Shell", "Hash function", "Elliptic-curve cryptography", "Side-channel attack",
+    ],
+}
+
+ALL_DOMAINS: tuple[str, ...] = (
+    "science", "medicine", "technology", "cybersec", "math", "history", "geography", "humanities",
+)
 
 
 def http_get_json(url: str, timeout: int = 25, retries: int = 3) -> dict[str, Any]:
@@ -98,6 +131,8 @@ def resolve_qids_and_langlinks(en_titles: list[str]) -> list[dict[str, Any]]:
         batch = en_titles[i : i + 20]
         # Accumulate pages across langlinks continuations
         acc_pages: dict[str, dict[str, Any]] = {}
+        norm_map: dict[str, str] = {}
+        redir_map: dict[str, str] = {}
         cont: dict[str, str] = {}
         while True:
             params = {
@@ -116,7 +151,12 @@ def resolve_qids_and_langlinks(en_titles: list[str]) -> list[dict[str, Any]]:
             except Exception as e:
                 print(f"  [WARN] resolve batch {i}: {e}", flush=True)
                 break
-            pages = (data.get("query") or {}).get("pages") or {}
+            q = data.get("query") or {}
+            for n in q.get("normalized") or []:
+                norm_map[n["from"]] = n["to"]
+            for r in q.get("redirects") or []:
+                redir_map[r["from"]] = r["to"]
+            pages = q.get("pages") or {}
             for pid, p in pages.items():
                 if int(pid) < 0:
                     continue
@@ -138,13 +178,23 @@ def resolve_qids_and_langlinks(en_titles: list[str]) -> list[dict[str, Any]]:
                 cont = {"llcontinue": data["continue"]["llcontinue"]}
             else:
                 break
+        # Map canonical title back to all requested source titles (handles redirects cleanly)
+        rev_aliases: dict[str, list[str]] = {}
+        for orig in batch:
+            cur_t = norm_map.get(orig, orig)
+            cur_t = redir_map.get(cur_t, cur_t)
+            rev_aliases.setdefault(cur_t, []).append(orig)
         for p in acc_pages.values():
             qid = str(p.get("qid") or "").strip()
             if not (qid.startswith("Q") and qid[1:].isdigit()):
                 continue
             titles_map = {"en": p["title"]}
             titles_map.update(p["langlinks"])
-            resolved.append({"qid": qid, "titles": titles_map})
+            resolved.append({
+                "qid": qid,
+                "titles": titles_map,
+                "aliases": rev_aliases.get(p["title"], []),
+            })
         time.sleep(0.08)
     return resolved
 
@@ -215,7 +265,21 @@ def main() -> int:
     ap.add_argument("--max_topics", type=int, default=1200)
     ap.add_argument("--min_langs", type=int, default=5, help="Minimum languages per QID (5 or 6)")
     ap.add_argument("--min_chars", type=int, default=160)
+    ap.add_argument(
+        "--domains",
+        default="",
+        help="Optional comma-separated subset of domains (e.g. 'medicine,cybersec'; default = all 8 domains)",
+    )
     args = ap.parse_args()
+
+    allowed_domains = (
+        [d.strip().lower() for d in args.domains.split(",") if d.strip()]
+        if args.domains.strip()
+        else list(ALL_DOMAINS)
+    )
+    bad_doms = [d for d in allowed_domains if d not in ALL_DOMAINS]
+    if bad_doms:
+        raise SystemExit(f"Unknown --domains: {bad_doms} (valid: {list(ALL_DOMAINS)})")
 
     out_path = args.out if args.out.is_absolute() else (ROOT / args.out)
     out_path.parent.mkdir(parents=True, exist_ok=True)
@@ -228,22 +292,34 @@ def main() -> int:
                     existing_qids.add(json.loads(ln)["qid"])
                 except Exception:
                     pass
-    print(f"[CROSSIC-WIKI] Existing QIDs in {out_path}: {len(existing_qids)}", flush=True)
+    print(f"[CROSSIC-WIKI] Existing QIDs in {out_path}: {len(existing_qids)} | target domains={allowed_domains}", flush=True)
 
-    # 1. Gather balanced candidate titles across all 6 domains
+    # 1. Gather balanced candidate titles across all selected domains (curated seeds first, then Vital/Outline links)
     domain_titles: dict[str, list[str]] = {}
     seen_titles: set[str] = set()
+    for dom in allowed_domains:
+        bucket = domain_titles.setdefault(dom, [])
+        for seed_t in CURATED_DOMAIN_SEEDS.get(dom, []):
+            if seed_t not in seen_titles and not is_denied_suite_or_title(seed_t):
+                seen_titles.add(seed_t)
+                bucket.append(seed_t)
     for dom, vpage in VITAL_L4_PAGES:
-        print(f"[CROSSIC-WIKI] Listing Vital L4 ({dom}): {vpage}", flush=True)
-        links = fetch_vital_links(vpage, limit=args.per_domain_candidates)
+        if dom not in allowed_domains:
+            continue
+        print(f"[CROSSIC-WIKI] Listing Vital/Outline ({dom}): {vpage}", flush=True)
+        try:
+            links = fetch_vital_links(vpage, limit=args.per_domain_candidates)
+        except Exception as e:
+            print(f"  [WARN] failed listing {vpage}: {e}", flush=True)
+            links = []
         bucket = domain_titles.setdefault(dom, [])
         for t in links:
             if t not in seen_titles and not is_denied_suite_or_title(t):
                 seen_titles.add(t)
                 bucket.append(t)
-    # Round-robin across domains so all 6 domains are evenly represented
+    # Round-robin across selected domains so all domains are evenly represented
     interleaved_cands: list[tuple[str, str]] = []
-    dom_order = ["science", "technology", "math", "history", "geography", "humanities"]
+    dom_order = allowed_domains
     max_len = max((len(domain_titles.get(d, [])) for d in dom_order), default=0)
     for idx in range(max_len):
         for d in dom_order:
@@ -251,7 +327,7 @@ def main() -> int:
             if idx < len(lst):
                 interleaved_cands.append((d, lst[idx]))
 
-    print(f"[CROSSIC-WIKI] Total unique candidate titles across 6 domains: {len(interleaved_cands)}", flush=True)
+    print(f"[CROSSIC-WIKI] Total unique candidate titles across {len(dom_order)} domains: {len(interleaved_cands)}", flush=True)
 
     # 2. Resolve QIDs + langlinks in chunks until we have enough >= min_langs topics
     selected: list[dict[str, Any]] = []
@@ -270,7 +346,13 @@ def main() -> int:
             if len(item["titles"]) < args.min_langs:
                 continue
             seen_qids.add(qid)
-            item["domain"] = title_to_dom.get(item["titles"].get("en", ""), "science")
+            dom_found = title_to_dom.get(item["titles"].get("en", ""))
+            if not dom_found:
+                for al in item.get("aliases") or []:
+                    if al in title_to_dom:
+                        dom_found = title_to_dom[al]
+                        break
+            item["domain"] = dom_found or allowed_domains[0]
             selected.append(item)
             if len(existing_qids) + len(selected) >= args.max_topics:
                 break

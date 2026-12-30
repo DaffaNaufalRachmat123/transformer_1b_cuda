@@ -30,7 +30,7 @@
     "phase_chunk_tokens": [320, 384, 448, 512, 768, 1024],
     "phase_max_langs": [2, 3, 6, 6, 6, 6],
     "non_en_direct_min_share": 0.40,
-    "eligible_domains": ["science", "technology", "math", "history", "geography", "humanities", "code", "cybersec"],
+    "eligible_domains": ["science", "technology", "math", "medicine", "history", "geography", "humanities", "code", "cybersec"],
     "monolingual_only_domains": ["general", "fiction"]
   },
   "phase_pct": [65, 15, 8, 6, 4, 2],

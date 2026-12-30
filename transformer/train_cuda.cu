@@ -124,6 +124,13 @@ static bool g_clkt_debug_mask       = false; // P3.06: verify doc_id/pos_id/mask
 static std::string g_clkt_eval_probes = "";  // P5.01: dev probes JSONL for phase-end CLKT eval gate
 static std::string g_clkt_eval_unseen = "";  // P5.01: unseen control JSONL for phase-end CLKT eval gate
 static std::string g_clkt_eval_out    = "";  // P5.01: output directory for CLKT phase eval reports
+static bool        g_eval_6lang_suite = false; // Stage 6: run unified 6-pillar eval_6lang_suite.py at end of training
+static std::string g_eval_retention_baseline = ""; // Stage 6: optional Before-DAPT ckpt for eval_dapt_retention
+static std::string g_eval_6lang_out   = "";  // Stage 6: output directory for unified 6-pillar suite report
+
+static inline bool infer_bin_is_python(const std::string& p) {
+    return p.size() >= 3 && p.compare(p.size() - 3, 3, ".py") == 0;
+}
 static uint64_t g_clkt_tokens_read      = 0; // P3.07: total slot tokens read (incl. skipped/PAD)
 static uint64_t g_clkt_tokens_exposed   = 0; // P3.07/P4.07: non-PAD input tokens committed (5D budget unit)
 static uint64_t g_clkt_tokens_loss      = 0; // P3.07: valid next-token loss targets committed
@@ -304,7 +311,8 @@ static int run_clkt_eval(const std::string& ckpt_dir,
                          const std::string& cfg_path,
                          int phase_seq, int step, uint64_t progress_tokens,
                          const std::string& phase_tag,
-                         uint64_t ckpt_gen = 0) {
+                         uint64_t ckpt_gen = 0,
+                         bool gpu_vram_free = false) {
     if (g_clkt_eval_probes.empty()) return 0;
     const std::string gate_path = ckpt_dir + "/clkt_gate_" + phase_tag + ".txt";
     const std::string gate_tmp  = gate_path + ".tmp";
@@ -334,7 +342,12 @@ static int run_clkt_eval(const std::string& ckpt_dir,
         write_gate("incomplete", 127);
         return 2;
     }
-    std::string cmd = "python3 scripts/eval_crosslingual_transfer.py"
+    // If training VRAM is still allocated and --eval_infer_bin is a Python GPU engine, hide CUDA
+    // during mid-phase/resume eval so the child process never collides with live trainer VRAM!
+    std::string env_prefix = (!gpu_vram_free && infer_bin_is_python(g_eval_infer_bin))
+        ? "CUDA_VISIBLE_DEVICES='' "
+        : "";
+    std::string cmd = env_prefix + "python3 scripts/eval_crosslingual_transfer.py"
         " --checkpoint " + shell_quote(model_path)
         + " --probes " + shell_quote(g_clkt_eval_probes)
         + (g_clkt_eval_unseen.empty() ? "" : (" --unseen " + shell_quote(g_clkt_eval_unseen)))
@@ -342,6 +355,7 @@ static int run_clkt_eval(const std::string& ckpt_dir,
         + " --infer_bin " + shell_quote(g_eval_infer_bin)
         + " --config " + shell_quote(cfg_path)
         + " --vocab " + shell_quote(g_vocab_dir)
+        + " --persistent_infer --score_mc --infer_ctx 256"
         + " --strict_gate";
     printf("[CLKT-GATE] Running CLKT dev eval for %s (seq=%d, step=%d)...\n",
            phase_tag.c_str(), phase_seq, step);
@@ -906,7 +920,12 @@ void run_eval(const std::string& ckpt_dir,
     }
 
     for (int i = 0; i < kNumEvalPrompts; i++) {
-        std::string cmd = shell_quote(g_eval_infer_bin)
+        // When --eval_infer_bin points to a Python script (e.g. scripts/infer_gpu.py),
+        // launch via python3 on CPU during mid-training so we never collide with live trainer VRAM.
+        std::string infer_prefix = infer_bin_is_python(g_eval_infer_bin)
+            ? ("python3 " + shell_quote(g_eval_infer_bin) + " --device cpu")
+            : shell_quote(g_eval_infer_bin);
+        std::string cmd = infer_prefix
             + " --model " + shell_quote(model_path)
             + " --config " + shell_quote(cfg_path)
             + " --vocab " + shell_quote(vocab_path)
@@ -1423,6 +1442,9 @@ int main(int argc, char** argv) {
         else if (arg == "--clkt_eval_probes" && i+1 < argc) g_clkt_eval_probes = argv[++i];
         else if (arg == "--clkt_eval_unseen" && i+1 < argc) g_clkt_eval_unseen = argv[++i];
         else if (arg == "--clkt_eval_out" && i+1 < argc)    g_clkt_eval_out = argv[++i];
+        else if (arg == "--eval_6lang_suite")               g_eval_6lang_suite = true;
+        else if (arg == "--eval_retention_baseline" && i+1 < argc) g_eval_retention_baseline = argv[++i];
+        else if (arg == "--eval_6lang_out" && i+1 < argc)   g_eval_6lang_out = argv[++i];
         else if (arg == "--seed" && i+1 < argc)             g_seed = std::stoull(argv[++i]);
         else if (arg == "--resume")                   g_resume = true;
         else if (arg == "--ddp")                      g_use_ddp = true;
@@ -1450,6 +1472,9 @@ int main(int argc, char** argv) {
             printf("  --clkt_eval_probes <path> CLKT dev probes JSONL for phase-end evaluation gate\n");
             printf("  --clkt_eval_unseen <path> CLKT unseen control JSONL for phase-end evaluation gate\n");
             printf("  --clkt_eval_out <dir>     Output root for CLKT phase-end evaluation reports\n");
+            printf("  --eval_6lang_suite        Run unified 6-pillar eval_6lang_suite.py at end of training\n");
+            printf("  --eval_retention_baseline <ckpt> Before-DAPT .safetensors for anti-forgetting PPL check\n");
+            printf("  --eval_6lang_out <dir>    Output directory for unified 6-pillar eval suite\n");
             printf("  --seed <N>                Base RNG seed controlling weights, data & shuffle [42]\n");
             printf("  --upload_on_phase_end     Save & synchronously upload ckpt at each context phase end [default: on]\n");
             printf("  --no_upload_on_phase_end  Disable automatic upload at context phase boundaries\n");
@@ -2600,7 +2625,8 @@ int main(int argc, char** argv) {
                     if (local_phase_ok) {
                         // Run 6-language x multi-domain NTP phase benchmark & upload result!
                         g_arch.save(phase_cfg);
-                        std::string ntp_cmd = "python3 scripts/eval_ntp_phase.py"
+                        std::string ntp_env = infer_bin_is_python(g_eval_infer_bin) ? "CUDA_VISIBLE_DEVICES='' " : "";
+                        std::string ntp_cmd = ntp_env + "python3 scripts/eval_ntp_phase.py"
                             " --model " + shell_quote(phase_model)
                             + " --config " + shell_quote(phase_cfg)
                             + " --vocab " + shell_quote(g_vocab_dir)
@@ -3546,6 +3572,21 @@ int main(int argc, char** argv) {
            fmt_tok(g_tokens_processed).c_str(), step);
     cuda::arena.print_stats();
 
+    // Free multi-GB training weights, optimizer states & arena BEFORE final eval so GPU inference
+    // (e.g. --eval_infer_bin scripts/infer_gpu.py) gets full VRAM without OOM!
+    // (DDP scalar collectives use their own dedicated NCCL buffer and remain active until shutdown.)
+    cuda::sync();
+    mt_opt.destroy();
+    muon_opt.destroy();
+    grads = ts::Grads{};
+    adamw_v.clear();
+    adamw_m.clear();
+    master_params.clear();
+    params.clear();
+    rope_local.destroy();
+    rope.destroy();
+    cuda::arena.destroy();
+
     const bool final_upload_enabled =
         g_upload_on_phase_end || g_upload_every > 0 || upload_interval_sec > 0 || !g_upload_script.empty();
 
@@ -3580,8 +3621,30 @@ int main(int argc, char** argv) {
         (void)system(ntp_cmd.c_str());
         if (!g_clkt_eval_probes.empty()) {
             final_clkt_rc = run_clkt_eval(g_checkpoint_dir, final_model, final_cfg,
-                                          g_max_seq, step, budget_progress(), "final", g_ckpt_generation);
+                                          g_max_seq, step, budget_progress(), "final", g_ckpt_generation,
+                                          /*gpu_vram_free=*/true);
             if (final_clkt_rc == 0) clear_pending_gate_file(g_checkpoint_dir);
+        }
+        if ((g_eval_6lang_suite || !g_eval_retention_baseline.empty()) && fs::exists(g_eval_infer_bin)) {
+            std::string suite_out = g_eval_6lang_out.empty()
+                ? (g_checkpoint_dir + "/eval_6lang_suite_final")
+                : g_eval_6lang_out;
+            std::string stages = g_eval_6lang_suite
+                ? (g_clkt_eval_probes.empty() ? "domain,reasoning,retention" : "domain,reasoning,retention,generalization")
+                : "retention";
+            std::string suite_cmd = "python3 scripts/eval_6lang_suite.py"
+                " --model " + shell_quote(final_model)
+                + (g_eval_retention_baseline.empty() ? "" : (" --baseline_model " + shell_quote(g_eval_retention_baseline)))
+                + " --config " + shell_quote(final_cfg)
+                + " --vocab " + shell_quote(g_vocab_dir)
+                + " --infer_bin " + shell_quote(g_eval_infer_bin)
+                + (g_clkt_eval_probes.empty() ? "" : (" --clkt_probes " + shell_quote(g_clkt_eval_probes)))
+                + (g_clkt_eval_unseen.empty() ? "" : (" --clkt_unseen " + shell_quote(g_clkt_eval_unseen)))
+                + " --stages " + shell_quote(stages)
+                + " --out " + shell_quote(suite_out);
+            printf("[FINAL-EVAL] Running Stage-6 unified 6-language suite (stages=%s)...\n", stages.c_str());
+            fflush(stdout);
+            (void)system(suite_cmd.c_str());
         }
 #ifdef USE_DDP
         }
@@ -3611,17 +3674,8 @@ int main(int argc, char** argv) {
 #endif
     }
 
-    // Explicit deterministic GPU teardown before static destructor phase
-    mt_opt.destroy();
-    muon_opt.destroy();
-    grads = ts::Grads{};
-    adamw_v.clear();
-    adamw_m.clear();
-    master_params.clear();
-    params.clear();
-    rope_local.destroy();
-    rope.destroy();
-    cuda::arena.destroy();
+    // Explicit deterministic GPU/DDP runtime teardown before static destructor phase
+    // (training tensors & arena were already released above before final eval)
 #ifdef USE_DDP
     if (g_use_ddp) cuda::ddp::shutdown();
 #endif

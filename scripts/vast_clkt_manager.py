@@ -16,9 +16,12 @@ Subcommands:
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
+import subprocess
 import sys
+import time
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -184,6 +187,136 @@ def cmd_destroy(args) -> int:
     return 0
 
 
+def _ssh_base_args(port: int, identity: str = "") -> list[str]:
+    base = [
+        "-o", "StrictHostKeyChecking=no",
+        "-o", f"UserKnownHostsFile={os.devnull}",
+        "-o", "ConnectTimeout=15",
+    ]
+    if identity:
+        base += ["-i", identity]
+    return base
+
+
+def _sha256_file(path: Path) -> str:
+    h = hashlib.sha256()
+    with path.open("rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def cmd_download_models(args) -> int:
+    """Bandwidth-gated auto-downloader for weight-only .safetensors / .gguf from Vast.ai."""
+    res = api_req("GET", "/instances/")
+    target = None
+    for inst in res.get("instances") or []:
+        if int(inst.get("id", -1)) == int(args.instance_id):
+            target = inst
+            break
+    if not target:
+        print(f"Instance {args.instance_id} not found.", file=sys.stderr)
+        return 1
+
+    host = target.get("ssh_host")
+    port = int(target.get("ssh_port", 22))
+    dph = float(target.get("dph_total", 0.0))
+    if not host:
+        print(f"Instance {args.instance_id} has no ssh_host yet (status={target.get('actual_status')}).", file=sys.stderr)
+        return 1
+
+    ssh_opts = _ssh_base_args(port, args.identity)
+    remote = f"root@{host}"
+    rdir = args.remote_dir.rstrip("/")
+
+    # 1. Measure live download speed with a 5 MB stream probe over SSH
+    probe_mb = max(1, int(args.probe_mb))
+    print(f"[DL] Measuring live SSH download bandwidth from {host}:{port} ({probe_mb} MB probe)...")
+    t0 = time.time()
+    p = subprocess.run(
+        ["ssh", "-p", str(port), *ssh_opts, remote, f"dd if=/dev/zero bs=1M count={probe_mb} status=none"],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        timeout=60,
+    )
+    dt = max(0.05, time.time() - t0)
+    if p.returncode != 0 or len(p.stdout) < probe_mb * 512 * 1024:
+        print(f"[DL] ERROR: SSH bandwidth probe failed (rc={p.returncode}): {p.stderr.decode(errors='replace')[:200]}", file=sys.stderr)
+        return 1
+
+    mb_got = len(p.stdout) / (1024 * 1024)
+    mbps = (mb_got * 8.0) / dt
+    mb_s = mb_got / dt
+    print(f"[DL] Measured speed: {mbps:.1f} Mbps ({mb_s:.2f} MB/s)")
+
+    if (mbps < float(args.min_mbps)) and not args.force:
+        print(
+            f"[DL] SKIPPED: speed {mbps:.1f} Mbps < --min_mbps {args.min_mbps:.1f} Mbps. "
+            "Use --force to download anyway (skipping protects GPU rent budget)."
+        )
+        return 2
+
+    # 2. Discover remote exported files (weights only — never optimizer states!)
+    ls_cmd = f"cd '{rdir}' && ls -1 *.safetensors *.gguf config.json sha256sums.txt 2>/dev/null || true"
+    ls_p = subprocess.run(
+        ["ssh", "-p", str(port), *ssh_opts, remote, ls_cmd],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        timeout=30,
+    )
+    files = [
+        ln.strip() for ln in ls_p.stdout.splitlines()
+        if ln.strip() and "optim" not in ln.lower()
+    ]
+    if args.only:
+        want = {x.strip() for x in args.only.split(",") if x.strip()}
+        files = [f for f in files if f in want or f in ("config.json", "sha256sums.txt")]
+    if not files:
+        print(f"[DL] No exported model files found in {rdir}", file=sys.stderr)
+        return 1
+
+    local_dir = Path(args.local_dir)
+    local_dir.mkdir(parents=True, exist_ok=True)
+    print(f"[DL] Downloading {len(files)} file(s) -> {local_dir} (dph=${dph:.3f}/hr)...")
+
+    t_all = time.time()
+    for fname in files:
+        src = f"{remote}:{rdir}/{fname}"
+        dst = str(local_dir / fname)
+        print(f"  -> scp {fname} ...")
+        rc = subprocess.run(["scp", "-P", str(port), *ssh_opts, src, dst]).returncode
+        if rc != 0:
+            print(f"[DL] ERROR: scp failed on {fname} (rc={rc})", file=sys.stderr)
+            return 1
+
+    # 3. Verify SHA256 if sha256sums.txt was downloaded
+    sha_file = local_dir / "sha256sums.txt"
+    if sha_file.is_file():
+        for ln in sha_file.read_text(encoding="utf-8", errors="replace").splitlines():
+            parts = ln.strip().split()
+            if len(parts) < 2:
+                continue
+            expected, fname = parts[0].lower(), parts[-1].lstrip("*")
+            lp = local_dir / fname
+            if not lp.is_file():
+                continue
+            actual = _sha256_file(lp).lower()
+            if actual != expected:
+                print(f"[DL] FATAL SHA256 MISMATCH on {fname}: expected {expected[:12]} got {actual[:12]}", file=sys.stderr)
+                return 3
+            print(f"  [OK] sha256 verified: {fname} ({lp.stat().st_size / (1024*1024):.1f} MB)")
+
+    elapsed = time.time() - t_all
+    est_cost = (elapsed / 3600.0) * dph
+    print(f"[DL] DONE in {elapsed:.1f}s (est. GPU rent during download: ${est_cost:.4f})")
+
+    if args.destroy_after:
+        print(f"[DL] --destroy_after active: destroying Vast.ai instance {args.instance_id}...")
+        return cmd_destroy(args)
+    return 0
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description="Vast.ai REST manager for CLKT $1.50 proof")
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -203,6 +336,16 @@ def main() -> int:
     stp.add_argument("instance_id", type=int)
     dp = sub.add_parser("destroy")
     dp.add_argument("instance_id", type=int)
+    dlp = sub.add_parser("download-models", help="Download weight-only .safetensors/.gguf if bandwidth >= --min_mbps")
+    dlp.add_argument("instance_id", type=int)
+    dlp.add_argument("--remote_dir", default="/root/transformer_1b_cuda/results/crossic_pt_mini_v1/export_models")
+    dlp.add_argument("--local_dir", default="downloaded_models")
+    dlp.add_argument("--only", default="", help="Optional comma-separated filenames (e.g. arm_A1_final.safetensors)")
+    dlp.add_argument("--min_mbps", type=float, default=15.0, help="Abort if live SSH download speed < this Mbps")
+    dlp.add_argument("--probe_mb", type=int, default=5, help="Bandwidth probe size in MB")
+    dlp.add_argument("--identity", default="", help="Optional SSH private key path")
+    dlp.add_argument("--force", action="store_true", help="Download even if speed < --min_mbps")
+    dlp.add_argument("--destroy_after", action="store_true", help="Destroy instance automatically after SHA256-verified download")
     args = ap.parse_args()
     return {
         "balance": cmd_balance,
@@ -212,6 +355,7 @@ def main() -> int:
         "attach-ssh": cmd_attach_ssh,
         "status": cmd_status,
         "destroy": cmd_destroy,
+        "download-models": cmd_download_models,
     }[args.cmd](args)
 
 

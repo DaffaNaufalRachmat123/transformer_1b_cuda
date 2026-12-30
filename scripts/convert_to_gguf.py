@@ -41,7 +41,7 @@ import numpy as np
 try:
     import gguf
 except ImportError:
-    sys.exit("missing dependency: pip install gguf")
+    gguf = None  # Only required when writing .gguf (not for --inspect / tensor tests)
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -187,9 +187,23 @@ def read_vocab(vocab_dir, n_special):
         if " " in line:
             merges.append(line)
 
-    types = [gguf.TokenType.CONTROL if i < n_special else gguf.TokenType.NORMAL
-             for i in range(len(tokens))]
+    types = [
+        (gguf.TokenType.CONTROL if gguf is not None else 3) if i < n_special
+        else (gguf.TokenType.NORMAL if gguf is not None else 1)
+        for i in range(len(tokens))
+    ]
     return tokens, merges, types
+
+
+def _f32_to_bf16_u16(arr: np.ndarray) -> np.ndarray:
+    """Round-to-nearest-even float32 -> bfloat16 stored as uint16 (bit-exact for GGML_TYPE_BF16)."""
+    u32 = np.ascontiguousarray(arr, dtype=np.float32).view(np.uint32)
+    # Round-to-nearest-even: add 0x7FFF + lsb bit of truncated bf16
+    rounding_bias = np.uint32(0x7FFF) + ((u32 >> np.uint32(16)) & np.uint32(1))
+    # Preserve NaN without wrapping
+    is_nan = (u32 & np.uint32(0x7FFFFFFF)) > np.uint32(0x7F800000)
+    rounded = np.where(is_nan, u32 | np.uint32(0x00400000), u32 + rounding_bias)
+    return (rounded >> np.uint32(16)).astype(np.uint16)
 
 
 # ── conversion ──────────────────────────────────────────────────────────────
@@ -253,14 +267,15 @@ def main():
         description="Convert a Tier A 1.37B 6-language transformer checkpoint to GGUF.")
     ap.add_argument("--model", default="checkpoints/sft_final.safetensors",
                     help="source .safetensors checkpoint")
-    ap.add_argument("--config", default="config_1b.json",
+    ap.add_argument("--config", default="config_1b_128k.json",
                     help="JSON with rope_theta_global/local, swa_window, d_head, max_seq_len")
     ap.add_argument("--vocab", default="vocab_10", help="dir with vocab.txt + merges.txt")
     ap.add_argument("--arch", default="auto",
                     choices=["auto", "llama", "qwen3", "trilingual_hybrid"],
                     help="target GGUF architecture (auto: qwen3 if qk_norm else llama)")
     ap.add_argument("--outfile", default="", help="output .gguf (default: auto-named)")
-    ap.add_argument("--outtype", default="f16", choices=["f16", "f32"])
+    ap.add_argument("--outtype", default="bf16", choices=["bf16", "f16", "f32"],
+                    help="tensor dtype in GGUF (bf16 preserves native BF16 training range)")
     ap.add_argument("--name", default="", help="model name recorded in GGUF")
     ap.add_argument("--inspect", action="store_true",
                     help="print detected architecture and exit without writing")
@@ -327,6 +342,9 @@ def main():
         print("\n--inspect: nothing written.")
         return
 
+    if gguf is None:
+        sys.exit("missing dependency: pip install gguf")
+
     stem = args.name or f"{model_path.parent.name}-{arch['n_params'] // 10**6}m"
     out = Path(args.outfile) if args.outfile else ROOT / "gguf" / f"{stem}-{args.outtype}.gguf"
     out.parent.mkdir(parents=True, exist_ok=True)
@@ -345,10 +363,24 @@ def main():
     if arch["swa_window"] > 0:
         writer.add_uint32(f"{target_arch}.attention.sliding_window", arch["swa_window"])
         writer.add_uint32(f"{target_arch}.attention.sliding_window_pattern", arch["global_attn_every"])
+        # Explicit per-layer SWA mask (records that final layer is also global even when L % every != 0)
+        n_l = arch["n_layers"]
+        g_ev = arch["global_attn_every"]
+        swa_mask = [
+            not (((l + 1) % g_ev == 0) or (l + 1 == n_l)) if g_ev > 1 else False
+            for l in range(n_l)
+        ]
+        writer.add_array(f"{target_arch}.attention.layer_is_swa", swa_mask)
     if arch["rope_theta_local"] != arch["rope_theta_global"]:
         writer.add_float32(f"{target_arch}.rope.freq_base_local", arch["rope_theta_local"])
-    writer.add_file_type(gguf.LlamaFileType.MOSTLY_F16 if args.outtype == "f16"
-                         else gguf.LlamaFileType.ALL_F32)
+        writer.add_float32(f"{target_arch}.rope.freq_base_swa", arch["rope_theta_local"])
+
+    if args.outtype == "bf16" and hasattr(gguf.LlamaFileType, "MOSTLY_BF16"):
+        writer.add_file_type(gguf.LlamaFileType.MOSTLY_BF16)
+    elif args.outtype == "f16":
+        writer.add_file_type(gguf.LlamaFileType.MOSTLY_F16)
+    else:
+        writer.add_file_type(gguf.LlamaFileType.ALL_F32)
 
     # NOTE: the runtime tokenizer is NOT GPT-2 compatible (whitespace
     # pre-tokenizer + longest-match seeding). "gpt2" is recorded so llama.cpp
@@ -365,12 +397,20 @@ def main():
     writer.add_add_bos_token(False)
     writer.add_add_eos_token(False)
 
-    np_dtype = np.float16 if args.outtype == "f16" else np.float32
+    use_bf16 = (args.outtype == "bf16" and hasattr(gguf.GGMLQuantizationType, "BF16"))
+    if args.outtype == "bf16" and not use_bf16:
+        print("[warn] installed gguf-py lacks GGMLQuantizationType.BF16; falling back to F16", file=sys.stderr)
+    np_dtype = np.float16 if args.outtype in ("f16", "bf16") else np.float32
     total = 0
     for name, arr in build_tensor_list(tensors, arch, permute_neox=permute_neox):
-        data = arr.astype(np.float32 if arr.ndim == 1 else np_dtype)
-        writer.add_tensor(name, data)
-        total += data.size
+        if arr.ndim == 1:
+            writer.add_tensor(name, arr.astype(np.float32))
+        elif use_bf16:
+            bf16_u16 = _f32_to_bf16_u16(arr)
+            writer.add_tensor(name, bf16_u16, raw_dtype=gguf.GGMLQuantizationType.BF16)
+        else:
+            writer.add_tensor(name, arr.astype(np_dtype))
+        total += arr.size
 
     print(f"\nwriting {out} …")
     writer.write_header_to_file()
@@ -380,8 +420,10 @@ def main():
 
     size_mb = out.stat().st_size / 2 ** 20
     print(f"\ndone: {out}  ({size_mb:.1f} MB, {total:,} values)")
-    print("\nnext:")
-    print(f"  llama-cli -m {out} -p '<|system|>...' -n 32 --temp 0")
+    print("\nnext (GPU Metal di Mac / CUDA di NVIDIA via -ngl 99):")
+    print(f"  llama-cli -m {out} -ngl 99 -p 'Observatorium Velorari-445 dibuka pada tahun' -n 16 --temp 0")
+    print(f"  # Opsional: quantize ke Q8_0 (hampir lossless) atau Q4_K_M (4x lebih hemat RAM):")
+    print(f"  llama-quantize {out} {out.with_name(stem + '-q8_0.gguf')} Q8_0")
 
 
 if __name__ == "__main__":

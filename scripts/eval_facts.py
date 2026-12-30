@@ -31,17 +31,46 @@ SYS_EN = "You are a helpful, accurate multilingual assistant."
 SYS_JA = "あなたは多言語AIアシスタントです。親切で正直で正確に回答します。"
 
 ATTR_MARKERS = {
-    "capital": {"en": ["capital"], "ja": ["首都"], "id": ["ibu kota", "ibukota"]},
-    "currency": {"en": ["currency"], "ja": ["通貨"], "id": ["mata uang"]},
-    "official_language": {"en": ["official language", "language"], "ja": ["公用語"], "id": ["bahasa resmi"]},
-    "population": {"en": ["population", "people"], "ja": ["人口", "人です", "住んでいます"], "id": ["populasi", "penduduk"]},
-    "highest_point": {"en": ["highest point"], "ja": ["一番高い", "最高地点"], "id": ["titik tertinggi"]},
-    "continent_of": {"en": ["in Africa", "in Europe", "in Asia", "in North America", "in South America", "in Oceania"],
-                     "ja": ["アフリカ", "ヨーロッパ", "アジア", "北アメリカ", "南アメリカ", "オセアニア"],
-                     "id": ["Afrika", "Eropa", "Asia", "Amerika Utara", "Amerika Selatan", "Oseania", "benua"]},
-    "area": {"en": ["area", "square kilometer"], "ja": ["面積", "平方キロメートル"], "id": ["luas", "kilometer persegi"]},
-    "element_symbol": {"en": ["chemical symbol"], "ja": ["化学記号"], "id": ["simbol kimia"]},
-    "element_number": {"en": ["atomic number"], "ja": ["原子番号"], "id": ["nomor atom"]},
+    "capital": {
+        "en": ["capital"], "ja": ["首都"], "id": ["ibu kota", "ibukota"],
+        "ko": ["수도"], "zh": ["首都"], "ar": ["عاصمة", "العاصمة"],
+    },
+    "currency": {
+        "en": ["currency"], "ja": ["通貨"], "id": ["mata uang"],
+        "ko": ["통화", "화폐"], "zh": ["货币", "貨幣"], "ar": ["عملة", "العملة"],
+    },
+    "official_language": {
+        "en": ["official language", "language"], "ja": ["公用語"], "id": ["bahasa resmi"],
+        "ko": ["공용어", "공식 언어"], "zh": ["官方语言", "官方語言"], "ar": ["اللغة الرسمية", "لغة رسمية"],
+    },
+    "population": {
+        "en": ["population", "people"], "ja": ["人口", "人です", "住んでいます"], "id": ["populasi", "penduduk"],
+        "ko": ["인구"], "zh": ["人口"], "ar": ["سكان", "السكان", "نسمة"],
+    },
+    "highest_point": {
+        "en": ["highest point"], "ja": ["一番高い", "最高地点"], "id": ["titik tertinggi"],
+        "ko": ["최고점", "가장 높은"], "zh": ["最高点", "最高峰"], "ar": ["أعلى نقطة", "اعلى نقطة", "أعلى قمة"],
+    },
+    "continent_of": {
+        "en": ["in Africa", "in Europe", "in Asia", "in North America", "in South America", "in Oceania"],
+        "ja": ["アフリカ", "ヨーロッパ", "アジア", "北アメリカ", "南アメリカ", "オセアニア"],
+        "id": ["Afrika", "Eropa", "Asia", "Amerika Utara", "Amerika Selatan", "Oseania", "benua"],
+        "ko": ["아프리카", "유럽", "아시아", "북아메리카", "남아메리카", "오세아니아", "대륙"],
+        "zh": ["非洲", "欧洲", "亚洲", "北美洲", "南美洲", "大洋洲", "洲"],
+        "ar": ["أفريقيا", "افريقيا", "أوروبا", "اوروبا", "آسيا", "اسيا", "أمريكا الشمالية", "أمريكا الجنوبية", "أوقيانوسيا", "قارة"],
+    },
+    "area": {
+        "en": ["area", "square kilometer"], "ja": ["面積", "平方キロメートル"], "id": ["luas", "kilometer persegi"],
+        "ko": ["면적", "제곱킬로미터"], "zh": ["面积", "平方公里", "平方千米"], "ar": ["مساحة", "المساحة", "كيلومتر مربع"],
+    },
+    "element_symbol": {
+        "en": ["chemical symbol"], "ja": ["化学記号", "元素記号"], "id": ["simbol kimia", "lambang kimia"],
+        "ko": ["원소 기호", "화학 기호"], "zh": ["化学符号", "元素符号"], "ar": ["الرمز الكيميائي", "رمز كيميائي"],
+    },
+    "element_number": {
+        "en": ["atomic number"], "ja": ["原子番号"], "id": ["nomor atom"],
+        "ko": ["원자 번호"], "zh": ["原子序数", "原子序數"], "ar": ["العدد الذري", "عدد ذري"],
+    },
 }
 
 NUMERIC_CATEGORIES = {"population", "area", "element_number"}
@@ -59,6 +88,12 @@ def has_lat(s):
 def tokenize(s, lang):
     if lang == "ja":
         return re.findall(r"[\u3040-\u30ff]|[\u4e00-\u9fff]|[A-Za-z0-9]+", s)
+    if lang == "zh":
+        return re.findall(r"[\u4e00-\u9fff]|[A-Za-z0-9]+", s)
+    if lang == "ko":
+        return re.findall(r"[\uac00-\ud7af]+|[A-Za-z0-9]+", s)
+    if lang == "ar":
+        return re.findall(r"[\u0600-\u06ff]+|[A-Za-z0-9\u0660-\u0669]+", s)
     return re.findall(r"[A-Za-z0-9]+", s)
 
 

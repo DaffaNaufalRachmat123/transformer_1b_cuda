@@ -90,11 +90,15 @@ def build_prompt(system: str, user: str) -> str:
 
 def run_infer(binary: Path, model: Path, config: Path, vocab: Path,
               prompts, max_tokens: int, extra_flags=("--rep_penalty", "1.0")):
-    """Feed all prompts through one infer process; return list of generations."""
+    """Feed all prompts through one infer process (C++ binary or scripts/infer_gpu.py); return list of generations."""
+    bin_str = str(binary)
+    cmd = ([sys.executable, bin_str] if bin_str.endswith(".py") else [bin_str]) + [
+        "--model", str(model), "--config", str(config),
+        "--vocab", str(vocab), "--greedy", "--max_tokens", str(max_tokens),
+        "--stdin", "--eot_marker", *extra_flags,
+    ]
     proc = subprocess.run(
-        [str(binary), "--model", str(model), "--config", str(config),
-         "--vocab", str(vocab), "--greedy", "--max_tokens", str(max_tokens),
-         "--stdin", "--eot_marker", *extra_flags],
+        cmd,
         input=("\n".join(prompts) + "\n").encode("utf-8"),
         capture_output=True, timeout=7200,
     )

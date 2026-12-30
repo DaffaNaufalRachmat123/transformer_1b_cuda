@@ -154,8 +154,8 @@ def run_infer_one(
     """Run ./build_infer/infer greedily (--temperature 0.0) and capture continuation + top-k token probs."""
     t0 = time.time()
     tmp_prompt_file = None
-    cmd = [
-        infer_bin,
+    is_py_infer = str(infer_bin).endswith(".py")
+    cmd = ([sys.executable, infer_bin] if is_py_infer else [infer_bin]) + [
         "--model", model_path,
         "--config", config_path,
         "--vocab", vocab_dir,

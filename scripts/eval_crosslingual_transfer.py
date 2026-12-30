@@ -277,10 +277,12 @@ def _run_persistent_infer_batch(
     """
     if not items:
         return {}
-    n_workers = max(1, min(int(workers), len(items)))
+    is_py_infer = str(infer_bin).endswith(".py")
+    # Avoid multiplying VRAM copies when running a GPU Python backend unless user explicitly wants 1-2
+    eff_workers = min(int(workers), 1) if (is_py_infer and Path(infer_bin).name == "infer_gpu.py") else int(workers)
+    n_workers = max(1, min(eff_workers, len(items)))
     bpe_bin = ROOT / "bpe_v10.bin"
-    base_cmd = [
-        infer_bin,
+    base_cmd = ([sys.executable, infer_bin] if is_py_infer else [infer_bin]) + [
         "--model", model_path,
         "--config", config_path,
         "--stdin",
@@ -290,7 +292,7 @@ def _run_persistent_infer_batch(
         "--top_p", "1.0",
         "--rep_penalty", "1.1",
     ]
-    if bpe_bin.is_file() and Path(vocab_dir).name == "vocab_10":
+    if (not is_py_infer) and bpe_bin.is_file() and Path(vocab_dir).name == "vocab_10":
         base_cmd += ["--bpe", str(bpe_bin)]
     else:
         base_cmd += ["--vocab", vocab_dir]
@@ -430,16 +432,17 @@ def _run_persistent_score_batch(
     """Score candidate continuations via persistent `./build_infer/infer --score_stdin --eot_marker`."""
     if not items:
         return {}
-    n_workers = max(1, min(int(workers), len(items)))
+    is_py_infer = str(infer_bin).endswith(".py")
+    eff_workers = min(int(workers), 1) if (is_py_infer and Path(infer_bin).name == "infer_gpu.py") else int(workers)
+    n_workers = max(1, min(eff_workers, len(items)))
     bpe_bin = ROOT / "bpe_v10.bin"
-    base_cmd = [
-        infer_bin,
+    base_cmd = ([sys.executable, infer_bin] if is_py_infer else [infer_bin]) + [
         "--model", model_path,
         "--config", config_path,
         "--score_stdin",
         "--eot_marker",
     ]
-    if bpe_bin.is_file() and Path(vocab_dir).name == "vocab_10":
+    if (not is_py_infer) and bpe_bin.is_file() and Path(vocab_dir).name == "vocab_10":
         base_cmd += ["--bpe", str(bpe_bin)]
     else:
         base_cmd += ["--vocab", vocab_dir]
