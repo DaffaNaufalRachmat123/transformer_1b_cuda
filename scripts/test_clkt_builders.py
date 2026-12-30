@@ -25,7 +25,9 @@ from llm_data_pipeline.mixing.crosslingual import (  # noqa: E402
     check_split_integrity,
     choose_edge,
     compute_direction_deficits,
+    crossic_pt_phase_spec,
     read_indexed_record,
+    render_crossic_pt_chunks,
     render_pair,
     valid_edges,
     write_indexed_shard,
@@ -194,6 +196,59 @@ class TestP2WikidataAnchorsScrubberAndIndexedShard(unittest.TestCase):
                 exposures_path=root / "manifests" / "exposures.jsonl",
             )
             self.assertTrue(rep["passed"], rep)
+
+
+class TestCrossICPTChunkingAndPhaseSpecs(unittest.TestCase):
+    def test_phase_specs_respect_swa_window_across_4k_to_128k(self):
+        for seq in (4096, 8192, 16384, 32768, 65536, 131072):
+            spec = crossic_pt_phase_spec(seq, swa_window=2048)
+            self.assertLessEqual(spec["chunk_tokens"], 1024)
+            self.assertLess(spec["max_total_tokens"], seq)
+            self.assertGreaterEqual(spec["max_langs"], 2)
+
+    def test_render_crossic_pt_chunks_zero_translate_and_swa_bound(self):
+        # Multi-paragraph comparable texts (with an injected stray <|translate|> to test defensive strip)
+        texts = {
+            "ko": ("광합성은 식물이 빛 에너지를 화학 에너지로 바꾸는 과정입니다. " * 18)
+                  + "\n\n"
+                  + ("엽록체 내부에서 이산화탄소와 물이 포도당과 산소로 전환됩니다. " * 18),
+            "id": ("Fotosintesis adalah proses tumbuhan mengubah energi cahaya menjadi energi kimia. <|translate|> " * 18)
+                  + "\n\n"
+                  + ("Di dalam kloroplas, karbon dioksida dan air diubah menjadi glukosa dan oksigen. " * 18),
+        }
+        rendered, meta = render_crossic_pt_chunks(texts, ["ko", "id"], chunk_tokens=200, max_total_tokens=2000)
+        self.assertNotIn("<|translate|>", rendered)
+        self.assertFalse(meta["has_translate_tag"])
+        self.assertEqual(meta["emitted_langs"], ["ko", "id"])
+        self.assertGreater(meta["target_byte_offset"], 0)
+        self.assertGreaterEqual(meta["n_chunks"], 4)
+        # Adjacent cross-lingual chunks must stay well inside swa_window=2048
+        self.assertLess(meta["max_adjacent_cross_lang_span_tokens"], 1024)
+        # Verify emitted_blocks preserves every paragraph cleanly without dropping multi-paragraph blocks
+        self.assertEqual(len(meta["emitted_blocks"]), meta["n_chunks"])
+        for lg, body in meta["emitted_blocks"]:
+            self.assertIn(lg, ("ko", "id"))
+            self.assertNotIn("<|translate|>", body)
+            self.assertIn(body, rendered)
+
+    def test_crossicpt_180b_and_220b_configs_valid(self):
+        for cfg_name in ("clkt_180b_crossicpt.json", "clkt_220b_crossicpt.json"):
+            cfg = json.loads((ROOT / "llm_data_pipeline" / "configs" / cfg_name).read_text(encoding="utf-8"))
+            self.assertTrue(cfg["crossic_pt_policy"]["zero_synthetic_translation"])
+            self.assertTrue(cfg["crossic_pt_policy"]["forbid_translate_tag"])
+            self.assertEqual(sum(cfg["phase_pct"]), 100)
+            self.assertEqual(len(cfg["context"]), 6)
+            self.assertNotIn("parallel", cfg["alignment_subquotas_ratio"])
+
+    def test_dense_unspaced_cjk_markdown_urls_respect_chunk_bound(self):
+        dense = "传统的单字节编码：" + "、".join(
+            f"[`'iso-8859-{i}'`](https://en.wikipedia.org/wiki/ISO/IEC_8859-{i})" for i in range(1, 45)
+        )
+        en_txt = "Character encoding maps code points to byte sequences across legacy single-byte pages. " * 25
+        rendered, meta = render_crossic_pt_chunks({"zh": dense, "en": en_txt}, ["zh", "en"], chunk_tokens=200, max_total_tokens=1600)
+        self.assertNotIn("<|translate|>", rendered)
+        self.assertLessEqual(meta["max_chunk_tokens"], 220)
+        self.assertLess(meta["max_adjacent_cross_lang_span_tokens"], 500)
 
 
 if __name__ == "__main__":

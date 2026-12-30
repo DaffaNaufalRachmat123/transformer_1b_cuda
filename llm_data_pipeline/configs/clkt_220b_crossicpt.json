@@ -1,0 +1,46 @@
+{
+  "schema_version": "clkt.v1",
+  "plan_name": "clkt_220b_crossicpt",
+  "description": "Zero-synthetic-translation CrossIC-PT 4D/5D plan for 1.37B at 220B tokens (SWA=2048 aware, 6 langs x all domains x 4K-128K)",
+  "total_tokens": 220000000000,
+  "alignment_pct": 10,
+  "control_alignment_pct": 5,
+  "budget_shares_candidate": {
+    "general": 25,
+    "knowledge": 45,
+    "code": 20,
+    "alignment": 10
+  },
+  "budget_shares_control": {
+    "general": 30,
+    "knowledge": 45,
+    "code": 20,
+    "alignment": 5
+  },
+  "alignment_subquotas_ratio": {
+    "crossic_pt_wiki": 55,
+    "crossic_pt_docs": 20,
+    "crossic_pt_multiway": 15,
+    "anchor": 10
+  },
+  "crossic_pt_policy": {
+    "zero_synthetic_translation": true,
+    "forbid_translate_tag": true,
+    "swa_window": 2048,
+    "phase_chunk_tokens": [320, 384, 448, 512, 768, 1024],
+    "phase_max_langs": [2, 3, 6, 6, 6, 6],
+    "non_en_direct_min_share": 0.40,
+    "eligible_domains": ["science", "technology", "math", "history", "geography", "humanities", "code", "cybersec"],
+    "monolingual_only_domains": ["general", "fiction"]
+  },
+  "phase_pct": [65, 15, 8, 6, 4, 2],
+  "context": [4096, 8192, 16384, 32768, 65536, 131072],
+  "rope_theta_global": [500000, 500000, 750000, 1000000, 2500000, 5000000],
+  "phase_labels": ["base_4k", "mid_8k", "long_16k", "long_32k", "long_64k", "long_128k"],
+  "languages": ["en", "ja", "id", "ko", "zh", "ar"],
+  "max_group_repeats": 4,
+  "arch_config": "config_1b_128k.json",
+  "vocab_dir": "vocab_10",
+  "lr_schedule": "wsd",
+  "seed": 42
+}

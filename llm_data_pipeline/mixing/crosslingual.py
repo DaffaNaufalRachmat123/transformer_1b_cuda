@@ -209,6 +209,228 @@ def render_interleaved(
     return "\n\n".join(parts)
 
 
+# Empirically calibrated UTF-8 bytes per vocab_10 token (matches build_128k_longctx_corpus.py)
+_VOCAB10_BPT: dict[str, float] = {
+    "en": 3.50,
+    "id": 4.19,
+    "ja": 3.73,
+    "ko": 3.41,
+    "zh": 2.88,
+    "ar": 3.25,
+}
+_SENT_SPLIT_RE = re.compile(r"(?<=[.!?。！？؟])\s+|(?<=[。！？])")
+
+
+def _count_tokens(text: str, lang: str, tokenizer=None) -> int:
+    if not text:
+        return 0
+    if tokenizer is not None:
+        return len(tokenizer.encode(text, add_bos=False, add_eos=False))
+    bpt = _VOCAB10_BPT.get(normalize_lang(lang), 3.40)
+    return max(1, int(round(len(text.encode("utf-8")) / bpt)))
+
+
+def crossic_pt_phase_spec(seq_len: int, swa_window: int = 2048) -> dict[str, int]:
+    """Return SWA-aware CrossIC-PT interleaving parameters for each 4K..128K phase.
+
+    Guarantees `chunk_tokens <= swa_window // 2` so every adjacent cross-lingual pair
+    fits cleanly inside all Sliding Window Attention layers (3 of 4 layers in config_1b_128k.json).
+    """
+    half_swa = max(128, swa_window // 2)
+    if seq_len <= 4096:
+        chunk = min(320, half_swa)
+        return {"seq_len": seq_len, "max_langs": 2, "chunk_tokens": chunk, "max_total_tokens": min(3600, seq_len - 256)}
+    if seq_len <= 8192:
+        chunk = min(384, half_swa)
+        return {"seq_len": seq_len, "max_langs": 3, "chunk_tokens": chunk, "max_total_tokens": min(7400, seq_len - 256)}
+    if seq_len <= 16384:
+        chunk = min(448, half_swa)
+        return {"seq_len": seq_len, "max_langs": 6, "chunk_tokens": chunk, "max_total_tokens": min(15000, seq_len - 512)}
+    if seq_len <= 32768:
+        chunk = min(512, half_swa)
+        return {"seq_len": seq_len, "max_langs": 6, "chunk_tokens": chunk, "max_total_tokens": min(30000, seq_len - 1024)}
+    if seq_len <= 65536:
+        chunk = min(768, half_swa)
+        return {"seq_len": seq_len, "max_langs": 6, "chunk_tokens": chunk, "max_total_tokens": min(60000, seq_len - 2048)}
+    chunk = min(1024, half_swa)
+    return {"seq_len": seq_len, "max_langs": 6, "chunk_tokens": chunk, "max_total_tokens": min(120000, seq_len - 4096)}
+
+
+def split_text_semantic_chunks(
+    text: str,
+    lang: str,
+    chunk_tokens: int = 320,
+    tokenizer=None,
+) -> list[str]:
+    """Split a document into semantic chunks <= `chunk_tokens` on paragraph/sentence boundaries.
+
+    Never splits mid-word or mid-UTF8 codepoint; strips any accidental `<|translate|>` / `<|endoftext|>`.
+    """
+    clean = str(text or "").replace("\r\n", "\n").replace("\r", "\n")
+    clean = clean.replace(TRANSLATE_TAG, " ").replace(DOC_SEP, "\n\n").strip()
+    if not clean:
+        return []
+    if _count_tokens(clean, lang, tokenizer) <= chunk_tokens:
+        return [clean]
+
+    # Break into paragraphs first, then sentences if any paragraph exceeds chunk_tokens
+    units: list[str] = []
+    for para in [p.strip() for p in re.split(r"\n\s*\n", clean) if p.strip()]:
+        if _count_tokens(para, lang, tokenizer) <= chunk_tokens:
+            units.append(para)
+        else:
+            sents = [s.strip() for s in _SENT_SPLIT_RE.split(para) if s.strip()]
+            for sent in sents:
+                if _count_tokens(sent, lang, tokenizer) <= chunk_tokens:
+                    units.append(sent)
+                else:
+                    # Graceful word/character fallback for extremely long single sentences (e.g. CJK without spaces)
+                    words = sent.split(" ")
+                    if len(words) > 1:
+                        buf: list[str] = []
+                        for w in words:
+                            cand = (" ".join(buf + [w])).strip()
+                            if buf and _count_tokens(cand, lang, tokenizer) > chunk_tokens:
+                                units.append(" ".join(buf))
+                                buf = [w]
+                            else:
+                                buf.append(w)
+                        if buf:
+                            units.append(" ".join(buf))
+                    else:
+                        step_chars = max(32, int(chunk_tokens * _VOCAB10_BPT.get(normalize_lang(lang), 3.0) * 0.55))
+                        pos = 0
+                        slen = len(sent)
+                        while pos < slen:
+                            end = min(slen, pos + step_chars)
+                            piece = sent[pos:end].strip()
+                            # Shrink slice if dense URL/markdown/CJK symbols still exceed chunk_tokens
+                            while len(piece) > 16 and _count_tokens(piece, lang, tokenizer) > chunk_tokens:
+                                end = pos + max(16, (end - pos) * 2 // 3)
+                                piece = sent[pos:end].strip()
+                            if piece:
+                                units.append(piece)
+                            pos = max(pos + 1, end)
+
+    chunks: list[str] = []
+    cur: list[str] = []
+    for u in units:
+        cand = ("\n\n".join(cur + [u])).strip()
+        if cur and _count_tokens(cand, lang, tokenizer) > chunk_tokens:
+            chunks.append("\n\n".join(cur))
+            cur = [u]
+        else:
+            cur.append(u)
+    if cur:
+        chunks.append("\n\n".join(cur))
+    return chunks
+
+
+def render_crossic_pt_chunks(
+    texts: dict[str, str],
+    lang_order: list[str],
+    chunk_tokens: int = 320,
+    max_total_tokens: int = 3600,
+    tokenizer=None,
+) -> tuple[str, dict[str, Any]]:
+    """Render SWA-aware CrossIC-PT interleaved comparable chunks (0% <|translate|>).
+
+    Round-robin interleaves semantic chunks of length <= `chunk_tokens` across `lang_order`:
+      `<|lang_A|>\nA_chunk_0\n\n<|lang_B|>\nB_chunk_0\n\n<|lang_A|>\nA_chunk_1\n\n<|lang_B|>\nB_chunk_1...`
+
+    Guarantees:
+      - Zero `<|translate|>` tags anywhere in the output.
+      - Every adjacent cross-lingual chunk distance stays well within `swa_window=2048`.
+      - Fits cleanly inside `max_total_tokens` so `TokenPacker::try_feed_pair()` never truncates mid-record.
+    """
+    ordered_langs: list[str] = []
+    for lg in lang_order:
+        nlg = normalize_lang(lg)
+        if nlg in LANG_SET and nlg not in ordered_langs and str(texts.get(nlg, "")).strip():
+            ordered_langs.append(nlg)
+    if len(ordered_langs) < 2:
+        raise ValueError(f"CrossIC-PT requires >= 2 populated languages, got: {ordered_langs}")
+
+    chunks_by_lang: dict[str, list[str]] = {
+        lg: split_text_semantic_chunks(texts[lg], lg, chunk_tokens=chunk_tokens, tokenizer=tokenizer)
+        for lg in ordered_langs
+    }
+    ordered_langs = [lg for lg in ordered_langs if chunks_by_lang.get(lg)]
+    if len(ordered_langs) < 2:
+        raise ValueError("CrossIC-PT requires >= 2 non-empty languages after chunking")
+
+    max_rounds = max(len(chunks_by_lang[lg]) for lg in ordered_langs)
+    emitted: list[tuple[str, str, int]] = []  # (lang, block_text, tok_count)
+    total_toks = 0
+
+    for ridx in range(max_rounds):
+        for lg in ordered_langs:
+            if ridx >= len(chunks_by_lang[lg]):
+                continue
+            block = f"{CANONICAL_LANG_TAGS[lg]}\n{chunks_by_lang[lg][ridx]}"
+            btok = _count_tokens(block, lg, tokenizer) + 2  # separator overhead
+            # Always emit at least round 0 for the first 2 languages if possible; stop before exceeding budget
+            if emitted and (total_toks + btok > max_total_tokens):
+                # If we haven't emitted the second language yet, trim the block to fit remaining room
+                emitted_langs = {x[0] for x in emitted}
+                if len(emitted_langs) < 2:
+                    rem = max(64, max_total_tokens - total_toks - 8)
+                    sub = split_text_semantic_chunks(chunks_by_lang[lg][ridx], lg, chunk_tokens=rem, tokenizer=tokenizer)
+                    if sub:
+                        block = f"{CANONICAL_LANG_TAGS[lg]}\n{sub[0]}"
+                        btok = _count_tokens(block, lg, tokenizer) + 2
+                        emitted.append((lg, block, btok))
+                        total_toks += btok
+                break
+            emitted.append((lg, block, btok))
+            total_toks += btok
+        else:
+            continue
+        break
+
+    rendered = "\n\n".join(b for _, b, _ in emitted)
+    assert TRANSLATE_TAG not in rendered, "CrossIC-PT must never emit <|translate|>"
+
+    # Compute target_byte_offset = start of the first non-opening language block
+    first_lang = emitted[0][0]
+    target_byte_offset = 0
+    prefix_parts: list[str] = []
+    for lg, b, _ in emitted:
+        if lg != first_lang:
+            target_byte_offset = len(("\n\n".join(prefix_parts) + "\n\n").encode("utf-8"))
+            break
+        prefix_parts.append(b)
+
+    # Measure maximum token distance between consecutive chunks of different languages
+    max_chunk_tok = max(t for _, _, t in emitted)
+    max_adj_gap = 0
+    for i in range(1, len(emitted)):
+        if emitted[i][0] != emitted[i - 1][0]:
+            max_adj_gap = max(max_adj_gap, emitted[i - 1][2] + emitted[i][2])
+
+    emitted_counts: dict[str, int] = {}
+    emitted_blocks: list[tuple[str, str]] = []
+    for lg, block, _ in emitted:
+        emitted_counts[lg] = emitted_counts.get(lg, 0) + 1
+        tag_prefix = CANONICAL_LANG_TAGS[lg] + "\n"
+        body = block[len(tag_prefix):] if block.startswith(tag_prefix) else block
+        emitted_blocks.append((lg, body))
+
+    meta = {
+        "lang_order": ordered_langs,
+        "emitted_langs": list(dict.fromkeys(lg for lg, _, _ in emitted)),
+        "emitted_blocks": emitted_blocks,
+        "n_chunks": len(emitted),
+        "chunks_by_lang": emitted_counts,
+        "total_tokens": _count_tokens(rendered, first_lang, tokenizer) if tokenizer is not None else total_toks,
+        "max_chunk_tokens": max_chunk_tok,
+        "max_adjacent_cross_lang_span_tokens": max_adj_gap,
+        "target_byte_offset": target_byte_offset,
+        "has_translate_tag": False,
+    }
+    return rendered, meta
+
+
 def check_split_integrity(records: Iterable[dict[str, Any]]) -> list[str]:
     """Detect reversed-direction or same-group leakage across splits (e.g. train vs test)."""
     group_splits: dict[str, set[str]] = {}
