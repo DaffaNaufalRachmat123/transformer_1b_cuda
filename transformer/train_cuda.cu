@@ -646,6 +646,24 @@ static std::vector<PhaseConfig> compute_phases(uint64_t total_tokens) {
                 { 16384,  13'500'000'000ULL, 5000000.0f, "anneal_16k"  },
                 {131072,   8'500'000'000ULL, 5000000.0f, "anneal_128k" },
             };
+        } else if (g_curriculum_spec == "260b_128k" || g_curriculum_spec == "260B_128K") {
+            // Tier A 1.37B 6-language Plan v3.5 8-phase progressive curriculum (260B exact):
+            // 5-Domain Precision Patch (0 tokens reduced from any other domain):
+            //   code_docs 34.50B (S2 20.0%), math_reasoning 24.20B (S2 14.4%),
+            //   parallel_bridges 11.70B (4.50%, front-loaded S0 4.80% CrossIC-PT + Anchors),
+            //   books_literature 16.15B (64K-128K non-EN Wikisource + DOAB),
+            //   natural_sciences 15.05B / medicine 12.00B / law 11.70B, cybersec 13.50B, unknown 14.20B.
+            //   (S0: 152.0B, S1: 83.0B w/ 13B@128K Peak LR, S2 WSD Annealing: 25.0B @ theta=5.0M constant).
+            out = {
+                {  4096, 152'000'000'000ULL,  500000.0f, "base_4k"     },
+                {  8192,  26'500'000'000ULL,  500000.0f, "mid_8k"      },
+                { 16384,  17'000'000'000ULL,  750000.0f, "long_16k"    },
+                { 32768,  14'500'000'000ULL, 1000000.0f, "long_32k"    },
+                { 65536,  12'000'000'000ULL, 2500000.0f, "long_64k"    },
+                {131072,  13'000'000'000ULL, 5000000.0f, "long_128k"   },
+                { 16384,  15'500'000'000ULL, 5000000.0f, "anneal_16k"  },
+                {131072,   9'500'000'000ULL, 5000000.0f, "anneal_128k" },
+            };
         } else {
             // Parse comma-separated "seq:tokens[@theta]" entries
             size_t start = 0;
@@ -1426,7 +1444,7 @@ int main(int argc, char** argv) {
             printf("  --wsd_decay_tokens <N>    WSD decay/anneal tokens (supports K/M/B) [auto: 10%%]\n");
             printf("  --wsd_decay_shape <name>  WSD decay curve: 'sqrt', 'cosine', or 'linear' [sqrt]\n");
             printf("  --min_lr <float>          Floor LR [auto: 0.0 for WSD, 0.1*lr for cosine]\n");
-            printf("  --curriculum <spec>       Context curriculum: '100b', '180b_128k', '220b_128k', '225b_128k', '235b_128k', '240b_128k', or 'seq:toks[@theta],...'\n");
+            printf("  --curriculum <spec>       Context curriculum: '100b', '180b_128k', '220b_128k', '225b_128k', '235b_128k', '240b_128k', '260b_128k', or 'seq:toks[@theta],...'\n");
             printf("  --clkt_manifest <path>    CLKT 5D manifest JSON (enables pair-preserving packer & non-PAD budget)\n");
             printf("  --clkt_debug_mask         Verify doc_id/pos_id/mask invariants for every CLKT PairSpan\n");
             printf("  --clkt_eval_probes <path> CLKT dev probes JSONL for phase-end evaluation gate\n");

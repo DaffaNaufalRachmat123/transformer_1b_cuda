@@ -46,11 +46,11 @@ BYTES_PER_TOKEN = {
     "code": 3.040, "math": 3.562, "mixed": 3.500,
 }
 TARGET_SHARE_5 = {"english": 0.27, "japanese": 0.30, "code": 0.19, "math": 0.15, "mixed": 0.09}
-# Plan v3.4 (240B): Weighted-average 240B 9-bucket shares across Stage 0 (142B) + Stage 1 (76B) + Stage 2 (22B)
+# Plan v3.5 (260B): Weighted-average 260B 9-bucket shares across Stage 0 (152B) + Stage 1 (83B) + Stage 2 (25B)
 TARGET_SHARE_9 = {
-    "english": 0.134, "indonesian": 0.100, "chinese": 0.116,
-    "japanese": 0.125, "korean": 0.130, "arabic": 0.172,
-    "code": 0.116, "math": 0.078, "mixed": 0.029,
+    "english": 0.121, "indonesian": 0.094, "chinese": 0.108,
+    "japanese": 0.116, "korean": 0.122, "arabic": 0.168,
+    "code": 0.133, "math": 0.093, "mixed": 0.045,
 }
 TARGET_SHARE = TARGET_SHARE_9
 SPECIALS = ["<|endoftext|>", "<|system|>", "<|user|>", "<|assistant|>", "<|end|>",

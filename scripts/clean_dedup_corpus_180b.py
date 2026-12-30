@@ -638,7 +638,17 @@ def route_bucket(branch: str, text: str, lang: str) -> str | None:
     if branch == "01a_formal_math_code":
         code_hits = sum(1 for p in ("#include", "int ", "void ", "return ", "function ", "const ", "class ", "struct ", "func ", "package ", "public ", "def ", "=>", "->", "};") if p in text[:3000])
         return "code" if code_hits >= 3 else "math"
-    if branch in ("03b_ar_stem_code_math_cyber", "03c_zh_edu_stem_code_math", "03e_ko_longctx_stem_code", "03f_ja_longctx_stem_code", "03g_id_longctx_stem_code"):
+    if branch == "04l_math_6lang_hq":
+        return "math"
+    if branch == "04m_code_6lang_hq":
+        return "code"
+    if branch in (
+        "03b_ar_stem_code_math_cyber", "03c_zh_edu_stem_code_math", "03e_ko_longctx_stem_code",
+        "03f_ja_longctx_stem_code", "03g_id_longctx_stem_code",
+        "04a_ar_hplt_hq", "04b_ar_101b_fw2", "04c_zh_edu_hq", "04d_zh_hplt_fw2",
+        "04e_ko_edu_hq", "04f_ko_hplt_fw2", "04g_ja_edu_books", "04h_ja_hplt_fw2",
+        "04i_id_hplt_edu", "04j_id_news_fw2", "04k_cybersec_6lang_hq", "04n_books_stem_6lang_hq",
+    ):
         low = text[:3000].lower()
         code_hits = sum(1 for p in ("#include", "function ", "return ", "class ", "struct ", "import ", "const ", "def ", "=>", "};", "```") if p in low)
         math_hits = sum(1 for p in ("\\frac", "\\begin{", "$$", "theorem", "equation", "معادلة", "رياضيات", "数学", "方程", "방정식", "수학", "matematika", "persamaan") if p in low)
@@ -678,6 +688,7 @@ def main() -> int:
     c175 = Path(r"D:\transformer_175b_data\corpus_175b")
     c50 = Path(r"D:\transformer_50b_ext\corpus_50b_ext")
     c25 = Path(r"D:\transformer_175b_data\corpus_balance_25b")
+    c103 = Path(r"D:\transformer_175b_data\corpus_opsi1_103b")
 
     print(f"=== V2 8-Stage Zero-NSFW Surgical Cleaner ({args.mode.upper()} mode) -> {args.out_dir} ===", flush=True)
     tok_bytes = load_old_decoder(vocab_old)
@@ -717,6 +728,20 @@ def main() -> int:
         ("bal_25b", c25 / "03f_ja_longctx_stem_code"),
         ("bal_25b", c25 / "03g_id_longctx_stem_code"),
         ("bal_25b", c25 / "03h_parallel_6lang_longctx"),
+        ("opsi1_103b", c103 / "04a_ar_hplt_hq"),
+        ("opsi1_103b", c103 / "04b_ar_101b_fw2"),
+        ("opsi1_103b", c103 / "04c_zh_edu_hq"),
+        ("opsi1_103b", c103 / "04d_zh_hplt_fw2"),
+        ("opsi1_103b", c103 / "04e_ko_edu_hq"),
+        ("opsi1_103b", c103 / "04f_ko_hplt_fw2"),
+        ("opsi1_103b", c103 / "04g_ja_edu_books"),
+        ("opsi1_103b", c103 / "04h_ja_hplt_fw2"),
+        ("opsi1_103b", c103 / "04i_id_hplt_edu"),
+        ("opsi1_103b", c103 / "04j_id_news_fw2"),
+        ("opsi1_103b", c103 / "04k_cybersec_6lang_hq"),
+        ("opsi1_103b", c103 / "04l_math_6lang_hq"),
+        ("opsi1_103b", c103 / "04m_code_6lang_hq"),
+        ("opsi1_103b", c103 / "04n_books_stem_6lang_hq"),
     ]
 
     args.out_dir.mkdir(parents=True, exist_ok=True)

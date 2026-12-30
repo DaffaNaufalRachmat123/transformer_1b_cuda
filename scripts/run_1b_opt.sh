@@ -10,7 +10,8 @@
 #   bash scripts/run_1b_opt.sh ablation          # 2B-token Muon vs AdamW comparison (Gate G2)
 #   bash scripts/run_1b_opt.sh pretrain100b      # Full 100B-token production curriculum launch
 #   bash scripts/run_1b_opt.sh pretrain180b_128k # Tier A 1.37B 180B 4K->128K curriculum w/ phase upload + VRAM OOM gate
-#   bash scripts/run_1b_opt.sh pretrain240b_128k # Tier A 1.37B 240B Plan v3.4 (flagship cybersec 13.5B + unknown 14.2B, recommended)
+#   bash scripts/run_1b_opt.sh pretrain260b_128k # Tier A 1.37B 260B Plan v3.5 (5-Domain Patch: Code 34.5B, Math 24.2B, CLKT 11.7B, Cyber 13.5B, recommended)
+#   bash scripts/run_1b_opt.sh pretrain240b_128k # Tier A 1.37B 240B Plan v3.4
 #   bash scripts/run_1b_opt.sh pretrain235b_128k # Tier A 1.37B 235B Plan v3.3
 #   bash scripts/run_1b_opt.sh pretrain225b_128k # Tier A 1.37B 225B Plan v3.2
 #   bash scripts/run_1b_opt.sh pretrain220b_128k # Tier A 1.37B 220B legacy alias
@@ -208,18 +209,19 @@ case "$MODE" in
             $FP8_ARGS $DDP_ARGS
         ;;
 
-    pretrain240b_128k|pretrain235b_128k|pretrain225b_128k|pretrain220b_128k)
+    pretrain260b_128k|pretrain240b_128k|pretrain235b_128k|pretrain225b_128k|pretrain220b_128k)
         detect_gpus
         detect_fp8
         ARCH_128K="${ARCH_CFG_128K:-config_1b_128k.json}"
         CURR_NAME="${1#pretrain}"
-        DECAY_TOKS="22B"
+        DECAY_TOKS="25B"
+        if [ "$CURR_NAME" = "240b_128k" ]; then DECAY_TOKS="22B"; fi
         if [ "$CURR_NAME" = "235b_128k" ]; then DECAY_TOKS="21.5B"; fi
         if [ "$CURR_NAME" = "225b_128k" ]; then DECAY_TOKS="20.5B"; fi
         if [ "$CURR_NAME" = "220b_128k" ]; then DECAY_TOKS="20B"; fi
-        echo "=== [Production Tier A 1.37B] ${CURR_NAME} Plan v3.4 8-Phase 4K->128K + 3-Stage Domain Shifting ==="
+        echo "=== [Production Tier A 1.37B] ${CURR_NAME} Plan v3.5 8-Phase 4K->128K + 3-Stage Shifting + Front-Loaded CLKT ==="
         echo "  GPUs=${NUM_GPUS} | FP8='${FP8_ARGS:-off}' | Arch=${ARCH_128K} | Vocab=${VOCAB_DIR} | Ckpt=${CKPT_DIR}"
-        echo "  128K Peak LR before WSD Decay (${DECAY_TOKS} @ theta=5M) | Cybersec 13.5B + Unknown 14.2B | Auto VRAM OOM Gate: ON"
+        echo "  128K Peak LR before WSD Decay (${DECAY_TOKS} @ theta=5M) | Code 34.5B + Math 24.2B + CLKT 11.7B + Cyber 13.5B | Auto VRAM OOM Gate: ON"
         mkdir -p "$CKPT_DIR"
         ./build/train_pretrain_cuda \
             --arch_config "$ARCH_128K" \
@@ -305,7 +307,7 @@ case "$MODE" in
         ;;
 
     *)
-        echo "Usage: bash scripts/run_1b_opt.sh {verify|smoke|ablation|pretrain100b|pretrain180b_128k|pretrain220b_128k|pretrain225b_128k|pretrain235b_128k|pretrain240b_128k|pretrain_clkt}"
+        echo "Usage: bash scripts/run_1b_opt.sh {verify|smoke|ablation|pretrain100b|pretrain180b_128k|pretrain220b_128k|pretrain225b_128k|pretrain235b_128k|pretrain240b_128k|pretrain260b_128k|pretrain_clkt}"
         exit 1
         ;;
 esac

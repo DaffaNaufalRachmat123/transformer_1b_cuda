@@ -100,20 +100,20 @@ inline float lang_sample_weight(Language l, int phase = 0,
             }
             BucketWeights(int phase_idx, bool with_id, bool with_ko, bool with_zh, bool with_ar) {
                 if (with_id && with_ko && with_zh && with_ar) {
-                    // Plan v3.4 (240b_128k): 3-stage Domain & Language Shifting (cybersec 13.50B [5.62%] + unknown 14.20B [5.92%])
-                    //   Stage 0 (p0 base_4k, 0-142B):       Foundation (eff EN ~24%, Code 10.1%, Math 6.4%)
-                    //   Stage 1 (p1..p5 8K-128K, 142-218B): Mid-Train  (eff EN ~21%, Code 12.9%, Math 9.2%)
-                    //   Stage 2 (p6..p7 anneal, 218-240B):  WSD Decay  (eff EN ~18%, Code 16.4%, Math 11.8%)
+                    // Plan v3.5 (260b_128k): 3-stage Domain & Language Shifting + Front-Loaded CLKT (5-Domain Patch)
+                    //   Stage 0 (p0 base_4k, 0-152B):       Foundation (eff EN ~24.2%, Code 11.3%, Math 7.5%, Mixed 4.8% front-load!)
+                    //   Stage 1 (p1..p5 8K-128K, 152-235B): Mid-Train  (eff EN ~21.6%, Code 14.9%, Math 11.1%, Mixed 4.1%)
+                    //   Stage 2 (p6..p7 anneal, 235-260B):  WSD Decay  (eff EN ~19.2%, Code 20.0%, Math 14.4%, Mixed 4.0%)
                     const int st = (phase_idx <= 0) ? 0 : (phase_idx <= 5 ? 1 : 2);
-                    const float def_en[3]    = {0.162f, 0.107f, 0.051f};
-                    const float def_id[3]    = {0.101f, 0.100f, 0.099f};
-                    const float def_zh[3]    = {0.116f, 0.115f, 0.114f};
-                    const float def_ja[3]    = {0.125f, 0.124f, 0.123f};
-                    const float def_ko[3]    = {0.131f, 0.130f, 0.129f};
-                    const float def_ar[3]    = {0.173f, 0.171f, 0.170f};
-                    const float def_code[3]  = {0.101f, 0.129f, 0.164f};
-                    const float def_math[3]  = {0.064f, 0.092f, 0.118f};
-                    const float def_mixed[3] = {0.027f, 0.032f, 0.032f};
+                    const float def_en[3]    = {0.150f, 0.095f, 0.036f};
+                    const float def_id[3]    = {0.095f, 0.093f, 0.090f};
+                    const float def_zh[3]    = {0.109f, 0.107f, 0.105f};
+                    const float def_ja[3]    = {0.117f, 0.116f, 0.113f};
+                    const float def_ko[3]    = {0.123f, 0.121f, 0.118f};
+                    const float def_ar[3]    = {0.170f, 0.167f, 0.154f};
+                    const float def_code[3]  = {0.113f, 0.149f, 0.200f};
+                    const float def_math[3]  = {0.075f, 0.111f, 0.144f};
+                    const float def_mixed[3] = {0.048f, 0.041f, 0.040f};
                     en    = env_or("TW_W_EN",    def_en[st]);
                     id    = env_or("TW_W_ID",    def_id[st]);
                     zh    = env_or("TW_W_ZH",    def_zh[st]);
