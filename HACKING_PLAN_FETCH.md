@@ -1,10 +1,10 @@
 # HACKING_PLAN_FETCH.md — Audit Korpus `D:\korpus_bahasa` & Cakupan Fase `4K–128K`
 
-> **Tanggal Audit:** `2026-12-30` (`20:24 WIB` / `13:24 UTC`)  
-> **Referensi Target:** `HACKING_PLAN.md` (`14.20B` token — Domain #13 `unknown`, `6` Bahasa, `8` Sub-Cabang, `8` Fase Context `4K–128K`)  
+> **Tanggal Audit:** `2026-12-30` (`20:24 WIB` / `13:24 UTC`) · **Revisi Konverter:** `2026-12-31`  
+> **Referensi Target:** `HACKING_PLAN.md` **v3** (`14.20B` token — Domain #13 `unknown`, `6` Bahasa, `8` Sub-Cabang, `8` Fase Context `4K–128K`)  
 > **Sumber Data:** `D:\korpus_bahasa\data\hacking\*.jsonl`  
 > **Laporan JSON Mentah:** `D:\korpus_bahasa\data\hacking_conversion_and_phase_report.json`  
-> **Skrip Audit & Konversi:** `scripts/convert_hacking_raw_to_supported.py`
+> **Skrip Audit & Konversi:** `scripts/convert_hacking_raw_to_supported.py` (`246` ekstensi) · `scripts/audit_hacking_formats.py`
 
 ---
 
@@ -192,4 +192,113 @@ Setelah konversi selesai:
    python scripts/audit_hacking_formats.py --strict
    ```
 2. Jika hasil konversi dan laporan sudah diverifikasi, folder mentah di `D:\korpus_bahasa\kerja_hacking\repos\` bisa langsung dihapus agar tidak memakan puluhan GB di Disk `D:`.
+
+---
+
+## 8. Ekstensi Baru yang Didukung (v3 — `2026-12-31`)
+
+Audit fetch menemukan banyak format yang **tidak bisa dikonversi** oleh versi skrip sebelumnya (`.pdf`, `.pptx`, `.docx`, `.html`, teks/kode saja = `119` ekstensi). Sekarang `scripts/convert_hacking_raw_to_supported.py` mendukung **`246` ekstensi** (`22` biner→teks + `224` teks/kode/konfigurasi) + `26` file tanpa ekstensi.
+
+### 8.1 Biner → Teks (`DOC_EXTS`, butuh library)
+
+| Ekstensi | Ekstraktor | Library | Catatan |
+| :--- | :--- | :--- | :--- |
+| `.pdf` | `extract_pdf` | `pymupdf` | full-text per halaman |
+| `.pptx` | `extract_pptx` | `python-pptx` | slide + tabel + notes |
+| `.docx` | `extract_docx` | `python-docx` | paragraf + tabel |
+| `.xlsx` | `extract_xlsx` | `openpyxl` | sel per baris `" | "`, guard `20.000` baris |
+| `.odt` `.odp` `.ods` | `extract_odf` | `beautifulsoup4`, `lxml` | baca `content.xml` via `zipfile` |
+| `.epub` | `extract_epub` | `beautifulsoup4`, `lxml` | semua `*.xhtml` per bab |
+| `.rtf` | `extract_rtf` | *stdlib* | buang `fonttbl`/`colortbl`/`stylesheet`, decode `\'hh` |
+| `.html` `.htm` `.xhtml` `.shtml` | `extract_html` | `beautifulsoup4`, `lxml` | tanpa `<script>`/`<style>`/`<svg>` |
+| `.mht` `.mhtml` | `extract_mhtml` | `beautifulsoup4`, `lxml` | **arsip capture halaman phishing** |
+| `.eml` `.emlx` `.mbox` | `extract_eml` | *stdlib* `email` | **header phishing** (`From`, `Reply-To`, `SPF`, `DKIM`) + body |
+| `.ipynb` | `extract_ipynb` | *stdlib* `json` | sumber sel markdown + kode, tanpa output biner |
+| `.srt` `.vtt` `.sbv` | `extract_transcript` | *stdlib* | transkrip talk konferensi tanpa timestamp |
+
+### 8.2 Teks / Kode / Konfigurasi (`TEXT_CODE_EXTS`, *stdlib* saja)
+
+| Kategori | Ekstensi baru yang ditambahkan | Alasan (dari audit fetch) |
+| :--- | :--- | :--- |
+| **Markup / dokumentasi** | `.mdx` `.rest` `.asciidoc` `.creole` `.textile` `.djot` `.pod` `.pod6` `.rdoc` `.texi` `.texinfo` `.info` `.man` `.nroff` `.roff` `.1`–`.9` `.me` `.ms` | man page & dokumentasi tool GNU (nmap, tcpdump, aircrack-ng) |
+| **Low-level / RE / exploit** | `.inc` `.lds` `.ld` `.def` `.idc` `.idapython` `.bpf` `.cna` `.dis` `.hex` `.map` | IDA script, linker script, Cobalt Strike `.cna`, disassembly dump |
+| **Assembly & arsitektur lain** | `.sx` `.f` `.f77` `.f90` `.f95` `.f03` `.for` `.v` `.sv` `.svh` `.vhd` `.vhdl` | firmware/HDL, kursus assembly |
+| **Bahasa non-mainstream** | `.jl` `.dart` `.ex` `.exs` `.erl` `.hrl` `.hs` `.lhs` `.ml` `.mli` `.fs` `.fsx` `.fsi` `.clj` `.cljs` `.cljc` `.edn` `.vb` `.bas` `.dpr` `.tcl` `.awk` `.sed` `.el` `.lsp` `.scm` `.ss` `.rkt` `.prolog` `.pro` `.raku` `.p6` `.cr` `.pas` `.pp` `.adb` `.ads` `.d` `.thy` `.agda` `.lean` | writeup CTF multi-bahasa memakai bahasa eksotis |
+| **Web template / server-side** | `.jsp` `.asp` `.aspx` `.cfm` `.pug` `.ejs` `.hbs` `.mustache` `.liquid` `.j2` `.jinja` `.twig` `.tpl` | payload & lab web exploitation |
+| **Smart contract** | `.sol` `.vy` `.cairo` `.move` `.circom` `.sage` | CTF blockchain & audit kontrak |
+| **Keamanan / deteksi** | `.snort` `.sigma` `.kql` `.spl` `.hql` `.nse` `.yar`/`.yara` | rule SIEM/IDS/AV |
+| **Konfigurasi sistem** | `.properties` `.plist` `.reg` `.inf` `.service` `.socket` `.desktop` `.env` `.editorconfig` `.gitignore` `.gitattributes` `.dockerignore` `.rules` `.tfvars` `.nix` `.bzl` `.bazel` | hardening & persistence (forensik) |
+| **Data / notebook** | `.ndjson` `.lockfile` `.ipp` `.tpp` `.inl` `.hxx` `.mts` `.cts` `.ksh` `.fish` `.nu` `.psw` | varian format umum |
+
+### 8.3 File Tanpa Ekstensi (`EXTENSIONLESS_NAMES`, `26` nama)
+
+`Dockerfile` · `Containerfile` · `Makefile` · `GNUmakefile` · `Rakefile` · `Gemfile` · `Vagrantfile` · `Jenkinsfile` · `PKGBUILD` · `Kconfig` · `BUILD` · `WORKSPACE` · `meson.build` · `configure` · `INSTALL` · `README` · `CHANGELOG` · `CONTRIBUTING` · `AUTHORS` · `.bashrc` · `.zshrc` · `.profile` · `.vimrc` · `.inputrc` · `.gitconfig`
+
+> Sebelumnya file-file ini **selalu dilewati** karena `Path.suffix` bernilai `""`.
+
+### 8.4 Dikecualikan (boilerplate / noise) — *deteksi kualitas*
+
+| Pola | Alasan |
+| :--- | :--- |
+| `LICENSE` `LICENCE` `COPYING` `NOTICE` `PATENTS` `CODE_OF_CONDUCT` | teks lisensi berulang; mendominasi token tanpa pengetahuan domain (setiap repo punya) |
+| `*.lock` `package-lock.json` `yarn.lock` `pnpm-lock.yaml` `Cargo.lock` `poetry.lock` `composer.lock` `Gemfile.lock` `Pipfile.lock` `go.sum` | bisa puluhan MB per repo, hampir 0 sinyal |
+| `*.min.js` `*.min.css` `*.min.mjs` `*.bundle.js` `*.chunk.js` | minified, satu baris, merusak window `4K` |
+| `*.pyc` | biner |
+
+Direktori yang dilewati: `.git` `.github` `node_modules` `__pycache__` `.venv` `venv` `dist` `build` `target` `vendor` `.idea` `.vscode` `.mypy_cache` `.pytest_cache` `.ruff_cache` `.tox` `.gradle` `.next` `.nuxt` `bower_components` `jspm_packages` `coverage` `.terraform` `site-packages` `Pods` `DerivedData` `.cache` `__MACOSX`.
+
+### 8.5 Perilaku baru yang penting
+
+1. **`ImportError` dipisah** dari error parse lain: pesan laporan langsung menyebut perintah `pip install` yang dibutuhkan, bukan `ModuleNotFoundError` buram.
+2. **Counter baru** `files_skipped_boilerplate` di laporan JSON agar terlihat berapa banyak noise yang dibuang.
+3. **Verifikasi lokal (dijalankan `2026-12-31`):** semua `12` ekstraktor biner diuji pada fixture sintetis (`.eml`, `.rtf`, `.srt`, `.ipynb`, `.odt`, `.epub`, `.mhtml`) → keluaran teks bersih; detektor bahasa `id`/`en`/`ar` benar pada teks uji.
+
+---
+
+## 9. Inventaris Skrip: Ada vs Fiktif
+
+`HACKING_PLAN.md` v2 menyebut `5` skrip yang **tidak ada** di repo. Status per `2026-12-31`:
+
+| Skrip yang disebut v2 | Status | Pengganti / tindakan |
+| :--- | :--- | :--- |
+| `scripts/convert_hacking_raw_to_supported.py` | ✅ **ADA** | diperluas ke `246` ekstensi (§8) |
+| `scripts/audit_hacking_formats.py` | ✅ **DIBUAT** (`2026-12-31`) | gate format + higiene V4 + skema + mismatch bahasa |
+| `scripts/pack_repos_topo_128k.py` | ✅ **ADA** (tidak berubah) | dipakai untuk fase `64K`–`128K` |
+| `scripts/fetch_hacking_offensive_security_2026.py` | ❌ **TIDAK ADA** | adaptasi `scripts/fetch_cybersec_defensive_6lang_2026.py` |
+| `scripts/curate_hacking_corpus.py` | ❌ **TIDAK ADA** | pakai `scripts/clean_dedup_corpus_180b.py` |
+| `scripts/tokenize_hacking_corpus.py` | ❌ **TIDAK ADA** | adaptasi `scripts/build_corpus6_defensive.py` |
+| `scripts/compress_hacking_corpus.py` | ❌ **TIDAK ADA** | bungkus kompresor Zstd-15 yang sudah ada |
+
+### 9.1 `audit_hacking_formats.py` — apa yang digagalkan (`--strict` → exit `1`)
+
+1. **FORMAT** — ekstensi di `data/` di luar whitelist (`.jsonl`, `.jsonl.gz`, `.json.gz`, `.json`, `.txt`, `.tsv`, `.parquet`, `.tok.zst`, `.zstidx`, `.idx.jsonl`).
+2. **RAW** — masih ada file *convertible* di `kerja_hacking/repos/` (artinya konversi belum selesai, raw belum boleh dihapus).
+3. **HIGIENE** — `\ufffd` > 0 · control char > 0 · markdown fence ganjil · dokumen `< 80` karakter · teks kosong.
+4. **SKEMA** — JSONL tanpa key `id`/`text`/`lang`/`subcabang`/`tokens`, `lang` di luar 6 bahasa, `subcabang` di luar 8 sub-cabang.
+5. **LABEL** — mismatch label bahasa deklarasi vs deteksi isi `> 5%` (ambang bisa diubah `--lang-mismatch-tolerance`).
+
+Laporan JSON: `D:\korpus_bahasa\data\hacking_format_audit.json`.
+
+```powershell
+# laporan saja
+python scripts/audit_hacking_formats.py
+# gate keras (dipakai sebelum menghapus raw & sebelum training)
+python scripts/audit_hacking_formats.py --strict --max-errors 200
+```
+
+---
+
+## 10. Kaitan ke `HACKING_PLAN.md` v3
+
+Audit di dokumen ini adalah **§0 Diagnosis** pada `HACKING_PLAN.md` v3:
+
+| Temuan audit | Jawaban di plan v3 |
+| :--- | :--- |
+| `760.97M` / `5.36%` (gap `13.439B`) | Tabel A (`Core 5.56B` + `Adjacency 8.64B`) + Tabel D (supply ledger per sub-cabang = tepat `14.20B`) |
+| `KO 1.44M` / `ID 0.37M` | Tabel C (ledger bahasa) + Fase 1 checklist (`KO 2.44B`, `ID 1.72B`) |
+| `0` dokumen `> 16K` | Tabel E (native long-doc + `pack_repos_topo_128k.py`, `2.59B` packed) |
+| `web 38.7%` vs `crypto 1.4%` | Tabel B (matriks 8×6 exact) + Fase 3 checklist |
+| `26` URL mati & `15` dataset HF fiktif | Tabel D v3 (semua `✅`/`🧪` terverifikasi) |
+
+**Status fetch:** konversi raw boleh dijalankan sekarang (§7), tetapi **pemenuhan `14.20B` belum tercapai** — perlu `13.439B` tambahan sesuai Tabel D.
 

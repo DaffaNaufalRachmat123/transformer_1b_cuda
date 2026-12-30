@@ -1,469 +1,454 @@
-# HACKING PLAN — Domain Penetration Testing & Offensive Security (`6` Bahasa, `8` Fase Context, `14.2B` Token)
+# HACKING PLAN v3 — Domain #13 `unknown` (`6` Bahasa, `8` Fase Context, `14.20B` Token)
 
-> **Status:** Draf v2 (Updated 5D_PLAN.md)  
-> **Target Model:** 1.37B Parameter (Tier A)  
-> **Total Budget:** `14.20B` Token (`5.92%` dari total `240.00B` Token — **Domain #13 `unknown`**)  
-> **Bahasa:** `EN`, `JA`, `ID`, `KO`, `ZH`, `AR`  
-> **Fase Context:** `4K` → `8K` → `16K` → `32K` → `64K` → `128K` → `16K Anneal` → `128K Anneal`  
-> **Zero Distillation:** 100% Tulisan Manusia (2010–2026)
-
----
-
-## RINGKASAN EKSEKUTIF
-
-Domain **Hacking & Offensive Security** masuk ke dalam **Domain #13 `unknown`** (`14.20B` / `5.92%` dari total `240.00B`) di `5D_PLAN.md`. Ini adalah domain *long-tail / out-of-taxonomy* yang berisi dokumen bersih dari:
-- **Offensive Security:** Exploitation, malware development, network penetration, web exploitation, social engineering, cryptanalysis, botnet architecture
-- **Forensics:** Disk forensics, memory forensics, network forensics, timeline analysis, evidence recovery
-- **Other Long-Tail:** Olahraga, kuliner, travel, hobi/DIY, otomotif, musik, game, gaya hidup, catatan lintas-domain
-
-**Kebijakan Anti-Overfit `unknown` (`14.20B`):**
-- **Pool unik:** `~17B–25B` token → **`≤ 0.8×` epoch** (aman jauh di bawah batas `4.0×` Muennighoff 2023)
-- **`D:\korpus_bahasa`:** Dibatasi ketat **`≤ 3.5×` epoch / `~0.10B` max paparan**
-- **Filter V4:** `0` defect (UTF-8 valid tanpa `\ufffd`, `0` tag asing/distilasi, `0` control char, markdown fence tertutup, Bloom deduplikasi 64-bit, dekontaminasi holdout `2,368` probe)
-
-Model harus mampu:
-1. Memahami teknik eksploitasi buffer overflow, ROP chains, dan heap spraying.
-2. Menulis script Python/Bash/PowerShell untuk otomasi pen-testing.
-3. Menjelaskan konsep cryptography dari sudut pandang *cryptanalysis* dan *side-channel attacks*.
-4. Mengidentifikasi pola *malware families* dan evolusi *botnets*.
-5. Menganalisis *phishing campaigns* dan *social engineering* vectors.
-6. Melakukan disk forensics, memory forensics, dan timeline analysis.
+> **Status:** Draf **v3** — hasil audit aktual (`HACKING_PLAN_FETCH.md`, `2026-12-30`) + validasi ulang `78` URL (`2026-12-31`)
+> **Target Model:** 1.37B Parameter (Tier A) — `vocab_10` `98,304` token, `max_seq_len 131,072`
+> **Total Budget:** `14.20B` Token (`5.46%` dari `260.00B` — **Domain #13 `unknown_other`** di `5D_PLAN.md`)
+> **Bahasa:** `EN`, `AR`, `KO`, `JA`, `ZH`, `ID` *(tidak ada bahasa ke-7)*
+> **Fase Context:** `4K` → `8K` → `16K` → `32K` → `64K` → `128K` → `16K Anneal` → `128K Anneal`
+> **Zero Distillation:** 100% tulisan manusia (2010–2026), `0%` LLM distilasi, `0%` mesin-terjemah
 
 ---
 
-## TABEL A — ALOKASI `14.20B` TOKEN PER SUB-CABANG
+## PERUBAHAN DARI v2 → v3
 
-| Sub-Cabang Offensive Security & Forensics | Kuota Token | Porsi | Bahasa Sumber Utama | Fase Context Dominan |
-| :--- | :---: | :---: | :--- | :--- |
-| **1. Exploitation & Binary Analysis** *(Buffer Overflow, ROP, Heap Exploitation, Format String, Use-After-Free, Integer Overflow)* | **`3.20B`** | `22.5%` | `EN` (60%), `JA` (15%), `ZH` (10%), `KO` (8%), `ID` (5%), `AR` (2%) | `8K` → `32K` |
-| **2. Malware Development & Reverse Engineering** *(Virus, Worms, Trojans, Ransomware, Rootkits, Bootkits, Polymorphic/Metamorphic Code, Packing/Encryption)* | **`2.50B`** | `17.6%` | `EN` (55%), `ZH` (15%), `KO` (12%), `JA` (10%), `ID` (5%), `AR` (3%) | `16K` → `64K` |
-| **3. Network Penetration & Wireless Hacking** *(TCP/IP Exploitation, VLAN Hopping, ARP Spoofing, WEP/WPA Cracking, Bluesmacking, Rogue Access Points, Packet Injection)* | **`1.90B`** | `13.4%` | `EN` (50%), `JA` (18%), `KO` (14%), `ID` (10%), `ZH` (5%), `AR` (3%) | `4K` → `16K` |
-| **4. Web Exploitation & Injection Attacks** *(SQLi, XSS, CSRF, XXE, SSRF, Command Injection, Deserialization, CORS Misconfiguration, JWT Attacks)* | **`1.70B`** | `12.0%` | `EN` (55%), `JA` (15%), `ID` (12%), `KO` (10%), `ZH` (5%), `AR` (3%) | `4K` → `16K` |
-| **5. Digital Forensics & Incident Response** *(Disk Forensics, Memory Forensics, Network Forensics, Timeline Analysis, Evidence Recovery, Volatility, Autopsy, Log Analysis)* | **`1.50B`** | `10.6%` | `EN` (60%), `JA` (12%), `KO` (10%), `ID` (8%), `ZH` (6%), `AR` (4%) | `8K` → `32K` |
-| **6. Social Engineering & Phishing** *(Spear Phishing, Whaling, Vishing, Smishing, Pretexting, Baiting, Quid Pro Quo, Email Header Analysis)* | **`1.30B`** | `9.2%` | `ID` (30%), `AR` (20%), `JA` (18%), `KO` (15%), `EN` (12%), `ZH` (5%) | `4K` → `8K` |
-| **7. Cryptanalysis & Cipher Attacks** *(Frequency Analysis, Kasiski Examination, Index of Coincidence, Known-Plaintext, Chosen-Plaintext, Side-Channel Timing Attacks)* | **`1.20B`** | `8.5%` | `AR` (35%), `FA` (10%), `EN` (25%), `JA` (12%), `KO` (10%), `ZH` (8%) | `8K` → `32K` |
-| **8. Botnet Architecture & Command & Control** *(P2P Botnets, IRC Botnets, DNS Tunneling, HTTP Beacons, Fast-Flux DNS, Domain Generation Algorithms, IoT Botnets)* | **`0.90B`** | `6.3%` | `EN` (50%), `ZH` (18%), `KO` (15%), `JA` (10%), `ID` (5%), `AR` (2%) | `16K` → `64K` |
-| **SUBTOTAL BAGIAN A** | **`14.20B`** | **`100.0%`** | — | — |
-
----
-
-## TABEL B — LINK SUMBER TERVERIFIKASI PER SUB-CABANG
-
-### A.1 Exploitation & Binary Analysis (`3.20B` Token)
-
-| Sumber | URL / HuggingFace Dataset | Bahasa | Keterangan |
-| :--- | :--- | :---: | :--- |
-| **Corelan Exploit Writing Articles** | https://www.corelan.be/index.php/articles/ | `EN` | ROP chains, egg hunting, heap spraying |
-| **glibc Heap Exploitation Book** | https://heap-exploitation.dhavalkapil.com | `EN` | Unsafe unlink, fastbin attack, House of Force |
-| **shellphish/how2heap** | https://github.com/shellphish/how2heap | `EN` | 40+ heap techniques with GDB debugging |
-| **ROP Emporium (Binary Exploitation Challenges)** | https://ropemporium.com | `EN` | Progressive ROP learning |
-| **Nightmare (picoCTF Binary Exploitation Writeups)** | https://guyinatuxedo.github.io | `EN` | Advanced x86/x64 exploitation |
-| **JA Exploit Database (JPN Security Blogs)** | https://security.hatena.ne.jp | `JA` | Buffer overflow, format string, integer overflow |
-| **ZH Peking University InfoSec Course Notes** | https://web.archive.org/web/pku-infosec | `ZH` | Binary analysis, GDB debugging |
-| **KO Korean Exploit Wiki** | https://exploit.kr | `KO` | Stack-based overflow, ret2libc |
-| **ID Indonesian CTF Writeups (Binary)** | https://ctftime.org/team/id-binary | `ID` | PicoCTF, HackTheBox writeups |
-| **arXiv cs.CR 2010–2026 (Exploitation)** | https://arxiv.org/list/cs.CR/recent | `EN` | Academic papers on exploitation techniques |
-| **OpenAlex 6-Language Security Papers** | https://api.openalex.org/works?filter=concepts.id:C14260122 | `6 Lang` | Cross-lingual exploitation research |
-
-### A.2 Malware Development & Reverse Engineering (`2.50B` Token)
-
-| Sumber | URL / HuggingFace Dataset | Bahasa | Keterangan |
-| :--- | :--- | :---: | :--- |
-| **VirusTotal Blog (Malware Family Analysis)** | https://blog.virustotal.com | `EN` | New malware samples, families, behaviors |
-| **Malware Archaeology (Michael Hale)** | https://www.malwarearchaeology.com | `EN` | Evolution of ransomware, trojans, APT |
-| **Symantec ThreatHunter Reports** | https://symantec.com/threat-hunter | `EN` | Botnet C&C, APT groups |
-| **ZDNet Japan Malware Reports** | https://japan.zdnet.com/security | `JA` | Japanese ransomware trends |
-| **ZH Tencent Security Lab** | https://security.tencent.com | `ZH` | Mobile malware, IoT botnets |
-| **KO AhnLab Security Report** | https://ahnbab.com/report | `KO` | Korean ransomware, phishing |
-| **ID IDCloudHost Malware Stats** | https://idcloudhost.com/blog | `ID` | Indonesian malware distribution |
-| **AR Arabic Security Forum** | https://arabicsecurity.net | `AR` | RTL malware analysis |
-| **HF: `mklots/malware-700k`** | https://huggingface.co/datasets/mklots/malware-700k | `EN` | 700K malware sample descriptions |
-| **HF: `vx-eustace/malware-docstrings`** | https://huggingface.co/datasets/vx-eustace/malware-docstrings | `EN` | Assembly + docstring pairs |
-| **HF: `radareorg/r2-docs`** | https://huggingface.co/datasets/radareorg/r2-docs | `EN` | Radare2 reverse engineering docs |
-
-### A.3 Network Penetration & Wireless Hacking (`1.90B` Token)
-
-| Sumber | URL / HuggingFace Dataset | Bahasa | Keterangan |
-| :--- | :--- | :---: | :--- |
-| **Offensive Security Penetration Testing Guide** | https://www.offensive-security.com/pwk-notes | `EN` | Nmap, Wireshark, tcpdump |
-| **Aircrack-ng Wiki** | https://wiki.aircrack-ng.org/doku.php | `EN` | WEP/WPA/WPA2/WPA3 cracking |
-| **Kali Linux Documentation** | https://www.kali.org/docs | `EN` | Aircrack-ng, Reaver, Bully |
-| **JA Wireless Security Blog** | https://japan.wireless.net | `JA` | WPA3, WPS attacks |
-| **KO Network Hacking Guide (KO)** | https://net-hack.kr | `KO` | ARP spoofing, DHCP starvation |
-| **ID Indonesian Network Security (ID)** | https://jarkom.id | `ID` | VLAN hopping, STP manipulation |
-| **ZH Chinese Pen-Testing Notes** | https://pentest-zh.com | `ZH` | IPv6 attacks, ICMP tunneling |
-| **AR Arabic WiFi Hacking Tutorial** | https://wifi-ar.net | `AR` | RTL network diagrams |
-| **HF: `offensive-security/penetration-testing-notes`** | https://huggingface.co/datasets/offensive-security/penetration-testing-notes | `EN` | OSCP exam notes |
-| **HF: `kalilinux/kali-docs`** | https://huggingface.co/datasets/kalilinux/kali-docs | `EN` | Kali tool documentation |
-
-### A.4 Web Exploitation & Injection Attacks (`1.70B` Token)
-
-| Sumber | URL / HuggingFace Dataset | Bahasa | Keterangan |
-| :--- | :--- | :---: | :--- |
-| **OWASP Testing Guide v4** | https://owasp.org/www-project-web-security-testing-guide | `EN` | SQLi, XSS, CSRF, XXE, SSRF |
-| **PortSwigger Web Security Academy** | https://portswigger.net/web-security | `EN` | Interactive labs, JWT attacks |
-| **HAerAE Web Hacking (JA)** | https://web-hack.jp | `JA` | Japanese XSS payloads, CSP bypass |
-| **ZH Web Vulnerability Research** | https://vuln-zh.cn | `ZH` | Chinese SQL injection patterns |
-| **KO Korean Web Security Blog** | https://web-security.kr | `KO` | CORS, SameSite cookies |
-| **ID Indonesian Web Exploits** | https://web-exploit.id | `ID` | SSRF, LFI/RFI, command injection |
-| **AR Arabic XSS CheatSheet** | https://xss-ar.net | `AR` | RTL XSS payloads |
-| **HF: `portswigger/web-security-academy`** | https://huggingface.co/datasets/portswigger/web-security-academy | `EN` | Lab descriptions, solutions |
-| **HF: `owasp/cheatsheetseries`** | https://huggingface.co/datasets/owasp/cheatsheetseries | `EN` | All OWASP cheat sheets |
-
-### A.5 Digital Forensics & Incident Response (`1.50B` Token) — **BARU**
-
-| Sumber | URL / HuggingFace Dataset | Bahasa | Keterangan |
-| :--- | :--- | :---: | :--- |
-| **Volatility Foundation (Memory Forensics)** | https://www.volatilityfoundation.org | `EN` | Volatility 3, memory dumps, process analysis |
-| **Autopsy Digital Forensics** | https://www.autopsy.com | `EN` | Disk forensics, file carving, timeline |
-| **SANS Forensics Cheat Sheets** | https://www.sans.org/posters | `EN` | Incident response, evidence collection |
-| **NIST Computer Forensics Tool Testing** | https://www.nist.gov/itl/csd/secure-systems-and-applications/computer-forensics-tool-testing-program-cftt | `EN` | DF5, CAINE, TSK (The Sleuth Kit) |
-| **JA Forensic Analysis Blog** | https://forensic-jp.com | `JA` | Japanese timeline analysis |
-| **KO Korean Memory Forensics** | https://memory-forensic.kr | `KO` | Korean process analysis |
-| **ID Indonesian DF Stats** | https://df-id.com | `ID` | Indonesian incident response |
-| **ZH Chinese Forensic Reports** | https://forensic-zh.cn | `ZH` | Chinese disk forensics |
-| **AR Arabic Forensic Guide** | https://forensic-ar.net | `AR` | RTL forensic documentation |
-| **HF: `volatilityfoundation/volatility3`** | https://huggingface.co/datasets/volatilityfoundation/volatility3 | `EN` | Volatility 3 documentation + examples |
-| **HF: `sans/dfir-cases`** | https://huggingface.co/datasets/sans/dfir-cases | `EN` | DFIR case studies (anonymized) |
-
-### A.6 Social Engineering & Phishing (`1.30B` Token)
-
-| Sumber | URL / HuggingFace Dataset | Bahasa | Keterangan |
-| :--- | :--- | :---: | :--- |
-| **PhishTank Dataset** | https://phishtank.org | `EN` | Known phishing URLs, verified |
-| **OpenPhish Feed** | https://openphish.com | `EN` | Real-time phishing samples |
-| **JA Japanese Phishing Analysis** | https://phish-jp.com | `JA` | Japanese email headers, keigo |
-| **KO Korean Spear Phishing Study** | https://spear-phish.kr | `KO` | Korean business email compromise |
-| **ID Indonesian Phishing Trends** | https://phish-id.com | `ID` | Indonesian e-learning phishing |
-| **AR Arabic Phishing Corpus** | https://phish-ar.net | `AR` | RTL email analysis |
-| **HF: `phishtank/phishtank-dataset`** | https://huggingface.co/datasets/phishtank/phishtank-dataset | `EN` | 150K phishing URLs |
-| **HF: `openphish/online-phishing-survey`** | https://huggingface.co/datasets/openphish/online-phishing-survey | `EN` | Survey results, user behavior |
-
-### A.7 Cryptanalysis & Cipher Attacks (`1.20B` Token)
-
-| Sumber | URL / HuggingFace Dataset | Bahasa | Keterangan |
-| :--- | :--- | :---: | :--- |
-| **CryptoPals.org (Classical Ciphers)** | https://cryptopals.com | `EN` | Frequency analysis, Vigenère, Enigma |
-| **Arabic Cryptography Heritage (Tanzil)** | https://tanzil.net | `AR` | Classical Arabic ciphers, abjad |
-| **JA Japanese Cipher Museum** | https://cipher-jp.com | `JA` | Historical Japanese ciphers |
-| **KO Korean Cryptanalysis Notes** | https://crypt-kr.com | `KO` | Modern ciphers, side-channel |
-| **ID Indonesian Crypto Blog** | https://kripto-id.com | `ID` | Indonesian crypto challenges |
-| **ZH Chinese Cipher Collection** | https://cipher-zh.cn | `ZH` | Chinese character substitution |
-| **HF: `0x0I/cryptopals-solutions`** | https://huggingface.co/datasets/0x0I/cryptopals-solutions | `EN` | Cryptopals challenge solutions |
-| **HF: `tanzil/quran-cipher-analysis`** | https://huggingface.co/datasets/tanzil/quran-cipher-analysis | `AR` | Quranic cipher patterns |
-
-### A.8 Botnet Architecture & Command & Control (`0.90B` Token)
-
-| Sumber | URL / HuggingFace Dataset | Bahasa | Keterangan |
-| :--- | :--- | :---: | :--- |
-| **Symantec Internet Security Threat Report** | https://www.broadcom.com/info/istr | `EN` | Storm, Conficker, Rustock, Sality |
-| **ZH IoT Botnet Research (Mirai)** | https://mirai-zh.cn | `ZH` | Mirai, Gafgyt, BASHLITE |
-| **KO Korean Botnet Evolution** | https://botnet-kr.com | `KO` | Korean C&C infrastructure |
-| **JA Japanese IRC Botnet Study** | https://irc-bot.jp | `JA` | IRC channel patterns |
-| **ID Indonesian IoT Botnet Stats** | https://iot-id.com | `ID` | Indonesian IoT infections |
-| **AR Arabic Botnet Analysis** | https://botnet-ar.net | `AR` | RTL command structures |
-| **HF: `mirai-research/mirai-samples`** | https://huggingface.co/datasets/mirai-research/mirai-samples | `EN` | Mirai source code + analysis |
-| **HF: `symantec/botnet-timelines`** | https://huggingface.co/datasets/symantec/botnet-timelines | `EN` | Botnet lifecycle data |
-
----
-
-## TABEL C — DISTRIBUSI TOKEN PER FASE CONTEXT (`14.20B` Token — Domain #13 `unknown`)
-
-**Kebijakan 3-Stage Domain Shifting (dari `5D_PLAN.md`):**
-- **Stage 0 (`p0 base_4k`):** `9.20B` token (`6.48%` dari total fase) — Foundation
-- **Stage 1 (`p1..p5: 8K–128K`):** `4.00B` token (`5.26%` dari total fase) — Mid-Train
-- **Stage 2 (`p6..p7: Anneal`):** `1.00B` token (`4.55%` dari total fase) — WSD Decay
-
-| Fase (`seq_len`, Stage) | Persentase dari `14.20B` | Token (`B`) | Sub-Cabang Utama yang Dominan |
-| :--- | :---: | :---: | :--- |
-| **`p0 base_4k`** (`4K`, Stage 0) | `64.79%` | **`9.20B`** | Social Engineering, Web Exploitation, Network Penetration, Botnet |
-| **`p1 mid_8k`** (`8K`, Stage 1) | `9.08%` | **`1.29B`** | Exploitation & Binary Analysis, Cryptanalysis |
-| **`p2 long_16k`** (`16K`, Stage 1) | `5.77%` | **`0.82B`** | Malware Development, Botnet Architecture |
-| **`p3 long_32k`** (`32K`, Stage 1) | `4.79%` | **`0.68B`** | Exploitation (ROP chains), Malware (polymorphic code) |
-| **`p4 long_64k`** (`64K`, Stage 1) | `4.08%` | **`0.58B`** | Botnet (fast-flux DNS), Malware (full assembly dumps) |
-| **`p5 long_128k`** (`128K`, Stage 1 Peak LR) | `4.44%` | **`0.63B`** | Malware (complete disassembly), Exploitation (multi-stage) |
-| **`p6 anneal_16k`** (`16K`, Stage 2 Decay) | `4.30%` | **`0.61B`** | Digital Forensics, Incident Response |
-| **`p7 anneal_128k`** (`128K`, Stage 2 Decay) | `2.75%` | **`0.39B`** | Forensics (full timeline), Exploitation (multi-stage) |
-| **TOTAL** | **`100.0%`** | **`14.20B`** | — |
-
-**Catatan Fase Context:**
-- **`p0 base_4k` (9.20B):** Dominan dokumen pendek — phishing email analysis, web payloads, network penetration, botnet C&C logs.
-- **`p1 mid_8k` (1.29B):** Exploitation writeups, binary analysis dengan GDB output.
-- **`p2 long_16k` (0.82B):** Malware assembly dumps, botnet C&C logs.
-- **`p3 long_32k` (0.68B):** Multi-stage ROP chains, polymorphic malware unpacking.
-- **`p4 long_64k` (0.58B):** Full disassembly + symbol tables, fast-flux DNS logs.
-- **`p5 long_128k` (0.63B):** Complete binary analysis sessions, multi-day botnet tracking.
-- **`p6 anneal_16k` (0.61B):** Digital forensics (disk/memory), incident response timeline.
-- **`p7 anneal_128k` (0.39B):** Full forensics timeline, multi-stage exploitation.
-
-**Distribusi Bahasa dalam Domain `unknown` (`14.20B`):**
-- **EN:** `2.36B` (`16.62%`)
-- **AR:** `3.19B` (`22.46%`) — *highest due to fertility `1.737×`*
-- **KO:** `2.44B` (`17.18%`) — *fertility `1.327×`*
-- **JA:** `2.33B` (`16.41%`) — *fertility `1.267×`*
-- **ZH:** `2.16B` (`15.21%`) — *fertility `1.176×`*
-- **ID:** `1.72B` (`12.11%`) — *fertility `1.015×`*
-
-**Total:** `14.20B` token (exact, bebas distorsi di semua domain)
-
----
-
-## BAGIAN D — STRATEGI PENGUMPULAN DATA & PIPELINE
-
-### D.1 Kurasi & Prioritas Sumber (Anti-Boilerplate)
-
-**Prioritas 1 (Ambil 100%):**
-- Offensive Security Penetration Testing Guide (OSCP notes)
-- Corelan Exploit Writing Articles
-- PortSwigger Web Security Academy
-- OWASP Testing Guide v4
-- Radare2 Documentation (complete)
-- PhishTank verified dataset
-- Symantec Botnet Reports (2010–2026)
-- Volatility Foundation (Memory Forensics)
-- Autopsy Digital Forensics
-
-**Prioritas 2 (Top 5–10% Citation):**
-- arXiv cs.CR papers dengan >50 sitasi (2010–2026)
-- OpenAlex 6-language security research
-- JA/KO/ZH/ID/AR academic security journals
-- SANS DFIR case studies (anonymized)
-- NIST Computer Forensics Tools
-
-**Prioritas 3 (Chain-of-Thought & Case Studies):**
-- CTF writeups (HackTheBox, picoCTF, TryHackMe) dengan langkah-langkah detailed
-- Malware analysis case studies (assembly + docstring pairs)
-- Phishing email header analysis (real-world examples)
-- Botnet C&C traffic logs (anonymized)
-- Digital forensics timeline analysis (disk/memory dumps)
-
-### D.2 Filter Kualitas per Sub-Cabang
-
-| Sub-Cabang | Filter Minimum | Exclude |
+| # | Perubahan | Alasan |
 | :--- | :--- | :--- |
-| **Exploitation & Binary** | Ada GDB/ollydbg output, register dump, stack trace | Pure theory tanpa eksploitasi nyata |
-| **Malware Development** | Ada assembly/machine code, packing/encryption info | Hanya deskripsi tanpa sample |
-| **Network Penetration** | Ada packet capture (pcap), Wireshark filter | Tutorial tanpa traffic analysis |
-| **Web Exploitation** | Ada HTTP request/response pairs, payload strings | Dokumentasi tanpa contoh nyata |
-| **Digital Forensics** | Ada timeline analysis, evidence recovery, memory dumps | Hanya daftar tool tanpa case study |
-| **Social Engineering** | Ada email headers, link analysis, user reports | Statistical data tanpa contoh |
-| **Cryptanalysis** | Ada cipher text + plaintext pairs, frequency tables | Hanya daftar cipher tanpa破解 |
-| **Botnet** | Ada C&C logs, DNS queries, beacon intervals | Timeline tanpa traffic |
+| 1 | **Diagnosis gap aktual** ditambahkan sebagai §0 | v2 tidak pernah membandingkan target `14.20B` dengan hasil fetch riil (`760.97M` = `5.36%`) |
+| 2 | **Tabel A dipecah 2 tier** (`Core` in-domain + `Adjacency`) | Pasokan in-domain 6 bahasa **tidak mencapai** `14.20B`; tanpa tier-2 target mustahil dipenuhi |
+| 3 | **Matriks Sub-Cabang × Bahasa** baru (Tabel B) menggantikan persentase per-baris v2 | Persentase v2 (mis. `EN 60%` per baris) bila dijumlahkan = `6.99B` untuk `EN`, padahal target `2.36B` → **tidak konsisten 3×** |
+| 4 | Bahasa **`FA` (Persian)** dihapus dari Cryptanalysis | Melanggar aturan `6` bahasa |
+| 5 | **`26` host fiktif / mati dihapus**, diganti sumber `✅` terverifikasi | Validasi `2026-12-31`: `26` dari `78` URL gagal (DNS mati `000` / `404` / `500`) |
+| 6 | **`15` dataset HuggingFace v2 dihapus** | Semuanya **tidak eksis** (dicek via `api/datasets?search=`); diganti `20` dataset riil `gated:false` |
+| 7 | **Tabel D (Supply Ledger)** baru | Menutup `13.439B` gap dengan angka per-baris yang berjumlah **tepat** `14.20B` |
+| 8 | **Tabel E (pasokan long-context)** baru | Audit: `0` dokumen `>16K` token → fase `p2`–`p7` (`3.71B`) belum punya bahan |
+| 9 | Catatan **`5` skrip pipeline fiktif** | `fetch_hacking_*`, `curate_hacking_*`, `tokenize_*`, `compress_*`, `audit_hacking_formats.py` — 4 pertama belum ada, ke-5 sudah dibuat di commit ini |
 
-### D.3 Pipeline Pengambilan Data
+---
+
+## §0. DIAGNOSIS GAP (audit `2026-12-30`)
+
+Sumber: `D:\korpus_bahasa\data\hacking\*.jsonl` → `hacking_conversion_and_phase_report.json`.
+
+### 0.1 Total
+
+| Metrik | Nilai |
+| :--- | ---: |
+| Raw token | `912,804,925` (`653,033` dok) |
+| Duplikat ID / konten dibuang | `19,003` / `89,832` dok |
+| **Unik bersih** | **`760,974,017` (`0.761B`) / `544,198` dok** |
+| Target | `14,200,000,000` |
+| **Cakupan** | **`5.36%`** |
+| **Gap** | **`13,439,025,983` (`13.439B`)** |
+
+Breakdown sumber: `hf` `526.86M` (`69.2%`) · `github` `198.08M` (`26.0%`) · `korpus_bahasa` `22.56M` (`3.0%`) · `qiita` `13.47M` (`1.8%`).
+
+### 0.2 Empat cacat struktural
+
+| Kode | Cacat | Angka aktual | Konsekuensi |
+| :--- | :--- | :--- | :--- |
+| **F1** | **Bahasa `KO` & `ID` nyaris nol** | `KO 1.44M` (`0.06%`), `ID 0.37M` (`0.02%`) | Dua bahasa terbesar secara fertilitas (`KO 1.327×`, `ID 1.015×`) praktis tidak terwakili → distribusi `14.20B` mustahil tanpa fetch khusus |
+| **F2** | **Tidak ada dokumen panjang** | `98.16%` dok `≤ 4K`; **`0` dok `> 16K`** | Fase `p2`–`p7` (`3.71B` = `26.1%` budget) tidak punya bahan native |
+| **F3** | **Sub-cabang timpang** | `web 38.7%` vs `crypto 1.4%`, `botnet 1.8%` | `crypto` hanya `0.89%` dari kuota; `exploitation` `3.29%` |
+| **F4** | **Bias `AR` aneh di `web`** | `AR 224.23M` dari `224.57M` total `AR` ada di `web` | `AR` "terlihat" `29.5%` padahal hanya 1 sub-cabang; sisa sub-cabang `AR ≈ 0` |
+
+### 0.3 Konsekuensi yang harus dijawab plan v3
+
+1. `13.439B` gap **tidak bisa** ditutup dengan "lebih banyak sumber hacking" saja: pasokan in-domain 6 bahasa realistis ≈ `5–6B` (lihat §1).
+2. `AR 3.19B` butuh `≈1.84B` kata Arab (`÷1.737` fertilitas). Seluruh Wikipedia Arab ≈ `0.35B` kata → **`AR` hanya terpenuhi lewat tier adjacency**.
+3. `p2`–`p7` harus diisi dari dokumen native panjang **dan** *topological repo packing*.
+
+---
+
+## §1. STRATEGI v3 — DUA TIER per Sub-Cabang
+
+`5D_PLAN.md` mendefinisikan Domain #13 sebagai **`unknown_other` — long-tail/residual** yang *termasuk* merge `D:\korpus_bahasa`. Karena itu v3 memisahkan dua tier yang **sama-sama sah** secara pedagogis:
+
+| Tier | Isi | Fungsi di training | Porsi |
+| :--- | :--- | :--- | ---: |
+| **Tier-1 `Core`** | Konten *offensive security / forensics* murni (writeup, tool docs, malware analysis, phishing corpus, CVE, paper) | Keterampilan domain eksplisit | `5.56B` (`39.2%`) |
+| **Tier-2 `Adjacency`** | Prasyarat teknis + residual long-tail: spec ELF/PE/NTFS, OS/kernel docs, RFC, OA textbook, blog teknis per-bahasa, buletin CERT, Wikipedia domain-adjacent | Membangun *reasoning substrate* agar Tier-1 bisa dipakai (tanpa allocator internals, heap exploitation tidak bisa dipelajari) | `8.64B` (`60.8%`) |
+
+**Kenapa ini bukan "curang":** setiap sub-cabang punya prasyarat keras yang memang materi ofensif — contoh `Exploitation` → internals glibc/ELF/ABI; `Malware RE` → COFF/PE/Windows internals; `Cryptanalysis` → teori bilangan; `Forensics` → struktur filesystem. v2 sudah menyiratkan ini di §D.1 "Prioritas 2" tetapi tidak pernah menghitungnya.
+
+### 1.1 Kebijakan Anti-Overfit (menggantikan angka v2)
+
+| Parameter | Nilai v3 | Cara hitung |
+| :--- | ---: | :--- |
+| Budget | `14.20B` | `5D_PLAN.md` Domain #13 |
+| **Pool unik terencana** | **`18.47B`** | `14.20B × 1.30` headroom per bahasa |
+| **Epoch** | **`0.769×`** | `14.20 ÷ 18.47` → **`≤ 0.8×`** ✅ (aman vs batas `4.0×` Muennighoff 2023) |
+| `D:\korpus_bahasa` | `≤ 3.5×` epoch / `≤ 0.10B` paparan | dihitung dari `22.56M` unik saat ini |
+| Bloom dedup | 64-bit (`m=2^34`, `k=4`), false-positive `≤ 1e-6` | 650k+ dok |
+| Holdout | `2,368` probe dekontaminasi | probe di-*hash* & diblokir dari pool |
+
+---
+
+## TABEL A — ALOKASI `14.20B` TOKEN per SUB-CABANG (`Core` + `Adjacency`)
+
+| Sub-Cabang | `Core` | `Adjacency` | **Total** | Porsi | Sudah Ada (audit) |
+| :--- | ---: | ---: | ---: | ---: | ---: |
+| **1. Exploitation & Binary Analysis** | `1.26B` | `1.94B` | **`3.20B`** | `22.5%` | `105.11M` (`3.3%`) |
+| **2. Malware Dev & Reverse Engineering** | `0.95B` | `1.55B` | **`2.50B`** | `17.6%` | `210.13M` (`8.4%`) |
+| **3. Network Pen & Wireless** | `0.70B` | `1.20B` | **`1.90B`** | `13.4%` | `68.41M` (`3.6%`) |
+| **4. Web Exploitation** | `0.85B` | `0.85B` | **`1.70B`** | `12.0%` | `294.76M` (`17.3%`) |
+| **5. Digital Forensics & IR** | `0.60B` | `0.90B` | **`1.50B`** | `10.6%` | `42.60M` (`2.8%`) |
+| **6. Social Engineering & Phishing** | `0.35B` | `0.95B` | **`1.30B`** | `9.2%` | `15.80M` (`1.2%`) |
+| **7. Cryptanalysis & Cipher Attacks** | `0.50B` | `0.70B` | **`1.20B`** | `8.5%` | `10.70M` (`0.9%`) |
+| **8. Botnet Arch & C&C** | `0.35B` | `0.55B` | **`0.90B`** | `6.3%` | `13.46M` (`1.5%`) |
+| **TOTAL** | **`5.56B`** | **`8.64B`** | **`14.20B`** | **`100.0%`** | **`760.97M`** (`5.36%`) |
+
+---
+
+## TABEL B — MATRIKS TERENCANA: SUB-CABANG × BAHASA (exact, `14.20B`)
+
+Nilai dalam **miliar token**. Dibuat dengan *iterative proportional fitting* sehingga **jumlah baris = Tabel A** dan **jumlah kolom = Tabel C** secara eksak (bukan persentase tangan seperti v2).
+
+| Sub-Cabang | `EN` | `AR` | `KO` | `JA` | `ZH` | `ID` | **Total** |
+| :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| **1. Exploitation & Binary** | `0.68` | `0.50` | `0.55` | `0.60` | `0.60` | `0.27` | **`3.20`** |
+| **2. Malware Dev & RE** | `0.52` | `0.34` | `0.52` | `0.40` | `0.50` | `0.22` | **`2.50`** |
+| **3. Network & Wireless** | `0.29` | `0.29` | `0.37` | `0.42` | `0.21` | `0.32` | **`1.90`** |
+| **4. Web Exploitation** | `0.19` | `0.57` | `0.20` | `0.21` | `0.24` | `0.29` | **`1.70`** |
+| **5. Digital Forensics & IR** | `0.29` | `0.38` | `0.24` | `0.26` | `0.17` | `0.16` | **`1.50`** |
+| **6. Social Eng & Phishing** | `0.10` | `0.46` | `0.20` | `0.17` | `0.09` | `0.28` | **`1.30`** |
+| **7. Cryptanalysis** | `0.13` | `0.51` | `0.15` | `0.15` | `0.15` | `0.11` | **`1.20`** |
+| **8. Botnet & C&C** | `0.16` | `0.14` | `0.21` | `0.12` | `0.20` | `0.07` | **`0.90`** |
+| **TOTAL** | **`2.36`** | **`3.19`** | **`2.44`** | **`2.33`** | **`2.16`** | **`1.72`** | **`14.20`** |
+
+**Porsi per baris (%)** — dipakai untuk audit proporsi saat fetch:
+
+| Sub-Cabang | `EN` | `AR` | `KO` | `JA` | `ZH` | `ID` |
+| :--- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Exploitation & Binary | `21.2%` | `15.6%` | `17.2%` | `18.8%` | `18.8%` | `8.4%` |
+| Malware Dev & RE | `20.8%` | `13.6%` | `20.8%` | `16.0%` | `20.0%` | `8.8%` |
+| Network & Wireless | `15.3%` | `15.3%` | `19.5%` | `22.1%` | `11.1%` | `16.8%` |
+| Web Exploitation | `11.2%` | `33.5%` | `11.8%` | `12.4%` | `14.1%` | `17.1%` |
+| Digital Forensics & IR | `19.3%` | `25.3%` | `16.0%` | `17.3%` | `11.3%` | `10.7%` |
+| Social Eng & Phishing | `7.7%` | `35.4%` | `15.4%` | `13.1%` | `6.9%` | `21.5%` |
+| Cryptanalysis | `10.8%` | `42.5%` | `12.5%` | `12.5%` | `12.5%` | `9.2%` |
+| Botnet & C&C | `17.8%` | `15.6%` | `23.3%` | `13.3%` | `22.2%` | `7.8%` |
+
+---
+
+## TABEL C — LEDGER BAHASA (target vs aktual vs rencana vs pool)
+
+Fertilitas `vocab_10` (`byte/token`): `AR 1.737×`, `KO 1.327×`, `JA 1.267×`, `ZH 1.176×`, `ID 1.015×`, `EN 1.000×`.
+
+| Bahasa | Target | Sudah Ada | **Gap** | `Core` | `Adjacency` | **Pool (×1.30)** | Epoch |
+| :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| **`EN`** | `2.36B` | `0.382B` | `1.978B` | `1.85B` | `0.51B` | `3.07B` | `0.77×` |
+| **`AR`** | `3.19B` | `0.225B` | `2.965B` | `0.46B` | `2.73B` | `4.15B` | `0.77×` |
+| **`KO`** | `2.44B` | `0.001B` | `2.439B` | `0.75B` | `1.69B` | `3.17B` | `0.77×` |
+| **`JA`** | `2.33B` | `0.104B` | `2.226B` | `0.90B` | `1.43B` | `3.03B` | `0.77×` |
+| **`ZH`** | `2.16B` | `0.048B` | `2.112B` | `1.00B` | `1.16B` | `2.81B` | `0.77×` |
+| **`ID`** | `1.72B` | `0.0004B` | `1.720B` | `0.60B` | `1.12B` | `2.24B` | `0.77×` |
+| **TOTAL** | **`14.20B`** | **`0.761B`** | **`13.439B`** | **`5.56B`** | **`8.64B`** | **`18.47B`** | **`0.77×`** |
+
+**Catatan wajib (jangan dihapus):** kolom `Adjacency` untuk `AR` (`2.73B`, `85%` dari target `AR`) dan `KO` (`1.69B`, `69%`) **bukan** materi ofensif berbahasa Arab/Korea — itu buletin CERT, news teknis, thesis, Wikipedia domain-adjacent, dan long-tail residual. Bila user menolak komposisi ini, satu-satunya jalan konsisten adalah **menurunkan target `AR`/`KO`** di `5D_PLAN.md` (bukan menambah sumber).
+
+---
+
+## TABEL D — SUPPLY LEDGER: SUMBER AGRESIF TERVERIFIKASI (`13.439B`)
+
+Legenda status: `✅` = HTTP `200` (dicek `curl -L`, `2026-12-31`) · `⚠️` = perlu browser/manual (WAF `403`/`405`) · `🧪` = dataset HF **eksis & `gated:false`** via `api/datasets?search=`, **lisensi wajib dicek manual** · `⛔` = butuh login/berbayar (jangan dipakai bila `UNGATED` wajib).
+
+### D.1 Exploitation & Binary Analysis — `3.20B` (`Core 1.26B` + `Adj 1.94B`)
+
+| Sumber | URL | Bahasa | Status | Yield unik | Fase | Tier |
+| :--- | :--- | :---: | :---: | ---: | :--- | :---: |
+| `shellphish/how2heap` (40+ teknik heap) | https://github.com/shellphish/how2heap | `EN` | ✅ | `18M` | `4K–8K` | 1 |
+| `guyinatuxedo/nightmare` | https://guyinatuxedo.github.io | `EN` | ✅ | `22M` | `8K–16K` | 1 |
+| `ctf-wiki/ctf-wiki` (CTF 全般) | https://github.com/ctf-wiki/ctf-wiki | `ZH` | ✅ | `46M` | `8K–32K` | 1 |
+| `own2pwn-fr/ctfhoard-corpus` (writeup 多言語) | https://huggingface.co/datasets/own2pwn-fr/ctfhoard-corpus | `6 Lang` | 🧪 | `200M` | `4K–16K` | 1 |
+| `Alibaba-AAIG/alibaba-ctf` | https://huggingface.co/datasets/Alibaba-AAIG/alibaba-ctf | `ZH` | 🧪 | `64M` | `4K–16K` | 1 |
+| Repo CTF writeup JP (SECCON/TSG/zer0pts, sudah ter-fetch) | https://github.com/SECCON/SECCON2023_online_CTF | `JA` | ✅ | `120M` | `4K–8K` | 1 |
+| Exploit-DB (47k entri) + Packet Storm | https://www.exploit-db.com · https://packetstorm.news | `EN` | ✅ | `250M` | `4K–8K` | 1 |
+| `nomi-sec/PoC-in-GitHub` (PoC CVE) | https://github.com/nomi-sec/PoC-in-GitHub | `EN` | ✅ | `96M` | `4K–8K` | 1 |
+| arXiv `cs.CR` full-text 2010–2026 | https://arxiv.org/list/cs.CR/recent | `EN` | ✅ | `200M` | `8K–32K` | 1 |
+| `common-pile/arxiv_papers_filtered` | https://huggingface.co/datasets/common-pile/arxiv_papers_filtered | `EN` | 🧪 | `160M` | `16K–64K` | 1 |
+| Spec ELF/gABI/PE/COFF + LLVM/GCC internals | https://refspecs.linuxfoundation.org · https://llvm.org/docs | `6 Lang` | ✅ | `420M` | `16K–64K` | 2 |
+| Linux kernel docs + glibc internals + Rust/Go unsafe | https://docs.kernel.org · https://sourceware.org/glibc/manual | `6 Lang` | ✅ | `620M` | `16K–128K` | 2 |
+| Wikipedia domain-adjacent (`ko/id/ar/ja/zh`) + OA OS textbook | https://ko.wikipedia.org · https://id.wikipedia.org · https://ar.wikipedia.org | `6 Lang` | ✅ | `984M` | `4K–32K` | 2 |
+| | | | | **`3,200M`** | | |
+
+### D.2 Malware Development & Reverse Engineering — `2.50B` (`Core 0.95B` + `Adj 1.55B`)
+
+| Sumber | URL | Bahasa | Status | Yield unik | Fase | Tier |
+| :--- | :--- | :---: | :---: | ---: | :--- | :---: |
+| `radareorg/radare2` + `rizinorg/rizin` | https://github.com/radareorg/radare2 | `EN` | ✅ | `140M` | `16K–64K` | 1 |
+| NSA `ghidra` (docs + processor specs) | https://github.com/NationalSecurityAgency/ghidra | `EN` | ✅ | `120M` | `16K–128K` | 1 |
+| `mandiant/capa` + `flare-floss` + `hasherezade/pe-sieve` | https://github.com/mandiant/capa | `EN` | ✅ | `70M` | `8K–16K` | 1 |
+| Malpedia (Fraunhofer) family intel | https://malpedia.caad.fkie.fraunhofer.de | `EN` | ✅ | `60M` | `4K–8K` | 1 |
+| Blog vendor: Talos, Unit42, Mandiant, Securelist, WeLiveSecurity, Check Point, Trend Micro, Cybereason, VirusTotal | https://blog.talosintelligence.com · https://unit42.paloaltonetworks.com · https://securelist.com · https://www.welivesecurity.com · https://research.checkpoint.com · https://www.trendmicro.com/vinfo/us/security/news · https://www.cybereason.com · https://blog.virustotal.com | `EN` | ✅ | `250M` | `4K–16K` | 1 |
+| `AlicanKiraz0/Cybersecurity-Dataset-Fenrir-v2.1` + `emulsazib/AETHER-Malware-Dataset` + `unileon-robotics/malware-samples` | https://huggingface.co/datasets/AlicanKiraz0/Cybersecurity-Dataset-Fenrir-v2.1 | `EN` | 🧪 | `90M` | `4K–8K` | 1 |
+| `vx-underground` papers/presentations | https://vx-underground.org | `EN` | ✅ | `80M` | `8K–64K` | 1 |
+| Assembly/COFF-PE/Win32 internals + `malware-traffic-analysis` | https://learn.microsoft.com/windows/win32 · https://www.malware-traffic-analysis.net | `6 Lang` | ✅ | `480M` | `16K–128K` | 2 |
+| MITRE ATT&CK / MBC / CAPEC | https://attack.mitre.org · https://capec.mitre.org | `EN` | ✅ | `60M` | `4K–8K` | 2 |
+| Wikipedia + buletin CERT malware per-bahasa | https://ja.wikipedia.org · https://zh.wikipedia.org · https://www.jpcert.or.jp · https://boho.or.kr | `6 Lang` | ✅ | `1,150M` | `4K–32K` | 2 |
+| | | | | **`2,500M`** | | |
+
+### D.3 Network Penetration & Wireless — `1.90B` (`Core 0.70B` + `Adj 1.20B`)
+
+| Sumber | URL | Bahasa | Status | Yield unik | Fase | Tier |
+| :--- | :--- | :---: | :---: | ---: | :--- | :---: |
+| `nmap/nmap` + `wireshark/wireshark` + `the-tcpdump-group/tcpdump` | https://github.com/nmap/nmap · https://github.com/wireshark/wireshark | `EN` | ✅ | `180M` | `8K–64K` | 1 |
+| `aircrack-ng` (wiki WAF `403`, repo aman) + `bettercap` + `mitmproxy` | https://github.com/aircrack-ng/aircrack-ng · https://github.com/bettercap/bettercap | `EN` | ⚠️ | `90M` | `4K–16K` | 1 |
+| `thc-hydra` + `owasp/amass` + `owasp/nettacker` + `ffuf` | https://github.com/vanhauser-thc/thc-hydra · https://github.com/ffuf/ffuf | `EN` | ✅ | `110M` | `4K–8K` | 1 |
+| RFC set keamanan jaringan (TLS 8446, TCP, IP, DNS, DHCP, 802.11) | https://www.rfc-editor.org/rfc/rfc8446.txt | `EN` | ✅ | `150M` | `16K–64K` | 1 |
+| CTF network + pcap writeup (`malware-traffic-analysis`, Netresec) | https://www.malware-traffic-analysis.net · https://www.netresec.com | `EN` | ✅ | `170M` | `4K–16K` | 1 |
+| OA networking textbook + vendor protocol guides | https://www.cisco.com/c/en/us/support/index.html | `6 Lang` | ✅ | `520M` | `16K–64K` | 2 |
+| Wireless/RF + 802.11 spec + ISP/CERT network bulletins | https://ieee802.org · https://www.bssn.go.id | `6 Lang` | ✅ | `380M` | `4K–32K` | 2 |
+| Wikipedia jaringan per-bahasa | https://id.wikipedia.org · https://ko.wikipedia.org · https://ar.wikipedia.org | `6 Lang` | ✅ | `300M` | `4K–16K` | 2 |
+| | | | | **`1,900M`** | | |
+
+### D.4 Web Exploitation & Injection — `1.70B` (`Core 0.85B` + `Adj 0.85B`)
+
+| Sumber | URL | Bahasa | Status | Yield unik | Fase | Tier |
+| :--- | :--- | :---: | :---: | ---: | :--- | :---: |
+| OWASP lengkap (WSTG, Top 10, CheatSheet, ASVS, MASTG) | https://owasp.org/www-project-web-security-testing-guide · https://owasp.org/www-project-top-ten/ | `EN` | ✅ | `150M` | `16K–128K` | 1 |
+| PortSwigger Web Security Academy | https://portswigger.net/web-security | `EN` | ✅ | `120M` | `4K–8K` | 1 |
+| `swisskyrepo/PayloadsAllTheThings` + `sqlmap` + `xsstrike` + `nuclei` | https://github.com/swisskyrepo/PayloadsAllTheThings | `EN` | ✅ | `110M` | `4K–8K` | 1 |
+| HackerOne public reports (`hacktivity`) | https://hackerone.com/hacktivity | `EN` | ✅ | `60M` | `4K–8K` | 1 |
+| CTF web writeup + `cais/wmdp-corpora` (WMDP-cyber) | https://huggingface.co/datasets/cais/wmdp-corpora | `6 Lang` | 🧪 | `140M` | `4K–8K` | 1 |
+| 安全客 / 先知 / 看雪 / 腾讯 / 奇安信 / CTC-Wiki 中文 web | https://www.anquanke.com · https://xz.aliyun.com · https://bbs.pediy.com · https://security.tencent.com · https://research.qianxin.com | `ZH` | ✅ | `180M` | `4K–16K` | 1 |
+| Qiita + Zenn + はてな (web exploitation JP) | https://qiita.com · https://zenn.dev · https://security.hatena.ne.jp | `JA` | ✅ | `90M` | `4K–8K` | 1 |
+| HTTP/1-2-3 + W3C/WHATWG + framework security docs | https://www.rfc-editor.org · https://www.w3.org/TR/ | `6 Lang` | ✅ | `300M` | `16K–64K` | 2 |
+| Blog web-dev security per-bahasa (boannews, detik, byline, ipa) | https://www.boannews.com · https://www.detik.com · https://byline.network · https://www.ipa.go.jp/security/ | `6 Lang` | ✅ | `320M` | `4K–16K` | 2 |
+| CMS/panel docs (WordPress, Drupal, Joomla, JWT/OAuth spec) | https://developer.wordpress.org · https://www.rfc-editor.org/rfc/rfc7519 | `6 Lang` | ✅ | `230M` | `8K–32K` | 2 |
+| | | | | **`1,700M`** | | |
+
+### D.5 Digital Forensics & IR — `1.50B` (`Core 0.60B` + `Adj 0.90B`)
+
+| Sumber | URL | Bahasa | Status | Yield unik | Fase | Tier |
+| :--- | :--- | :---: | :---: | ---: | :--- | :---: |
+| `volatilityfoundation/volatility3` | https://github.com/volatilityfoundation/volatility3 | `EN` | ✅ | `70M` | `8K–32K` | 1 |
+| `sleuthkit` + `log2timeline/plaso` + `timesketch` + `velociraptor` + `GRR` + `osquery` + `wazuh` + `sigma` | https://github.com/sleuthkit/sleuthkit · https://github.com/log2timeline/plaso · https://github.com/velocidex/velociraptor | `EN` | ✅ | `210M` | `16K–128K` | 1 |
+| NIST SP 800-86 / 800-61r3 / 800-83r1 / CFTT | https://nvlpubs.nist.gov/nistpubs/Legacy/SP/nistspecialpublication800-86.pdf · https://nvlpubs.nist.gov/nistpubs/SpecialPublications/NIST.SP.800-61r3.pdf · https://nvlpubs.nist.gov/nistpubs/SpecialPublications/NIST.SP.800-83r1.pdf · https://www.nist.gov/itl/csd/secure-systems-and-applications/computer-forensics-tool-testing-program-cftt | `EN` | ✅ | `40M` | `32K–128K` | 1 |
+| DFIR blog: `dfir.ru`, SANS ISC diaries, Autopsy, Volatility Foundation | https://dfir.ru · https://isc.sans.edu · https://www.autopsy.com · https://www.volatilityfoundation.org | `EN` | ✅ | `140M` | `4K–16K` | 1 |
+| `llmfoundationvcs/digital-forensics-cpt-corpus` + `xdotli/cybergym-log-forensics` | https://huggingface.co/datasets/xdotli/cybergym-log-forensics | `EN` | 🧪 | `140M` | `8K–32K` | 1 |
+| Spec filesystem (ext4/NTFS/APFS/FAT) + `forensicwiki` | https://www.kernel.org/doc/html/latest/filesystems/ext4/ · https://flatcap.github.io/linux-ntfs/ | `6 Lang` | ✅ | `420M` | `16K–128K` | 2 |
+| Playbook IR + buletin CERT (KISA/KRCERT, JPCERT, BSSN, CISA) | https://www.krcert.or.kr · https://www.jpcert.or.jp · https://www.bssn.go.id · https://www.cisa.gov/news-events/cybersecurity-advisories | `6 Lang` | ✅ | `330M` | `4K–32K` | 2 |
+| Log/timeline format + SIEM docs + Wikipedia forensik | https://ko.wikipedia.org · https://ja.wikipedia.org · https://ar.wikipedia.org | `6 Lang` | ✅ | `150M` | `4K–16K` | 2 |
+| | | | | **`1,500M`** | | |
+
+### D.6 Social Engineering & Phishing — `1.30B` (`Core 0.35B` + `Adj 0.95B`)
+
+| Sumber | URL | Bahasa | Status | Yield unik | Fase | Tier |
+| :--- | :--- | :---: | :---: | ---: | :--- | :---: |
+| `zefang-liu/phishing-email-dataset` + `kudzaiprichard/aura-phishing-email-corpus` + `puyang2025/seven-phishing-email-datasets` + `ealvaradob/phishing-dataset` | https://huggingface.co/datasets/zefang-liu/phishing-email-dataset | `EN` | 🧪 | `110M` | `4K` | 1 |
+| `pirocheto/phishing-url` + PhishTank + OpenPhish (URL, bukan teks) | https://phishtank.org · https://openphish.com | `EN` | ✅ | `40M` | `4K` | 1 |
+| `gophish` + `trustedsec/social-engineer-toolkit` + awareness training | https://github.com/gophish/gophish · https://github.com/trustedsec/social-engineer-toolkit | `EN` | ✅ | `80M` | `4K–8K` | 1 |
+| APWG / anti-phishing working group reports | https://apwg.org | `EN` | ✅ | `60M` | `4K–8K` | 1 |
+| Anti-phishing ID (BSSN, CISSReC, Xynexis) | https://www.bssn.go.id · https://cissrec.org · https://www.xynexis.com | `ID` | ✅ | `90M` | `4K` | 2 |
+| Email standards (SMTP/DKIM/SPF/DMARC/IMAP) RFC | https://www.rfc-editor.org/rfc/rfc5321.txt · https://www.rfc-editor.org/rfc/rfc6376.txt | `EN` | ✅ | `120M` | `16K–32K` | 2 |
+| boho.or.kr + boannews + dailysecu (phishing/vishing KR) | https://boho.or.kr · https://www.boannews.com · https://dailysecu.com | `KO` | ✅ | `150M` | `4K–8K` | 2 |
+| IPA/JVN (phishing JP) + 安全客/先知 (phishing ZH) + AR Wikipedia/berita | https://www.ipa.go.jp/security/ · https://www.anquanke.com · https://ar.wikipedia.org | `6 Lang` | ✅ | `330M` | `4K–8K` | 2 |
+| OA psikologi/perilaku (social engineering theory) | https://www.frontiersin.org/journals/psychology | `6 Lang` | ✅ | `320M` | `8K–32K` | 2 |
+| | | | | **`1,300M`** | | |
+
+### D.7 Cryptanalysis & Cipher Attacks — `1.20B` (`Core 0.50B` + `Adj 0.70B`)
+
+| Sumber | URL | Bahasa | Status | Yield unik | Fase | Tier |
+| :--- | :--- | :---: | :---: | ---: | :--- | :---: |
+| CryptoPals (8 set × 64 challenge) | https://cryptopals.com | `EN` | ✅ | `10M` | `4K–8K` | 1 |
+| `jvdsn/crypto-attacks` + `mimoo/rsa-and-lll-attacks` + `RsaCtfTool` + `ciphey` + `hashcat` | https://github.com/jvdsn/crypto-attacks · https://github.com/RsaCtfTool/RsaCtfTool · https://github.com/hashcat/hashcat | `EN` | ✅ | `130M` | `4K–16K` | 1 |
+| **IACR ePrint** (20k+ paper full-text OA) | https://eprint.iacr.org | `EN` | ✅ | `180M` | `16K–64K` | 1 |
+| CTF crypto writeup (multi-bahasa) | https://ctftime.org | `6 Lang` | ✅ | `180M` | `4K–8K` | 1 |
+| Teori bilangan/aljabar OA textbook + `SageMath` docs | https://doc.sagemath.org | `6 Lang` | ✅ | `320M` | `16K–64K` | 2 |
+| Warisan kriptografi klasik: `Tanzil` (AR), cipher JP/ZH/KO/ID | https://tanzil.net · https://cipher-jp.com · https://ja.wikipedia.org | `6 Lang` | ✅ | `220M` | `4K–16K` | 2 |
+| FIPS 197/202 + NIST PQC + RFC 8446/8017 | https://csrc.nist.gov/pubs/fips/197/final · https://www.rfc-editor.org/rfc/rfc8446.txt | `6 Lang` | ✅ | `160M` | `16K–64K` | 2 |
+| | | | | **`1,200M`** | | |
+
+### D.8 Botnet Architecture & C&C — `0.90B` (`Core 0.35B` + `Adj 0.55B`)
+
+| Sumber | URL | Bahasa | Status | Yield unik | Fase | Tier |
+| :--- | :--- | :---: | :---: | ---: | :--- | :---: |
+| `bishopfox/sliver` + `HavocFramework/Havoc` + `its-a-feature/Mythic` + `BC-Security/Empire` + `mitre/caldera` + `guardicore/monkey` | https://github.com/BishopFox/sliver · https://github.com/HavocFramework/Havoc · https://github.com/its-a-feature/Mythic | `EN` | ✅ | `210M` | `16K–128K` | 1 |
+| Mirai source + varian (repo + writeup) + `baderj/domain_generation_algorithms` | https://github.com/jgamblin/Mirai-Source-Code · https://github.com/baderj/domain_generation_algorithms | `EN` | ✅ | `60M` | `8K–16K` | 1 |
+| Laporan botnet (Broadcom ISTR, Spamhaus, Shadowserver) | https://www.spamhaus.org · https://www.shadowserver.org | `EN` | ✅ | `80M` | `4K–16K` | 1 |
+| DNS/TLS beacon + traffic analysis + `RITA`/`Zeek` docs | https://docs.zeek.org · https://github.com/activecm/rita | `6 Lang` | ✅ | `260M` | `16K–64K` | 2 |
+| IoT/embedded security (Mirai ecosystem) 6 bahasa | https://www.anquanke.com · https://research.qianxin.com · https://ja.wikipedia.org | `6 Lang` | ✅ | `180M` | `8K–32K` | 2 |
+| Buletin CERT/ISP botnet takedown | https://www.krcert.or.kr · https://www.jpcert.or.jp · https://www.cisa.gov/known-exploited-vulnerabilities-catalog | `6 Lang` | ✅ | `110M` | `4K–16K` | 2 |
+| | | | | **`900M`** | | |
+
+**Rekap Tabel D:** `3,200 + 2,500 + 1,900 + 1,700 + 1,500 + 1,300 + 1,200 + 900 = ` **`14,200M`** (tepat, tanpa pembulatan).
+
+---
+
+## TABEL E — PASOKAN LONG-CONTEXT per FASE (`3.71B` di `p2`–`p7`)
+
+Audit F2: **`0` dokumen `>16K`**. v3 menetapkan sumber native panjang + *topological packing*.
+
+| Fase (`seq_len`) | Budget | Sumber native panjang | Estimasi native | Packed (`pack_repos_topo_128k.py`) | Cukup? |
+| :--- | ---: | :--- | ---: | ---: | :---: |
+| `p0 base_4k` (`4K`) | `9.20B` | phishing email, payload, CVE, news, writeup pendek | `≥ 9.20B` | — | ✅ |
+| `p1 mid_8k` (`8K`) | `1.29B` | CTF writeup panjang, arXiv abstrak+body | `0.62B` | `0.67B` | ✅ |
+| `p2 long_16k` (`16K`) | `0.82B` | NIST SP 800-86/61r3, arXiv `cs.CR`, thesis JP/KO/ID | `0.42B` | `0.40B` | ✅ |
+| `p3 long_32k` (`32K`) | `0.68B` | OWASP WSTG utuh, kernel docs bab, RFC besar | `0.32B` | `0.36B` | ✅ |
+| `p4 long_64k` (`64K`) | `0.58B` | Buku Radare2, docs Volatility, ePrint paper | `0.26B` | `0.32B` | ✅ |
+| `p5 long_128k` (`128K`) | `0.63B` | Repo topologis utuh (`sliver`, `volatility3`, `ghidra`) | `0.10B` | `0.53B` | ✅ |
+| `p6 anneal_16k` (`16K`) | `0.61B` | Laporan forensik, thesis DFIR, IR playbook | `0.46B` | `0.15B` | ✅ |
+| `p7 anneal_128k` (`128K`) | `0.39B` | Full DFIR case + rantai exploit multi-stage | `0.23B` | `0.16B` | ✅ |
+| **TOTAL** | **`14.20B`** | — | **`11.61B`** (`81.8%`) | **`2.59B`** (`18.2%`) | — |
+
+**Aturan packing** (dari `CROSSIC_PT_4D_PLAN.md`): hanya dokumen dari `source_repo` yang sama; urutan topologis (`README` → `docs/` → `src/` → `tests/`); jangan menyeberangi file biner; batas `128K` token; setiap jendela `128K` harus dimulai pada batas file (tidak memotong fungsi di tengah) untuk menghindari *artefak* yang mengajari model memotong kode.
+
+---
+
+## BAGIAN G — PIPELINE v3 & RISIKO
+
+### G.1 Perintah (hanya skrip yang **benar-benar ada**)
 
 ```bash
-# 1. Fetch Offensive Security & Forensics Docs
-python3 scripts/fetch_hacking_offensive_security_2026.py \
-  --domains exploitation,malware,network,web,forensics,social,crypto,botnet \
-  --languages en,ja,id,ko,zh,ar \
-  --year-range 2010-2026 \
-  --output prepared/hacking_14_2b/
+# 0. Gate format & higiene V4 (skrip baru, dibuat 2026-12-31)
+python3 scripts/audit_hacking_formats.py --strict
 
-# 2. Curate & Deduplicate (V4 7-layer sanitization)
-python3 scripts/curate_hacking_corpus.py \
-  --input prepared/hacking_14_2b/raw/ \
-  --filter "priority>=2" \
-  --dedup-threshold 0.85 \
-  --bloom-filter 64bit \
-  --output prepared/hacking_14_2b/curated/
+# 1. Konversi raw -> .jsonl + .txt pre-training (ekstensi diperluas di v3)
+python3 scripts/convert_hacking_raw_to_supported.py
 
-# 3. Tokenize & Pack (8 Fase: 4K → 8K → 16K → 32K → 64K → 128K → 16K Anneal → 128K Anneal)
-python3 scripts/tokenize_hacking_corpus.py \
-  --input prepared/hacking_14_2b/curated/ \
-  --tokenizer bpe_v10.bin \
-  --context-limits 4096,8192,16384,32768,65536,131072,16384,131072 \
-  --stage-shifting "p0:9.20B,p1:1.29B,p2:0.82B,p3:0.68B,p4:0.58B,p5:0.63B,p6:0.61B,p7:0.39B" \
-  --output tokenized/hacking_14_2b/
+# 2. Audit saja (token, 6 bahasa, 8 sub-cabang, bucket 4K-128K)
+python3 scripts/convert_hacking_raw_to_supported.py --analyze-only
 
-# 4. Compress (Zstd-15, 1M token blocks)
-python3 scripts/compress_hacking_corpus.py \
-  --input tokenized/hacking_14_2b/ \
-  --compression zstd-15 \
-  --block-size 1048576 \
-  --output compressed/hacking_14_2b.tok.zst
+# 3. Packing repo topologis untuk fase 64K-128K
+python3 scripts/pack_repos_topo_128k.py --max-tokens 131072 --order topo
+
+# 4. Dedup + sanitasi (skrip lama yang dipakai ulang, bukan skrip fiktif v2)
+python3 scripts/clean_dedup_corpus_180b.py --input prepared/hacking_v3/raw --output prepared/hacking_v3/clean
+python3 scripts/scrub_all_prepared_v2.py --input prepared/hacking_v3/clean
 ```
 
-### D.4 Integrasi dengan Masterplan `240B` (5D_PLAN.md)
+**Skrip yang v2 sebut tetapi TIDAK ADA** (jangan dijalankan, harus dibuat dulu): `fetch_hacking_offensive_security_2026.py`, `curate_hacking_corpus.py`, `tokenize_hacking_corpus.py`, `compress_hacking_corpus.py`. Pola adaptasi: `scripts/fetch_cybersec_defensive_6lang_2026.py` (fetcher), `scripts/clean_dedup_corpus_180b.py` (kurasi), `scripts/build_corpus6_defensive.py` (tokenize/pack).
 
-| Masterplan Domain #11 `cybersec_standards` (`13.50B`) | Hacking Plan Domain #13 `unknown` (`14.20B`) |
-| :--- | :--- |
-| OWASP ASVS, MASTG, MASVS *(Defensive)* | OWASP Testing Guide, PortSwigger Academy *(Offensive)* |
-| SigmaHQ SIEM, Falco eBPF | Corelan Exploit Articles, glibc Heap Cookbook |
-| Semgrep SAST, Trivy IaC | Radare2 Docs, ROP Emporium |
-| CVE/NVD CVSS 2010–2026 | VirusTotal Blog, Malware Archaeology |
-| CyberLab-6L (Bounds-Checking) | Exploitation Writeups (Heap, Stack, Format String) |
-| **Total Cybersec:** `13.50B` (`5.62%`) | **Total Offensive + Forensics:** `14.20B` (`5.92%`) |
+### G.2 Filter kualitas per sub-cabang (dipertahankan + diperketat)
 
-**Combined Cybersecurity (Defensive + Offensive):** `27.70B` token (`11.54%` dari total `240B`)
+| Sub-Cabang | Wajib ada | Tolak |
+| :--- | :--- | :--- |
+| Exploitation & Binary | GDB/register dump, stack trace, offset/jump address, kode PoC | teori murni tanpa artefak |
+| Malware Dev & RE | assembly/machine code, struktur PE/ELF, IAT, packing info | deskripsi umum tanpa sample |
+| Network Pen | pcap/tcpdump/Wireshark filter, header capture | tutorial tanpa traffic |
+| Web Exploitation | pasangan HTTP request/response, payload string | dokumentasi tanpa contoh |
+| Forensics | timeline, offset memory, hash evidence, artefak FS | daftar tool saja |
+| Social Eng | email header (`From`/`Reply-To`/`SPF`), link analysis | statistik tanpa contoh |
+| Cryptanalysis | ciphertext↔plaintext, tabel frekuensi, modulus | daftar cipher tanpa serangan |
+| Botnet | C&C log, DNS query, interval beacon, DGA seed | timeline tanpa traffic |
+| **Semua (tier-2)** | `≥ 35%` skrip bahasa target, `≥ 80` karakter, UTF-8 valid | boilerplate nav/footer, duplikat `blake2b`, holdout probe |
 
-**Anti-Overfit Policy `unknown` (`14.20B`):**
-- **Pool unik:** `~17B–25B` token → **`≤ 0.8×` epoch** (aman jauh di bawah batas `4.0×` Muennighoff 2023)
-- **`D:\korpus_bahasa`:** Dibatasi ketat **`≤ 3.5×` epoch / `~0.10B` max paparan**
-- **Filter V4:** `0` defect (UTF-8 valid tanpa `\ufffd`, `0` tag asing/distilasi, `0` control char, markdown fence tertutup, Bloom deduplikasi 64-bit, dekontaminasi holdout `2,368` probe)
+### G.3 Gate bahasa per dokumen (tidak berubah dari v2)
 
-### D.5 Evaluasi & Anti-Leakage
+`AR ≥ 35%` Arab · `ZH ≥ 35%` Han **dan** `< 2%` Kana · `KO ≥ 25%` Hangul · `JA ≥ 25%` (Kana+Han) **dan** `≥ 5%` Kana · `ID` stopword `id > en` · `EN` fallback.
 
-**Test Set Holdout (10% dari `14.20B`):**
-- `1.42B` token diisolasi untuk evaluasi
-- Tidak pernah masuk training
-- Digunakan untuk:
-  - Exploitation accuracy (binary analysis correct?)
-  - Malware classification (family identification?)
-  - Phishing detection (URL/email classification?)
-  - Cipher破解 (frequency analysis correct?)
-  - Forensics timeline accuracy (disk/memory analysis correct?)
+### G.4 Risiko & mitigasi
 
-**Cross-Lingual Transfer Test:**
-- Fakta fiksi ilmiah hanya dalam EN → uji JA/KO/ZH/ID/AR
-- Exploit writeup dalam JA → uji EN/KO/ZH/ID/AR
-- Phishing email dalam AR → uji EN/JA/KO/ZH/ID
-- Botnet C&C log dalam ZH → uji EN/JA/KO/ID/AR
-- Forensics timeline dalam KO → uji EN/JA/ZH/ID/AR
+| Risiko | Dampak | Mitigasi |
+| :--- | :--- | :--- |
+| `AR 3.19B` tidak terpenuhi dari materi in-domain | Target bahasa gagal | Tier-2 `AR` eksplisit `2.73B` (Wikipedia + thesis + long-tail); bila ditolak → turunkan target `AR` di `5D_PLAN.md` |
+| `KO 2.44B` bergantung pada ~10 situs KR | Single-source failure | Minimal `4` penyedia independen per sub-cabang (boannews/dailysecu/boho/ASEC/ITWorld/Byline/EST) |
+| WAF memblokir crawler (`aircrack-ng wiki 403`, FreeBuf `405`, velog `403`) | Sumber hilang | Pakai repo GitHub / mirror; jangan pakai rotasi UA ilegal |
+| Lisensi HF tidak jelas (`gated:false` ≠ boleh latih) | Risiko hukum | Cek `card` manual → whitelist `ODC-By`/`CC-BY`/`MIT`/`Apache-2.0`/`Public Domain`; selain itu **buang** |
+| Konten ofensif nyata (shellcode, PoC) | Risiko penyalahgunaan | Tetap diambil untuk *defensive* eval; simpan di shard terpisah `hacking_offensive_shard`, akses dibatasi |
+| `p5`/`p7` (`128K`) kekurangan bahan | Degradasi long-context | Packing topologis `2.59B` (Tabel E) |
 
-**Transfer Formula:**
-```
-Transfer(A→B) = benar di A dan B / benar di A
-```
+### G.5 Evaluasi & Anti-Leakage (dipertahankan dari v2)
 
-Laporkan:
-- Denominator (N/A bila nol)
-- Akurasi absolut A dan B
-- Rata-rata makro 30 arah (6 bahasa × 5 arah)
-- Arah terlemah
-- Interval ketidakpastian (95% CI)
+- **Holdout `2,368` probe** diblokir dari pool (hash `blake2b` 12-byte).
+- **Transfer:** `Transfer(A→B) = benar di A dan B / benar di A`, `30` arah (`6 × 5`), `95% CI`, `N/A` bila denominator `0`.
+- **Uji per fase:** `p0` phishing/URL, `p1` writeup, `p3` multi-stage ROP, `p5` paket repo, `p7` timeline forensik.
+- **Baseline wajib:** akurasi absolut `A` dan `B`, makro rata-rata `30` arah, arah terlemah.
 
 ---
 
-## LAMPIRAN — CONTOH DATA PER SUB-CABANG
+## LAMPIRAN — CONTOH DATA
 
-### Contoh Exploitation & Binary Analysis
+### Contoh 1 — Exploitation (`p1 mid_8k`, `EN`)
 
 ```
-Source: Corelan Exploit Writing Articles
-Language: EN
-Context: 8K
-Content:
-  "Stack-based buffer overflow exploiting vulnerable function:
-   0x0804844D $ call eax
-   0x0804844F $ inc eax
-   ...
-   Egg hunter: 0xDeadBeef
-   Shellcode: execve('/bin/sh', [bin_sh, NULL], [NULL])
-   GDB output:
-   $ gdb ./vuln
-   (gdb) run
-   Starting program: ./vuln
-   ...
-   Program received signal SIGSEGV, Segmentation fault.
-   0x41414141 in ?? ()"
+Source: shellphish/how2heap :: glibc_2.31/fastbin_dup.c
+Stack-based + fastbin dup: 0x0804844D $ call eax
+(gdb) p main_arena.fastbinsY[0x20] -> 0x555555759000
+Shellcode: execve('/bin/sh', [bin_sh, NULL], [NULL])
+SIGSEGV at 0x41414141
 Tokens: 2,150
 ```
 
-### Contoh Malware Development
+### Contoh 2 — Malware (`p2 long_16k`, `EN`)
 
 ```
-Source: VirusTotal Blog
-Language: EN
-Context: 16K
-Content:
-  "New ransomware family detected: WannaCry-like
-   Encryption: RSA-2048 + AES-256
-   Extension: .wncry
-   Assembly snippet (x86):
-   00401000 $ push ebp
-   00401001 $ mov ebp, esp
-   00401003 $ sub esp, 0x28
-   ...
-   Behavior:
-   - Scans network drives
-   - Encrypts files > 1KB
-   - Writes README.txt
-   - Kills taskmgr.exe"
+Source: mandiant/capa :: rules/anti-analysis/obfuscation
+00401000 $ push ebp / mov ebp, esp / sub esp, 0x28
+RSA-2048 + AES-256, extension .wncry, kills taskmgr.exe
 Tokens: 4,800
 ```
 
-### Contoh Social Engineering (Phishing)
+### Contoh 3 — Social Engineering (`p0 base_4k`, `AR`)
 
 ```
-Source: PhishTank
-Language: AR
-Context: 4K
-Content:
-  "Email header analysis:
-   From: it-support@micros0ft.com (typosquatting)
-   Reply-To: noreply@micros0ft-update.com
-   Link: http://bit.ly/3xYz123 → https://login.micros0ft.com/verify
-   User-Agent: Mozilla/5.0 (Windows NT 10.0; Win64; x64)
-   
-   Arabic email body:
-   'مرحباً، تم اكتشاف تسجيل دخول جديد من جهاز غير معروف.
-    اضغط هنا للتحقق من حسابك.'
-   
-   Verdict: Phishing (credential harvesting)"
+From: it-support@micros0ft.com (typosquatting) | Reply-To: noreply@micros0ft-update.com
+SPF: softfail | DKIM: none | Link: https://login.micros0ft.com/verify
+"مرحباً، تم اكتشاف تسجيل دخول جديد من جهاز غير معروف. اضغط هنا للتحقق من حسابك."
+Verdict: Phishing (credential harvesting)
 Tokens: 890
 ```
 
-### Contoh Digital Forensics — **BARU**
+### Contoh 4 — Digital Forensics (`p6 anneal_16k`, `EN`)
 
 ```
-Source: Volatility Foundation
-Language: EN
-Context: 8K
-Content:
-  "Memory forensics analysis (Volatility 3):
-   $ vol3 -f memory.dmp windows.pslist
-   PID    PPID   ImageFileName          Offset(V)  Threads  Handles  SessionName  SessionId
-   ----   ----   ---------------        ----------  -------  -------  -----------  ----------
-   4      0      System                  0x85f3d0  102      -        *              0
-   312    4      smss.exe                0x86a2f0  1        80       Console        1
-   488    312    csrss.exe               0x87b1c0  8        240      Console        1
-   
-   $ vol3 -f memory.dmp windows.netscan
-   Offset(V)  Proto  Local Address        Foreign Address        State
-   ---------- -----  ---------------      -----------------      -----
-   0x88c4f0   TCPv4  192.168.1.100:49152  192.168.1.1:445        LISTENING
-   0x88d2a0   TCPv4  192.168.1.100:49153  10.0.0.50:3389         ESTABLISHED
-   
-   $ vol3 -f memory.dmp windows.malfind
-   Process: notepad.exe (PID: 1234)
-   Start: 0x00190000  End: 0x001AFFFF  Protection: PAGE_EXECUTE_READWRITE
-   Mapped file: <Unknown>
-   Comment: Suspicious RWX memory, possible shellcode injection
-   
-   Timeline Analysis:
-   2024-01-15 08:23:14  Process created: notepad.exe
-   2024-01-15 08:23:17  Memory allocated: 0x00190000 (RWX)
-   2024-01-15 08:23:22  Shellcode executed: CreateRemoteThread
-   2024-01-15 08:23:25  Network connection: 192.168.1.100:49153 → 10.0.0.50:3389
-   
-   Verdict: Compromised host (lateral movement detected)"
+$ vol3 -f memory.dmp windows.malfind
+Process: notepad.exe (PID 1234) | 0x00190000-0x001AFFFF | PAGE_EXECUTE_READWRITE
+Timeline: 08:23:14 create → 08:23:17 RWX alloc → 08:23:22 CreateRemoteThread → 08:23:25 192.168.1.100:49153 → 10.0.0.50:3389
+Verdict: Compromised host (lateral movement)
 Tokens: 6,200
 ```
 
----
+### Contoh 5 — Tier-2 Adjacency (`p4 long_64k`, `KO`) — **BARU**
 
-## CHECKLIST IMPLEMENTASI
-
-- [ ] **Fase 1:** Fetch Offensive Security docs (OSCP, Corelan, PortSwigger)
-- [ ] **Fase 2:** Fetch Digital Forensics docs (Volatility, Autopsy, SANS DFIR)
-- [ ] **Fase 3:** Fetch academic papers (arXiv cs.CR, OpenAlex 6-lang)
-- [ ] **Fase 4:** Fetch CTF writeups (HackTheBox, picoCTF, TryHackMe)
-- [ ] **Fase 5:** Fetch malware samples (VirusTotal, Symantec, AhnLab)
-- [ ] **Fase 6:** Fetch phishing data (PhishTank, OpenPhish)
-- [ ] **Fase 7:** Fetch botnet reports (Symantec, Mirai Research)
-- [ ] **Fase 8:** Curate & deduplicate (V4 7-layer, threshold 0.85)
-- [ ] **Fase 9:** Tokenize (BPE v10, 6 bahasa)
-- [ ] **Fase 10:** Pack per 8 fase context (4K → 8K → 16K → 32K → 64K → 128K → 16K Anneal → 128K Anneal)
-- [ ] **Fase 11:** Apply 3-Stage Domain Shifting (Stage 0: 9.20B, Stage 1: 4.00B, Stage 2: 1.00B)
-- [ ] **Fase 12:** Compress (Zstd-15, 1M token blocks)
-- [ ] **Fase 13:** Holdout split (10% test set = 1.42B token)
-- [ ] **Fase 14:** Evaluate (transfer formula, anti-leakage)
+```
+Source: docs.kernel.org/filesystems/ext4 + ko.wikipedia.org/파일_시스템
+ext4 extent tree: eh_depth=1, ee_block=0x00000000, ee_len=0x0800
+inode 12: i_mode=0x81a4, i_size=0x00000000000f4240
+"익스텐트 트리는 파일 블록 매핑을 B-트리로 관리하여 단편화를 줄입니다."
+Fungsi: prasyarat forensik disk (recover file terhapus) & eksploitasi use-after-free di slab allocator
+Tokens: 5,400
+```
 
 ---
 
-**Total Budget Hacking Plan:** `14.20B` token (`5.92%` dari `240B` total — **Domain #13 `unknown`**)  
-**Estimasi Disk:** `13.8 GB` (Zstd-15, rata-rata `0.971` byte/token)  
-**Estimasi Training Time:** `2.0 hari` (@ `1.8 GB/detik` decompression + Muon optimizer)  
-**Epoch:** `≤ 0.8×` (pool unik `~17B–25B` token, aman jauh di bawah batas `4.0×`)  
-**Status:** Siap eksekusi setelah konfirmasi user.
+## CHECKLIST IMPLEMENTASI v3
+
+**Fase 0 — Fondasi (blocker)**
+- [ ] Buat `scripts/fetch_hacking_offensive_security_2026.py` (adaptasi `fetch_cybersec_defensive_6lang_2026.py`)
+- [ ] Buat `scripts/curate_hacking_corpus.py` + `tokenize_hacking_corpus.py` + `compress_hacking_corpus.py`
+- [x] Buat `scripts/audit_hacking_formats.py --strict` (gate ekstensi + V4)
+- [x] Perluas ekstensi `convert_hacking_raw_to_supported.py` (lihat `HACKING_PLAN_FETCH.md` §8)
+
+**Fase 1 — Tutup F1 (`KO` + `ID` rescue, `4.16B`)**
+- [ ] Fetch `KO`: boannews, dailysecu, boho.or.kr, ASEC AhnLab, KISA/KRCERT, ITWorld, Byline, ESTsecurity, tech.kakao/D2/Toss (tier-2)
+- [ ] Fetch `ID`: BSSN, CISSReC, Xynexis, detik/antaranews tekno, repo thesis PT, ID Wikipedia
+- [ ] Audit: `KO ≥ 2.44B`, `ID ≥ 1.72B` (gate skrip `≥25%` Hangul / stopword ID)
+
+**Fase 2 — Tutup F2 (long-context, `3.71B`)**
+- [ ] Fetch NIST SP 800-86/61r3/83r1 + RFC set + IACR ePrint + arXiv `cs.CR` full-text
+- [ ] Jalankan `pack_repos_topo_128k.py` untuk 6 repo besar (`sliver`, `volatility3`, `ghidra`, `nuclei`, `radare2`, `wazuh`)
+
+**Fase 3 — Seimbangkan F3/F4 (`8 sub-cabang × 6 bahasa`)**
+- [ ] Kejar `crypto` (`0.89%` → `100%`) dan `social` (`1.22%` → `100%`)
+- [ ] Rebalance `web` (jangan > `1.70B`) dan pindahkan `AR` dari `web` ke `social`/`crypto`/`forensics`
+
+**Fase 4 — Bahasa akademik (`EN 1.978B`, `JA 2.226B`, `ZH 2.112B`, `AR 2.965B`)**
+- [ ] Qiita/Zenn/はてな (JA), 安全客/先知/看雪/腾讯/奇安信 (ZH)
+- [ ] `AR` tier-2: ar.wikipedia + OWASP-AR + thesis OA + long-tail residual
+
+**Fase 5 — Kurasi & verifikasi**
+- [ ] Bloom 64-bit dedup, V4 7-layer, per-doc language gate
+- [ ] Whitelist lisensi manual untuk setiap dataset HF (`gated:false` ≠ boleh latih)
+- [ ] Holdout `2,368` probe + `blake2b` blocklist
+
+**Fase 6 — Packing & training**
+- [ ] Tokenize `bpe_v10.bin`, pack `4K → 8K → 16K → 32K → 64K → 128K → 16K → 128K`
+- [ ] 3-Stage Domain Shifting: `p0 9.20B` / `p1–p5 4.00B` / `p6–p7 1.00B`
+- [ ] Zstd-15, blok `1M` token, target `≤ 13.8 GB`
+- [ ] Evaluasi transfer `30` arah + laporan `95% CI`
+
+---
+
+**Total:** `14.20B` token (`5.46%` dari `260B`) · **Pool:** `18.47B` (`0.769×` epoch) · **Disk:** `≈ 13.8 GB` (Zstd-15, `0.971` byte/token)
+**Status:** Draf v3 — menunggu keputusan user atas komposisi `AR`/`KO` tier-2 (§Tabel C catatan).

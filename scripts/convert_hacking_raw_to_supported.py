@@ -12,6 +12,17 @@ convert_hacking_raw_to_supported.py
    Deduplicates strictly against existing D:\\korpus_bahasa\\data\\hacking\\*.jsonl
    by normalized (source_repo, path) AND SHA-1 content hash.
 
+   Ekstensi yang didukung (v3, 2026-12-31) — dokumentasi di HACKING_PLAN_FETCH.md §8:
+     - Biner -> teks (butuh library ekstraksi): .pdf .pptx .docx .xlsx .odt .odp
+       .ods .epub .rtf .html .htm .xhtml .shtml .mht .mhtml .eml .emlx .mbox
+       .ipynb .srt .vtt .sbv
+     - Teks / kode / konfigurasi (stdlib saja): .md .rst .txt .json .yaml .xml
+       .csv .py .c .cpp .go .rs .js .ts .ps1 .sh .asm .yara .nse .inc .lds
+       .idc .cna .bpf .jl .dart .ex .hs .ml .clj .v .sv .vhd .sol .move, dst.
+     - File tanpa ekstensi yang dikenal: Makefile, Dockerfile, Kconfig, PKGBUILD.
+     - Dikecualikan (boilerplate / noise): LICENSE, COPYING, NOTICE, *.lock,
+       package-lock.json, go.sum, *.min.js, *.min.css, *.bundle.js
+
 2. Analyzes the COMPLETE deduplicated corpus in D:\\korpus_bahasa\\data\\hacking\\*.jsonl:
    - Total docs & tokens (canonical estimator + BPE v10 calibration sample if available)
    - True 6-language distribution (EN, AR, KO, JA, ZH, ID) detected from actual text
@@ -87,26 +98,93 @@ PHASE_BUDGETS = [
 ]
 
 # Convertible extensions
-DOC_EXTS = {".pdf", ".pptx", ".docx", ".html", ".htm"}
+# --- Extraction-butuh-library (biner -> teks) -------------------------------
+DOC_EXTS = {
+    # PDF / Office / OOXML
+    ".pdf", ".pptx", ".docx", ".xlsx", ".odt", ".odp", ".ods",
+    # Web / arsip web
+    ".html", ".htm", ".xhtml", ".shtml", ".mht", ".mhtml",
+    # E-book / dokumen portable
+    ".epub", ".rtf",
+    # Email / forensik komunikasi (phishing corpus, DFIR)
+    ".eml", ".emlx", ".mbox",
+    # Notebook
+    ".ipynb",
+    # Transkrip konferensi
+    ".srt", ".vtt", ".sbv",
+}
+
 TEXT_CODE_EXTS = {
     # Docs / Markup / Text
-    ".txt", ".md", ".markdown", ".rst", ".tex", ".adoc", ".org", ".wiki",
+    ".txt", ".text", ".md", ".markdown", ".mdx", ".rst", ".rest", ".tex",
+    ".adoc", ".asciidoc", ".org", ".wiki", ".creole", ".textile", ".djot",
+    ".pod", ".pod6", ".rdoc", ".texi", ".texinfo", ".info", ".man",
+    ".nroff", ".roff", ".1", ".2", ".3", ".4", ".5", ".6", ".7", ".8", ".9",
+    ".me", ".ms",
     # Structured / Config / Data
-    ".json", ".yaml", ".yml", ".xml", ".toml", ".ini", ".cfg", ".conf", ".csv", ".tsv", ".jsonl",
-    # Source code
-    ".py", ".c", ".h", ".cpp", ".cc", ".cxx", ".hpp", ".hh",
-    ".go", ".rs", ".js", ".ts", ".jsx", ".tsx", ".mjs", ".cjs",
-    ".ps1", ".psm1", ".psd1", ".sh", ".bash", ".zsh", ".bat", ".cmd",
-    ".java", ".kt", ".cs", ".rb", ".php", ".pl", ".pm", ".lua",
-    ".sql", ".asm", ".s", ".cl", ".nim", ".zig", ".swift", ".m",
-    ".r", ".scala", ".sol", ".yara", ".yar", ".nse", ".mk", ".cmake",
-    ".dockerfile", ".tf", ".hcl", ".proto", ".graphql",
+    ".json", ".jsonl", ".ndjson", ".yaml", ".yml", ".xml", ".toml", ".ini",
+    ".cfg", ".conf", ".csv", ".tsv", ".properties", ".plist", ".reg", ".inf",
+    ".env", ".editorconfig", ".gitignore", ".gitattributes", ".dockerignore",
+    ".service", ".socket", ".desktop", ".rules", ".lockfile",
+    # Source code — umum
+    ".py", ".pyi", ".pyw", ".c", ".h", ".cpp", ".cc", ".cxx", ".hpp", ".hh",
+    ".hxx", ".inl", ".ipp", ".tpp", ".go", ".rs", ".js", ".mjs", ".cjs",
+    ".ts", ".jsx", ".tsx", ".mts", ".cts",
+    ".ps1", ".psm1", ".psd1", ".ps1xml", ".sh", ".bash", ".zsh", ".ksh",
+    ".fish", ".nu", ".bat", ".cmd", ".vbs", ".wsf", ".hta",
+    ".java", ".kt", ".kts", ".scala", ".groovy", ".gradle", ".cs", ".fs",
+    ".fsx", ".fsi", ".vb", ".bas", ".dpr", ".rb", ".php", ".pl", ".pm",
+    ".lua", ".tcl", ".awk", ".sed", ".el", ".lsp", ".scm", ".ss", ".rkt",
+    ".jl", ".dart", ".ex", ".exs", ".erl", ".hrl", ".hs", ".lhs", ".ml",
+    ".mli", ".clj", ".cljs", ".cljc", ".edn", ".nim", ".nims", ".zig",
+    ".swift", ".m", ".mm", ".r", ".rmd", ".sol", ".vy", ".cairo", ".move",
+    ".circom", ".sage", ".thy", ".agda", ".lean", ".f", ".f77", ".f90",
+    ".f95", ".f03", ".for", ".adb", ".ads", ".pas", ".pp", ".d", ".cr",
+    ".raku", ".p6", ".pro", ".prolog", ".tpl",
+    # Low-level / RE / exploitation
+    ".sql", ".asm", ".s", ".sx", ".inc", ".lst", ".lds", ".ld", ".def",
+    ".idc", ".idapython", ".bpf", ".cna", ".map", ".dis", ".hex",
+    # Web template / server-side
+    ".jsp", ".asp", ".aspx", ".cfm", ".tpl", ".twig", ".pug", ".ejs",
+    ".hbs", ".mustache", ".liquid", ".j2", ".jinja",
+    # Keamanan / deteksi
+    ".yara", ".yar", ".nse", ".snort", ".sigma", ".kql", ".spl", ".hql",
+    # Build / infra
+    ".mk", ".mak", ".cmake", ".dockerfile", ".containerfile", ".tf", ".tfvars",
+    ".hcl", ".proto", ".graphql", ".gql", ".nix", ".bzl", ".bazel",
 }
 ALL_CONVERTIBLE_EXTS = DOC_EXTS | TEXT_CODE_EXTS
 
+# File tanpa ekstensi tetap dikonversi bila namanya dikenal (sering memuat
+# dokumentasi/build ofensif: Makefile, Dockerfile, Kconfig, ...).
+EXTENSIONLESS_NAMES = {
+    "dockerfile", "containerfile", "makefile", "gnumakefile", "rakefile",
+    "gemfile", "vagrantfile", "jenkinsfile", "pkgbuild", "kconfig",
+    "build", "workspace", "meson.build", "configure", "install",
+    "readme", "changelog", "contributing", "authors", "install.md",
+    "bashrc", "zshrc", "profile", "vimrc", "inputrc", "gitconfig",
+}
+
+# Boilerplate / minified / lockfile -> noise murni, tidak menambah pengetahuan
+# domain. Dikecualikan agar token tidak terbuang (audit: lockfile repo besar
+# bisa mencapai puluhan MB per repo).
+SKIP_FILENAMES = {
+    "license", "licence", "copying", "notice", "patents", "authors",
+    "code_of_conduct", "security.md", "pull_request_template.md",
+}
+SKIP_FILENAME_PATTERNS = (
+    ".min.js", ".min.css", ".min.mjs", ".bundle.js", ".chunk.js",
+    ".lock", ".lock.json", ".lockfile", "package-lock.json", "yarn.lock",
+    "pnpm-lock.yaml", "cargo.lock", "poetry.lock", "composer.lock",
+    "go.sum", "go.work.sum", "gemfile.lock", "pipfile.lock", ".pyc",
+)
+
 SKIP_DIRS = {
     ".git", ".github", "node_modules", "__pycache__", ".venv", "venv",
-    "dist", "build", "target", "vendor", ".idea", ".vscode",
+    "dist", "build", "target", "vendor", ".idea", ".vscode", ".mypy_cache",
+    ".pytest_cache", ".ruff_cache", ".tox", ".gradle", ".next", ".nuxt",
+    "bower_components", "jspm_packages", "coverage", ".terraform",
+    "site-packages", "Pods", "DerivedData", ".cache", "__MACOSX",
 }
 
 MAX_FILE_BYTES_TEXT = 15 * 1024 * 1024   # 15 MB max for single text/code file
@@ -446,6 +524,205 @@ def extract_text_or_code(path: Path) -> str:
 
 
 # ---------------------------------------------------------------------------
+# Extractors tambahan (v3: ekstensi baru hasil audit fetch)
+# ---------------------------------------------------------------------------
+RTF_TOKEN_RE = re.compile(
+    r"\\[a-zA-Z]+-?\d*\s?|\\'[0-9a-fA-F]{2}|\\[^a-zA-Z]|[{}]"
+)
+RTF_HEX_RE = re.compile(r"\\'([0-9a-fA-F]{2})")
+
+
+def extract_rtf(path: Path) -> str:
+    """RTF -> teks polos (stdlib saja, tanpa LibreOffice)."""
+    raw = path.read_bytes()
+    if b"\x00" in raw[:4096]:
+        return ""
+    text = raw.decode("utf-8", errors="replace")
+    # Buang grup header/fonttbl/colortbl agar tidak jadi sampah token.
+    text = re.sub(
+        r"\{\\\*?(?:fonttbl|colortbl|stylesheet|info|pict)"
+        r"[^{}]*(?:\{[^{}]*\}[^{}]*)*\}",
+        " ", text,
+    )
+    text = RTF_HEX_RE.sub(lambda m: chr(int(m.group(1), 16)), text)
+    text = text.replace("\\par", "\n").replace("\\line", "\n").replace("\\tab", "\t")
+    text = RTF_TOKEN_RE.sub("", text)
+    return text
+
+
+def _zip_read(path: Path, member_suffix: str) -> bytes:
+    import zipfile
+    with zipfile.ZipFile(path) as zf:
+        names = [n for n in zf.namelist() if n.lower().endswith(member_suffix)]
+        return b"\n".join(zf.read(n) for n in names)
+
+
+def extract_odf(path: Path) -> str:
+    """ODT/ODP/ODS -> teks dari content.xml (stdlib zipfile + bs4)."""
+    from bs4 import BeautifulSoup
+    raw = _zip_read(path, "content.xml")
+    if not raw:
+        return ""
+    soup = BeautifulSoup(raw.decode("utf-8", errors="replace"), "xml")
+    for tag in soup(["office:automatic-styles", "office:font-face-decls"]):
+        tag.decompose()
+    # Baris/paragraf -> newline supaya struktur dokumen tidak hilang.
+    for tag in soup.find_all("text:s"):
+        tag.replace_with(" ")
+    return soup.get_text("\n", strip=True)
+
+
+def extract_epub(path: Path) -> str:
+    """EPUB -> teks per-bab dari semua XHTML (stdlib zipfile + bs4)."""
+    from bs4 import BeautifulSoup
+    parts = []
+    for suffix in (".xhtml", ".html", ".htm"):
+        raw = _zip_read(path, suffix)
+        if not raw:
+            continue
+        soup = BeautifulSoup(raw.decode("utf-8", errors="replace"), "lxml")
+        for tag in soup(["script", "style", "nav"]):
+            tag.decompose()
+        txt = soup.get_text("\n", strip=True)
+        if txt:
+            parts.append(txt)
+    return "\n\n".join(parts)
+
+
+def extract_xlsx(path: Path) -> str:
+    """XLSX -> teks sel (openpyxl opsional; baris dipisah ' | ')."""
+    from openpyxl import load_workbook
+    wb = load_workbook(str(path), read_only=True, data_only=True)
+    parts = []
+    try:
+        for ws in wb.worksheets:
+            rows = 0
+            for row in ws.iter_rows(values_only=True):
+                cells = [str(c).strip() for c in row if c is not None and str(c).strip()]
+                if cells:
+                    parts.append(" | ".join(cells))
+                    rows += 1
+                if rows >= 20000:      # guard: spreadsheet raksasa
+                    break
+    finally:
+        wb.close()
+    return "\n".join(parts)
+
+
+def extract_eml(path: Path) -> str:
+    """EML/EMLX/MBOX -> header phishing + body teks (stdlib email)."""
+    import email
+    from email import policy
+    raw = path.read_bytes()
+    msg = email.message_from_bytes(raw, policy=policy.default)
+
+    header_keys = (
+        "From", "Reply-To", "Return-Path", "To", "Subject", "Date",
+        "Message-ID", "Received-SPF", "Authentication-Results",
+        "DKIM-Signature", "X-Mailer", "List-Unsubscribe",
+    )
+    parts = []
+    for k in header_keys:
+        v = msg.get(k)
+        if v:
+            parts.append(f"{k}: {str(v).strip()[:2000]}")
+
+    body = ""
+    try:
+        if msg.is_multipart():
+            for part in msg.walk():
+                if part.get_content_type() == "text/plain":
+                    body = part.get_content()
+                    break
+            if not body:
+                for part in msg.walk():
+                    if part.get_content_type() == "text/html":
+                        html_txt = part.get_content()
+                        from bs4 import BeautifulSoup
+                        soup = BeautifulSoup(html_txt, "lxml")
+                        for tag in soup(["script", "style"]):
+                            tag.decompose()
+                        body = soup.get_text("\n", strip=True)
+                        break
+        elif msg.get_content_type() == "text/plain":
+            body = msg.get_content()
+        elif msg.get_content_type() == "text/html":
+            from bs4 import BeautifulSoup
+            soup = BeautifulSoup(msg.get_content(), "lxml")
+            for tag in soup(["script", "style"]):
+                tag.decompose()
+            body = soup.get_text("\n", strip=True)
+    except Exception:
+        body = ""
+    if isinstance(body, bytes):
+        body = body.decode("utf-8", errors="replace")
+    if body:
+        parts.append(str(body).strip())
+    return "\n\n".join(parts)
+
+
+def extract_mhtml(path: Path) -> str:
+    """MHT/MHTML -> bagian HTML pertama (arsip web, sering capture phishing)."""
+    import email
+    from email import policy
+    from bs4 import BeautifulSoup
+    raw = path.read_bytes()
+    try:
+        msg = email.message_from_bytes(raw, policy=policy.default)
+        for part in msg.walk():
+            if part.get_content_type() in ("text/html", "text/plain"):
+                payload = part.get_content()
+                if isinstance(payload, bytes):
+                    payload = payload.decode("utf-8", errors="replace")
+                if part.get_content_type() == "text/html":
+                    soup = BeautifulSoup(payload, "lxml")
+                    for tag in soup(["script", "style"]):
+                        tag.decompose()
+                    return soup.get_text("\n", strip=True)
+                return payload
+    except Exception:
+        pass
+    # Fallback: perlakukan sebagai HTML kasar.
+    return extract_html(path)
+
+
+def extract_ipynb(path: Path) -> str:
+    """Jupyter notebook -> sumber markdown + kode sel (tanpa output biner)."""
+    data = json.loads(path.read_text(encoding="utf-8", errors="replace"))
+    parts = []
+    for idx, cell in enumerate(data.get("cells", []), 1):
+        src = cell.get("source")
+        if isinstance(src, list):
+            src = "".join(src)
+        if not isinstance(src, str) or not src.strip():
+            continue
+        kind = cell.get("cell_type", "code")
+        parts.append(f"## [{idx}] {kind}\n{src.strip()}")
+    return "\n\n".join(parts)
+
+
+TR_SCRIBE_TIME_RE = re.compile(
+    r"^\s*\d{1,2}:\d{2}:\d{2}[,.]\d{1,3}\s*-->\s*\d{1,2}:\d{2}:\d{2}[,.]\d{1,3}.*$"
+)
+
+
+def extract_transcript(path: Path) -> str:
+    """SRT/VTT/SBV -> teks ucapan tanpa timestamp & indeks."""
+    raw = path.read_bytes()
+    if b"\x00" in raw[:4096]:
+        return ""
+    out = []
+    for line in raw.decode("utf-8", errors="replace").splitlines():
+        s = line.strip()
+        if not s or s.isdigit() or s.upper().startswith("WEBVTT"):
+            continue
+        if TR_SCRIBE_TIME_RE.match(s):
+            continue
+        out.append(s)
+    return "\n".join(out)
+
+
+# ---------------------------------------------------------------------------
 # Combined Single-Pass: Seed dedup + Analyze existing, then Convert raw + Update stats
 # ---------------------------------------------------------------------------
 def length_bucket(tok: int) -> str:
@@ -580,6 +857,7 @@ def run_all(analyze_only: bool = False) -> dict:
             "files_skipped_unsupported_ext": 0,
             "files_skipped_too_short_or_empty": 0,
             "files_skipped_too_large": 0,
+            "files_skipped_boilerplate": 0,
             "files_failed_parse": 0,
             "new_tokens_total": 0,
             "by_ext_converted": defaultdict(lambda: {"files": 0, "bytes_in": 0, "tokens": 0}),
@@ -597,9 +875,19 @@ def run_all(analyze_only: bool = False) -> dict:
                     conv_stats["files_scanned"] += 1
                     p = dp / fn
                     ext = p.suffix.lower()
-                    if ext not in ALL_CONVERTIBLE_EXTS:
-                        conv_stats["files_skipped_unsupported_ext"] += 1
+                    low_name = fn.lower()
+                    if low_name in SKIP_FILENAMES or any(
+                        low_name.endswith(pat) for pat in SKIP_FILENAME_PATTERNS
+                    ):
+                        conv_stats["files_skipped_boilerplate"] += 1
                         continue
+                    if ext not in ALL_CONVERTIBLE_EXTS:
+                        # File tanpa ekstensi yang dikenal (Makefile, Dockerfile, ...)
+                        if not ext and low_name in EXTENSIONLESS_NAMES:
+                            ext = ""      # diproses sebagai teks polos
+                        else:
+                            conv_stats["files_skipped_unsupported_ext"] += 1
+                            continue
                     try:
                         st = p.stat()
                     except OSError:
@@ -629,10 +917,34 @@ def run_all(analyze_only: bool = False) -> dict:
                             raw_text = extract_pptx(p)
                         elif ext == ".docx":
                             raw_text = extract_docx(p)
-                        elif ext in (".html", ".htm"):
+                        elif ext == ".xlsx":
+                            raw_text = extract_xlsx(p)
+                        elif ext in (".odt", ".odp", ".ods"):
+                            raw_text = extract_odf(p)
+                        elif ext == ".epub":
+                            raw_text = extract_epub(p)
+                        elif ext == ".rtf":
+                            raw_text = extract_rtf(p)
+                        elif ext in (".eml", ".emlx", ".mbox"):
+                            raw_text = extract_eml(p)
+                        elif ext in (".mht", ".mhtml"):
+                            raw_text = extract_mhtml(p)
+                        elif ext == ".ipynb":
+                            raw_text = extract_ipynb(p)
+                        elif ext in (".srt", ".vtt", ".sbv"):
+                            raw_text = extract_transcript(p)
+                        elif ext in (".html", ".htm", ".xhtml", ".shtml"):
                             raw_text = extract_html(p)
                         else:
                             raw_text = extract_text_or_code(p)
+                    except ImportError as exc:
+                        conv_stats["files_failed_parse"] += 1
+                        if len(conv_stats["parse_errors_sample"]) < 25:
+                            conv_stats["parse_errors_sample"].append(
+                                f"{rel}: ImportError({exc.name}) -> "
+                                f"python -m pip install pymupdf python-pptx python-docx openpyxl beautifulsoup4 lxml"
+                            )
+                        continue
                     except Exception as exc:
                         conv_stats["files_failed_parse"] += 1
                         if len(conv_stats["parse_errors_sample"]) < 25:
