@@ -83,7 +83,6 @@ inline float lang_sample_weight(Language l, int phase = 0,
                                 bool has_korean = false,
                                 bool has_chinese = false,
                                 bool has_arabic = false) {
-    (void)phase;  // single-phase, no curriculum
     // Allow explicit per-language code overrides regardless of whether code/+math/ are populated
     auto env_or = [](const char* key, float def) -> float {
         const char* v = std::getenv(key);
@@ -99,18 +98,31 @@ inline float lang_sample_weight(Language l, int phase = 0,
                 const char* v = std::getenv(key);
                 return (v && *v) ? (float)std::atof(v) : def;
             }
-            BucketWeights(bool with_id, bool with_ko, bool with_zh, bool with_ar) {
+            BucketWeights(int phase_idx, bool with_id, bool with_ko, bool with_zh, bool with_ar) {
                 if (with_id && with_ko && with_zh && with_ar) {
-                    // 9-bucket 6-language Tier A (1.37B, V=98304) — vocab_10 fertility-adjusted
-                    en    = env_or("TW_W_EN",    0.090f);
-                    id    = env_or("TW_W_ID",    0.105f);
-                    zh    = env_or("TW_W_ZH",    0.125f);
-                    ja    = env_or("TW_W_JA",    0.135f);
-                    ko    = env_or("TW_W_KO",    0.140f);
-                    ar    = env_or("TW_W_AR",    0.185f);
-                    code  = env_or("TW_W_CODE",  0.090f);
-                    math  = env_or("TW_W_MATH",  0.070f);
-                    mixed = env_or("TW_W_MIXED", 0.060f);
+                    // Plan v3.4 (240b_128k): 3-stage Domain & Language Shifting (cybersec 13.50B [5.62%] + unknown 14.20B [5.92%])
+                    //   Stage 0 (p0 base_4k, 0-142B):       Foundation (eff EN ~24%, Code 10.1%, Math 6.4%)
+                    //   Stage 1 (p1..p5 8K-128K, 142-218B): Mid-Train  (eff EN ~21%, Code 12.9%, Math 9.2%)
+                    //   Stage 2 (p6..p7 anneal, 218-240B):  WSD Decay  (eff EN ~18%, Code 16.4%, Math 11.8%)
+                    const int st = (phase_idx <= 0) ? 0 : (phase_idx <= 5 ? 1 : 2);
+                    const float def_en[3]    = {0.162f, 0.107f, 0.051f};
+                    const float def_id[3]    = {0.101f, 0.100f, 0.099f};
+                    const float def_zh[3]    = {0.116f, 0.115f, 0.114f};
+                    const float def_ja[3]    = {0.125f, 0.124f, 0.123f};
+                    const float def_ko[3]    = {0.131f, 0.130f, 0.129f};
+                    const float def_ar[3]    = {0.173f, 0.171f, 0.170f};
+                    const float def_code[3]  = {0.101f, 0.129f, 0.164f};
+                    const float def_math[3]  = {0.064f, 0.092f, 0.118f};
+                    const float def_mixed[3] = {0.027f, 0.032f, 0.032f};
+                    en    = env_or("TW_W_EN",    def_en[st]);
+                    id    = env_or("TW_W_ID",    def_id[st]);
+                    zh    = env_or("TW_W_ZH",    def_zh[st]);
+                    ja    = env_or("TW_W_JA",    def_ja[st]);
+                    ko    = env_or("TW_W_KO",    def_ko[st]);
+                    ar    = env_or("TW_W_AR",    def_ar[st]);
+                    code  = env_or("TW_W_CODE",  def_code[st]);
+                    math  = env_or("TW_W_MATH",  def_math[st]);
+                    mixed = env_or("TW_W_MIXED", def_mixed[st]);
                 } else {
                     en    = env_or("TW_W_EN",    (with_id && with_ko) ? 0.24f : (with_id ? 0.35f : (with_ko ? 0.25f : 0.27f)));
                     ja    = env_or("TW_W_JA",    (with_id && with_ko) ? 0.18f : (with_id ? 0.25f : (with_ko ? 0.23f : 0.30f)));
@@ -124,7 +136,7 @@ inline float lang_sample_weight(Language l, int phase = 0,
                 }
             }
         };
-        const BucketWeights W(has_indonesian, has_korean, has_chinese, has_arabic);
+        const BucketWeights W(phase, has_indonesian, has_korean, has_chinese, has_arabic);
         switch (l) {
             case Language::English:    return W.en;
             case Language::Japanese:   return W.ja;

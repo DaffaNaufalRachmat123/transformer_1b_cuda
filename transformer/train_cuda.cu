@@ -588,16 +588,63 @@ static std::vector<PhaseConfig> compute_phases(uint64_t total_tokens) {
                 {131072,   9'000'000'000ULL, 5000000.0f, "long_128k" },
             };
         } else if (g_curriculum_spec == "220b_128k" || g_curriculum_spec == "220B_128K") {
-            // Tier A 1.37B 6-language Fertility-Balanced 220B progressive curriculum (4K->128K).
-            // Gives all 6 languages equal semantic capacity (~28B semantic units each) at <=2.7x
-            // epochs using corpus_175b + corpus_50b_ext + corpus_balance_25b + corpus_6tier_balanced_98k.
+            // Tier A 1.37B 6-language Plan v3.1 8-phase progressive curriculum (4K->128K + WSD Annealing).
+            // Places full 128K native RoPE (theta=5.0M) adaptation at FULL peak LR (p5: 188B->200B)
+            // BEFORE the 20B WSD decay annealing (p6: 12B@16K + p7: 8B@128K, keeping theta=5.0M constant),
+            // paired with 3-stage Domain & Language Shifting inside PretrainDataset (p0 -> p1..p5 -> p6..p7).
             out = {
-                {  4096, 140'000'000'000ULL,  500000.0f, "base_4k"   },
-                {  8192,  26'000'000'000ULL,  500000.0f, "mid_8k"    },
-                { 16384,  16'000'000'000ULL,  750000.0f, "long_16k"  },
-                { 32768,  14'000'000'000ULL, 1000000.0f, "long_32k"  },
-                { 65536,  12'000'000'000ULL, 2500000.0f, "long_64k"  },
-                {131072,  12'000'000'000ULL, 5000000.0f, "long_128k" },
+                {  4096, 130'000'000'000ULL,  500000.0f, "base_4k"     },
+                {  8192,  22'000'000'000ULL,  500000.0f, "mid_8k"      },
+                { 16384,  14'000'000'000ULL,  750000.0f, "long_16k"    },
+                { 32768,  12'000'000'000ULL, 1000000.0f, "long_32k"    },
+                { 65536,  10'000'000'000ULL, 2500000.0f, "long_64k"    },
+                {131072,  12'000'000'000ULL, 5000000.0f, "long_128k"   },
+                { 16384,  12'000'000'000ULL, 5000000.0f, "anneal_16k"  },
+                {131072,   8'000'000'000ULL, 5000000.0f, "anneal_128k" },
+            };
+        } else if (g_curriculum_spec == "225b_128k" || g_curriculum_spec == "225B_128K") {
+            // Tier A 1.37B 6-language Plan v3.2 8-phase progressive curriculum (225B exact):
+            // Keeps ALL 12 industry domains 100% untouched (215.60B) + adds Domain #13 unknown (9.40B)
+            // on top (S0: 133.0B, S1: 71.5B, S2 WSD Annealing: 20.5B @ theta=5.0M constant).
+            out = {
+                {  4096, 133'000'000'000ULL,  500000.0f, "base_4k"     },
+                {  8192,  23'000'000'000ULL,  500000.0f, "mid_8k"      },
+                { 16384,  14'500'000'000ULL,  750000.0f, "long_16k"    },
+                { 32768,  12'000'000'000ULL, 1000000.0f, "long_32k"    },
+                { 65536,  10'000'000'000ULL, 2500000.0f, "long_64k"    },
+                {131072,  12'000'000'000ULL, 5000000.0f, "long_128k"   },
+                { 16384,  12'500'000'000ULL, 5000000.0f, "anneal_16k"  },
+                {131072,   8'000'000'000ULL, 5000000.0f, "anneal_128k" },
+            };
+        } else if (g_curriculum_spec == "235b_128k" || g_curriculum_spec == "235B_128K") {
+            // Tier A 1.37B 6-language Plan v3.3 8-phase progressive curriculum (235B exact):
+            // Keeps all 11 other industry domains 100% untouched (212.30B) + boosts cybersec_standards
+            // (3.30B -> 8.50B, 3.62%) + unknown (9.40B -> 14.20B, 6.04%) = 235.00B exact
+            // (S0: 139.0B, S1: 74.5B w/ 128K@Peak LR, S2 WSD Annealing: 21.5B @ theta=5.0M constant).
+            out = {
+                {  4096, 139'000'000'000ULL,  500000.0f, "base_4k"     },
+                {  8192,  24'000'000'000ULL,  500000.0f, "mid_8k"      },
+                { 16384,  15'000'000'000ULL,  750000.0f, "long_16k"    },
+                { 32768,  13'000'000'000ULL, 1000000.0f, "long_32k"    },
+                { 65536,  10'500'000'000ULL, 2500000.0f, "long_64k"    },
+                {131072,  12'000'000'000ULL, 5000000.0f, "long_128k"   },
+                { 16384,  13'000'000'000ULL, 5000000.0f, "anneal_16k"  },
+                {131072,   8'500'000'000ULL, 5000000.0f, "anneal_128k" },
+            };
+        } else if (g_curriculum_spec == "240b_128k" || g_curriculum_spec == "240B_128K") {
+            // Tier A 1.37B 6-language Plan v3.4 8-phase progressive curriculum (240B exact):
+            // Keeps all 11 other industry domains 100% untouched (212.30B) + unknown (14.20B, 5.92%)
+            // + flagship specialty cybersec_standards (8.50B -> 13.50B, 5.62% / 6.36% in Stage 2)
+            // = 240.00B exact (S0: 142.0B, S1: 76.0B w/ 128K@Peak LR, S2 WSD Annealing: 22.0B @ theta=5.0M constant).
+            out = {
+                {  4096, 142'000'000'000ULL,  500000.0f, "base_4k"     },
+                {  8192,  24'500'000'000ULL,  500000.0f, "mid_8k"      },
+                { 16384,  15'500'000'000ULL,  750000.0f, "long_16k"    },
+                { 32768,  13'000'000'000ULL, 1000000.0f, "long_32k"    },
+                { 65536,  11'000'000'000ULL, 2500000.0f, "long_64k"    },
+                {131072,  12'000'000'000ULL, 5000000.0f, "long_128k"   },
+                { 16384,  13'500'000'000ULL, 5000000.0f, "anneal_16k"  },
+                {131072,   8'500'000'000ULL, 5000000.0f, "anneal_128k" },
             };
         } else {
             // Parse comma-separated "seq:tokens[@theta]" entries
@@ -1379,7 +1426,7 @@ int main(int argc, char** argv) {
             printf("  --wsd_decay_tokens <N>    WSD decay/anneal tokens (supports K/M/B) [auto: 10%%]\n");
             printf("  --wsd_decay_shape <name>  WSD decay curve: 'sqrt', 'cosine', or 'linear' [sqrt]\n");
             printf("  --min_lr <float>          Floor LR [auto: 0.0 for WSD, 0.1*lr for cosine]\n");
-            printf("  --curriculum <spec>       Context curriculum: '100b', '180b_128k', '220b_128k', or 'seq:toks[@theta],...'\n");
+            printf("  --curriculum <spec>       Context curriculum: '100b', '180b_128k', '220b_128k', '225b_128k', '235b_128k', '240b_128k', or 'seq:toks[@theta],...'\n");
             printf("  --clkt_manifest <path>    CLKT 5D manifest JSON (enables pair-preserving packer & non-PAD budget)\n");
             printf("  --clkt_debug_mask         Verify doc_id/pos_id/mask invariants for every CLKT PairSpan\n");
             printf("  --clkt_eval_probes <path> CLKT dev probes JSONL for phase-end evaluation gate\n");
