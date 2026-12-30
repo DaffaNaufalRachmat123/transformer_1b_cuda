@@ -135,3 +135,61 @@ Jika seluruh `760.97M` token unik dipakai untuk menutup fase dari budget terkeci
 1. **Gap Native Long-Context (`16K–128K`):** `98.16%` korpus saat ini berukuran `≤ 4K` token dan **belum ada dokumen `> 16K` token sama sekali** (`0` dokumen). Untuk mengisi fase `p2`–`p7` secara bermakna, dibutuhkan dokumen panjang asli (paper arXiv `cs.CR`, buku/dokumentasi penuh OWASP/Radare2/Volatility, full repo packed topologis via `scripts/pack_repos_topo_128k.py`, dan log forensik/disassembly utuh).
 2. **Gap Bahasa `ID` & `KO`:** `ID` (`0.37M` / `0.02%`) dan `KO` (`1.44M` / `0.06%`) sangat kurang. Materi CTF/security berbahasa `ID` & `KO` yang sebelumnya berbentuk `.pdf`/`.pptx`/`.html` perlu di-fetch ulang lalu langsung dikonversi via `scripts/convert_hacking_raw_to_supported.py` (dan langsung hapus file raw-nya setelah konversi agar hemat ruang disk).
 3. **Ekspor Pre-Training `.txt`:** Untuk konsumsi `transformer/pretrain_dataset.cpp`, `544,198` dokumen unik dari `data\hacking\*.jsonl` dapat diekspor ke `.txt` bersih berpemisah `<|endoftext|>` dengan label bahasa yang sudah diperbaiki.
+
+---
+
+## 7. Panduan Cara Pakai Skrip Konversi (`scripts/convert_hacking_raw_to_supported.py`)
+
+Skrip [`scripts/convert_hacking_raw_to_supported.py`](scripts/convert_hacking_raw_to_supported.py) dipakai untuk mengonversi file mentah yang tidak didukung langsung oleh pipeline training (`.pdf`, `.pptx`, `.docx`, `.html`/`.htm`, markdown, config, dan seluruh source code `.py`, `.c`, `.cpp`, `.go`, `.rs`, `.js`, `.ps1`, `.sh`, `.java`, `.cl`, dll.) di `D:\korpus_bahasa\kerja_hacking\repos\` menjadi format yang didukung project (`.jsonl` dan `.txt` pre-training), sekaligus melakukan deduplikasi ketat dan audit fase `4K–128K`.
+
+### 7.1 Prasyarat Library Python
+
+Pastikan Python 3.12+ memiliki library ekstraksi berikut (cukup install sekali):
+
+```powershell
+python -m pip install pymupdf python-pptx python-docx beautifulsoup4 lxml
+```
+
+### 7.2 Menjalankan Konversi Penuh + Audit
+
+1. Letakkan atau clone repo / folder mentah ke dalam:
+   ```text
+   D:\korpus_bahasa\kerja_hacking\repos\<owner>__<repo>\
+   ```
+   *(Contoh: `D:\korpus_bahasa\kerja_hacking\repos\53buahapel__kumpulan-CTF-writeup\`)*
+2. Jalankan skrip konversi & audit:
+   ```powershell
+   python scripts/convert_hacking_raw_to_supported.py
+   ```
+   *(Jika `python` di Windows mengarah ke Microsoft Store alias, gunakan path penuh seperti `C:\Users\naufa\AppData\Local\Programs\Python\Python312\python.exe scripts/convert_hacking_raw_to_supported.py`.)*
+
+**Apa yang dilakukan skrip secara otomatis:**
+- **Deduplikasi 2 lapis** terhadap seluruh `D:\korpus_bahasa\data\hacking\*.jsonl` yang sudah ada (berdasarkan normalized `(source_repo, path)` + `blake2b` content hash) agar tidak ada dokumen ganda.
+- **Ekstraksi otomatis** untuk `.pdf` (PyMuPDF), `.pptx` (slide + tabel + notes), `.docx` (paragraf + tabel), `.html`/`.htm` (BeautifulSoup tanpa `<script>`/`<style>`), serta seluruh dokumen teks & source code. File biner/media (`.png`, `.jpg`, `.mp4`, `.exe`, `.dll`, `.pack`, `.zip`, dll.) dan folder `.git/` dilewati otomatis.
+- **Sanitasi V4:** UTF-8 valid, hapus `\ufffd` & control characters, buang dokumen `< 80` karakter.
+- **Deteksi bahasa aktual 6 bahasa (`EN`, `AR`, `KO`, `JA`, `ZH`, `ID`)** langsung dari isi teks dan routing otomatis ke 8 sub-cabang `HACKING_PLAN.md`.
+- **Menghasilkan 2 format output yang didukung project:**
+  - **JSONL (Extraction / SFT / DPO / RL / `audit_hacking_formats.py`):**
+    `D:\korpus_bahasa\data\hacking\converted_<subcabang>.jsonl`
+  - **TXT (Direkomendasikan untuk Pre-training, dipisah `<|endoftext|>`):**
+    `D:\korpus_bahasa\data\hacking_pretrain_txt\converted_<subcabang>.txt`
+- **Menyimpan laporan audit lengkap** (total token, distribusi bahasa, sub-domain, panjang dokumen, dan cakupan fase `4K–128K`) ke:
+  `D:\korpus_bahasa\data\hacking_conversion_and_phase_report.json`
+
+### 7.3 Mode Audit Saja (Tanpa Konversi Ulang)
+
+Jika hanya ingin menghitung ulang total token, distribusi 6 bahasa, 8 sub-domain, dan pemenuhan fase `4K–128K` dari seluruh `D:\korpus_bahasa\data\hacking\*.jsonl` yang ada:
+
+```powershell
+python scripts/convert_hacking_raw_to_supported.py --analyze-only
+```
+
+### 7.4 Validasi Format & Hemat Ruang Disk
+
+Setelah konversi selesai:
+1. Jalankan format gate resmi project untuk memastikan 0 pelanggaran ekstensi:
+   ```powershell
+   python scripts/audit_hacking_formats.py --strict
+   ```
+2. Jika hasil konversi dan laporan sudah diverifikasi, folder mentah di `D:\korpus_bahasa\kerja_hacking\repos\` bisa langsung dihapus agar tidak memakan puluhan GB di Disk `D:`.
+
