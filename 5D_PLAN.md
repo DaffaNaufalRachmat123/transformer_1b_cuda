@@ -75,30 +75,31 @@ Fase menggunakan 65/15/8/6/4/2% dari total. Baris alignment adalah bagian dari s
 
 ---
 
-## Bagian 3 — Strategi Pengumpulan & Penyeimbangan Data Aktual (Plan v3.2 — Implementasi `225b_128k`)
+## Bagian 3 — Strategi Pengumpulan & Penyeimbangan Data Aktual (Plan v3.3 — Implementasi `235b_128k`)
 
-Strategi pengumpulan data aktual pada Disk `D:` dirancang berdasarkan riset LLM multilingual `1B–7B` (**He et al. ACL 2025**, **UniMax ICLR 2023**, **Muennighoff et al. NeurIPS 2023**, **Foroutan et al. 2025/2026**, **EuroLLM-1.7B**, **SmolLM3-3B**, **MiniCPM-2.4B-128K**, dan **OLMo 2 / Dolmino**). Total anggaran dinaikkan dari `220B → 225B` (`225b_128k`) agar **seluruh 12 domain standar industri tetap 100% utuh (`215.60B`, 0 token dikurangi)** dan **domain ke-13 `unknown` (`9.40B`, `4.18%`) ditambahkan di atasnya** secara seimbang lintas 6 bahasa dan 8 fase.
+Strategi pengumpulan data aktual pada Disk `D:` dirancang berdasarkan riset LLM multilingual `1B–7B` (**He et al. ACL 2025**, **UniMax ICLR 2023**, **Muennighoff et al. NeurIPS 2023**, **Foroutan et al. 2025/2026**, **EuroLLM-1.7B**, **SmolLM3-3B**, **MiniCPM-2.4B-128K**, dan **OLMo 2 / Dolmino**). Total anggaran dinaikkan bersih ke **`235.00B` (`235b_128k`)** agar **seluruh 11 domain industri lainnya tetap 100% utuh (`212.30B`, 0 token dikurangi)** sambil menaikkan **`cybersec_standards` (`3.30B → 8.50B`, `3.62%`)** dan **`unknown` (`9.40B → 14.20B`, `6.04%`)** agar proporsional lintas seluruh 13 domain × 6 bahasa × 8 fase.
 
 ### 3.1 Kebijakan Kebersihan & Provenansi Wajib
 - **0% Distilasi LLM & 0% Machine Translation:** Seluruh korpus berasal dari dataset terbuka tulisan manusia asli (`UNGATED`, lisensi terbuka); sumber sintetis/MT (seperti `maywell/korean_textbooks` & `FineWeb-Edu-Arabic-24M`) ditolak 100%.
 - **0% Sensor NSFW / Judol / Topik:** Hanya sanitasi struktural **V4 7-layer** (UTF-8 valid tanpa `\ufffd`, 0 tag asing/distilasi, 0 control char, markdown fence ` ``` ` & `$$` tertutup, Bloom deduplikasi 64-bit, dan dekontaminasi holdout `2,368` probe).
 - **Strict Per-Document Script/Language Gate:** Setiap dokumen non-EN wajib lolos ambang aksara (`AR ≥35%` Arab, `ZH ≥35%` Han & `<2%` Kana, `KO ≥25%` Hangul, `JA ≥25%` Kana+Han & `≥5%` Kana, `ID` stopword `id > en`) agar tidak ada kebocoran teks EN/bahasa daerah.
-- **Anti-Garbage & Anti-Overfit Domain `unknown`:** Domain `unknown` berisi dokumen bersih *long-tail / out-of-taxonomy* (olahraga, kuliner, travel, hobi/DIY, otomotif, musik, game, gaya hidup, catatan lintas-domain) + `D:\korpus_bahasa` (dibatasi ketat **`≤ 3.5×` epoch / `~0.10B` max paparan** agar tidak overfit; sisa **`~9.30B`** berasal dari `~12B–18B` pool *long-tail* unik `≤ 0.75×` epoch, sedangkan stub/boilerplate dibuang di filter V4).
+- **Anti-Overfit Domain `cybersec_standards` (`8.50B`):** Karena target `cybersec_standards` naik menjadi `8.50B`, ditambahkan **Wave 6 khusus (`04k_cybersec_6lang_hq`, `+1.80B` unik / `~1.5 GiB` Zstd-15)** berisi RFC/arXiv-`cs.CR`/NVD-CVE/OWASP & artikel keamanan siber 6 bahasa dari `HPLT2.0`/`FineWeb-2`, sehingga supply unik `cybersec` mencapai **`~3.0B–3.5B`** (`≤ 2.8×` epoch, aman di bawah ambang `4.0×` Muennighoff 2023).
+- **Anti-Garbage & Anti-Overfit Domain `unknown` (`14.20B`):** Domain `unknown` berisi dokumen bersih *long-tail / out-of-taxonomy* (olahraga, kuliner, travel, hobi/DIY, otomotif, musik, game, gaya hidup, catatan lintas-domain; `~17B–25B` pool unik → `≤ 0.8×` epoch) + `D:\korpus_bahasa` (dibatasi ketat **`≤ 3.5×` epoch / `~0.10B` max paparan**; stub/boilerplate dibuang di filter V4).
 - **Preservasi Long-Context Asli (`64K–128K+`):** `max_bytes = 600_000` pada streaming builder (buku & paper penuh tidak dipotong).
 
-### 3.2 Target Supply Unik 6 Bahasa (Paritas Fertilitas + EN Anchor `22.5%` pada `225b_128k`)
+### 3.2 Target Supply Unik 6 Bahasa (Paritas Fertilitas + EN Anchor `22.5%` pada `235b_128k`)
 
-Melalui pemangkasan bedah shard surplus EN & non-6-bahasa (`240` shard, mempertahankan `99.7%` non-EN + `40` shard terstratifikasi `01a` berisi `8.09B` Code & `5.46B` Math + `11.33B` EN `64K–128K+`) serta ekspansi 5 Wave (`corpus_opsi1_103b`, `+98.45B` tok98 / `103.91B` raw65):
+Melalui pemangkasan bedah shard surplus EN & non-6-bahasa (`240` shard, mempertahankan `99.7%` non-EN + `40` shard terstratifikasi `01a` berisi `8.09B` Code & `5.46B` Math + `11.33B` EN `64K–128K+`) serta ekspansi 5 Wave + Wave 6 Cybersec (`corpus_opsi1_103b`, `+100.25B` tok98):
 
-| Bahasa | Fertilitas (`vocab_10`) | Supply Awal Dipertahankan | Ekspansi 5 Wave (`tok98` / `raw65`) | **Supply Unik Akhir (`tok98`)** | Budget `225b_128k` | **Implied Epoch** |
+| Bahasa | Fertilitas (`vocab_10`) | Supply Awal Dipertahankan | Ekspansi Wave 1–6 (`tok98`) | **Supply Unik Akhir (`tok98`)** | Budget `235b_128k` | **Implied Epoch** |
 |---|---:|---:|---:|---:|---:|---:|
-| **EN** | `1.000×` | 49.93B *(incl. 8.09B Code, 5.46B Math, 8.54B Par)* | — | **49.93B** | 50.62B (22.5%) | **1.01×** |
-| **AR** | `1.737×` | 14.35B | +28.65B (`29.28B` raw65) | **43.00B** | 46.82B (20.8%) | **1.09×** |
-| **KO** | `1.327×` | 14.30B | +18.20B (`18.79B` raw65) | **32.50B** | 35.77B (15.9%) | **1.10×** |
-| **JA** | `1.267×` | 13.59B | +17.41B (`18.21B` raw65) | **31.00B** | 34.20B (15.2%) | **1.10×** |
-| **ZH** | `1.176×` | 8.82B | +20.18B (`22.40B` raw65) | **29.00B** | 31.70B (14.1%) | **1.09×** |
-| **ID** | `1.015×` | 10.98B | +14.02B (`15.23B` raw65) | **25.00B** | 25.89B (11.5%) | **1.04×** |
-| **TOTAL** | — | **111.97B** | **+98.45B tok98 (`103.91B` raw65)** | **210.43B** | **225.00B** | **1.07× avg** |
+| **EN** | `1.000×` | 49.93B *(incl. 8.09B Code, 5.46B Math, 8.54B Par)* | +0.30B *(Wave 6 Cyber)* | **50.23B** | 52.88B (22.5%) | **1.05×** |
+| **AR** | `1.737×` | 14.35B | +29.00B *(W1 + W6)* | **43.35B** | 48.85B (20.8%) | **1.13×** |
+| **KO** | `1.327×` | 14.30B | +18.50B *(W3 + W6)* | **32.80B** | 37.36B (15.9%) | **1.14×** |
+| **JA** | `1.267×` | 13.59B | +17.71B *(W4 + W6)* | **31.30B** | 35.73B (15.2%) | **1.14×** |
+| **ZH** | `1.176×` | 8.82B | +20.48B *(W2 + W6)* | **29.30B** | 33.12B (14.1%) | **1.13×** |
+| **ID** | `1.015×` | 10.98B | +14.27B *(W5 + W6)* | **25.25B** | 27.06B (11.5%) | **1.07×** |
+| **TOTAL** | — | **111.97B** | **+100.25B tok98** | **212.23B** | **235.00B** | **1.11× avg (SEMUA ≤ 1.14×!)** |
 
 ### 3.3 Sumber Pengumpulan 5 Wave (`build_opsi1_103b_13domains.py`)
 1. **Wave 1 — AR (`04a_ar_hplt_hq` + `04b_ar_101b_fw2`, `29.28B` raw65):** `HPLT/HPLT2.0_cleaned/ara_Arab_1..5` (`229.97 GiB`, CC0-1.0), `ClusterlabAi/101_billion_arabic_words_dataset` (`offset=180`), `HuggingFaceFW/fineweb-2/arb_Arab` (`offset=18`).
@@ -106,85 +107,86 @@ Melalui pemangkasan bedah shard surplus EN & non-6-bahasa (`240` shard, memperta
 3. **Wave 3 — KO (`04e_ko_edu_hq` + `04f_ko_hplt_fw2`, `18.79B` raw65):** `minpeter/fineweb-2-edu-korean-score-2` (`38.50 GiB`, dengan strict Hangul gate), `HPLT/HPLT2.0_cleaned/kor_Hang` (`113.06 GiB`), `HuggingFaceFW/fineweb-2/kor_Hang` (`offset=16`).
 4. **Wave 4 — JA (`04g_ja_edu_books` + `04h_ja_hplt_fw2`, `18.21B` raw65):** `globis-university/aozorabunko-clean` (buku penuh uncut), `hotchpotch/fineweb-2-edu-japanese` (`241.15 GiB`), `HPLT/HPLT2.0_cleaned/jpn_Jpan_1..10`, `HuggingFaceFW/fineweb-2/jpn_Jpan` (`offset=50`).
 5. **Wave 5 — ID (`04i_id_hplt_edu` + `04j_id_news_fw2`, `15.23B` raw65):** `cloverx-id/loomy-repository-indonesian-edu-text` (kurikulum, jurnal ilmiah, dokumentasi teknis, kesehatan, berita — dengan strict ID stopword gate), `HPLT/HPLT2.0_cleaned/ind_Latn_1..4` (`212.50 GiB`), `HuggingFaceFW/fineweb-2/ind_Latn` (`offset=18`).
-- **Domain #13 (`unknown_other`):** Seluruh `98` file `.jsonl` dari `D:\korpus_bahasa\data\korpus` di-merge & disanitasi V4 (`0` defect) ke `D:\transformer_175b_data\corpus_unknown_other\korpus_bahasa_unknown_other.txt` (`36,500` dokumen unik).
+6. **Wave 6 — Cybersec 6-Bahasa (`04k_cybersec_6lang_hq`, `+1.80B` tok98 / `~1.5 GiB`):** Ekstraksi terarah keamanan siber 6 bahasa (`arXiv cs.CR`, IETF RFC, NVD/CVE/OWASP/CWE, dokumentasi keamanan Linux/TLS/kriptografi, dan artikel cybersec terfilter dari `HPLT2.0`/`FineWeb-2` lintas `EN, AR, KO, JA, ZH, ID`) agar target `8.50B` `cybersec_standards` berjalan di **`≤ 2.8×` epoch** (0% overfitting!).
+- **Domain #13 (`unknown`):** Seluruh `98` file `.jsonl` dari `D:\korpus_bahasa\data\korpus` di-merge & disanitasi V4 (`0` defect) ke `D:\transformer_175b_data\corpus_unknown_other\korpus_bahasa_unknown_other.txt` (`36,500` dokumen unik, dibatasi `≤ 3.5×` epoch), digabung dengan dokumen *long-tail* bersih dari pool 6 bahasa.
 
-### 3.4 Jadwal 8-Fase `225b_128k` & *3-Stage Domain/Language Shifting* (`train_cuda.cu` + `pretrain_dataset.h/.cpp`)
+### 3.4 Jadwal 8-Fase `235b_128k` & *3-Stage Domain/Language Shifting* (`train_cuda.cu` + `pretrain_dataset.h/.cpp`)
 
 | Fase | Rentang | `seq_len` | `ROPE_THETA_GLOBAL` | LR (`WSD 1-sqrt`) | Stage Shifting (9-Bucket Non-Overlapping) |
 |---|---|---:|---:|---|---|
-| `p0 base_4k` | `0B → 133B` (133.0B) | `4,096` | `500,000` | Warmup → Peak | **Stage 0 (Foundation):** `EN 0.157`, `AR 0.170`, `KO 0.130`, `JA 0.124`, `ZH 0.115`, `ID 0.099`, `Code 0.108`, `Math 0.068`, `Mixed 0.029` · `HQ 1.0× / Web 1.0×` |
-| `p1..p4` | `133B → 192.5B` (59.5B) | `8K→64K` | `500K→2.5M` | **100% Peak** | **Stage 1 (Mid-Train):** `EN 0.100`, `AR 0.168`, `KO 0.128`, `JA 0.123`, `ZH 0.114`, `ID 0.098`, `Code 0.137`, `Math 0.098`, `Mixed 0.034` · `HQ 1.4× / Web 0.80×` |
-| `p5 long_128k` | `192.5B → 204.5B` (12.0B) | `131,072` | **`5,000,000`** | **100% Peak** | **Stage 1 (128K Native):** Adaptasi RoPE `5.0M` selesai pada Peak LR penuh sebelum WSD decay |
-| `p6 anneal_16k` | `204.5B → 217B` (12.5B) | `16,384` | **`5,000,000`** | **WSD Decay (`20.5B`)** | **Stage 2 (Annealing):** `EN 0.042`, `AR 0.165`, `KO 0.126`, `JA 0.121`, `ZH 0.112`, `ID 0.097`, `Code 0.176`, `Math 0.127`, `Mixed 0.034` · `HQ 2.2× / Web 0.50×` |
-| `p7 anneal_128k` | `217B → 225B` (8.0B) | `131,072` | **`5,000,000`** | **WSD Decay → 0** | **Stage 2 (Final 128K Polish):** ~50% buku/code/paper `64K–128K+` + ~50% HQ pendek/menengah |
+| `p0 base_4k` | `0B → 139B` (139.0B) | `4,096` | `500,000` | Warmup → Peak | **Stage 0 (Foundation):** `EN 0.160`, `AR 0.172`, `KO 0.131`, `JA 0.125`, `ZH 0.116`, `ID 0.100`, `Code 0.103`, `Math 0.065`, `Mixed 0.028` · `HQ 1.0× / Web 1.0×` |
+| `p1..p4` | `139B → 201.5B` (62.5B) | `8K→64K` | `500K→2.5M` | **100% Peak** | **Stage 1 (Mid-Train):** `EN 0.105`, `AR 0.169`, `KO 0.129`, `JA 0.124`, `ZH 0.115`, `ID 0.099`, `Code 0.132`, `Math 0.094`, `Mixed 0.033` · `HQ 1.4× / Web 0.80×` |
+| `p5 long_128k` | `201.5B → 213.5B` (12.0B) | `131,072` | **`5,000,000`** | **100% Peak** | **Stage 1 (128K Native):** Adaptasi RoPE `5.0M` selesai pada Peak LR penuh sebelum WSD decay |
+| `p6 anneal_16k` | `213.5B → 226.5B` (13.0B) | `16,384` | **`5,000,000`** | **WSD Decay (`21.5B`)** | **Stage 2 (Annealing):** `EN 0.048`, `AR 0.168`, `KO 0.128`, `JA 0.123`, `ZH 0.114`, `ID 0.098`, `Code 0.167`, `Math 0.121`, `Mixed 0.033` · `HQ 2.2× / Web 0.50×` |
+| `p7 anneal_128k` | `226.5B → 235B` (8.5B) | `131,072` | **`5,000,000`** | **WSD Decay → 0** | **Stage 2 (Final 128K Polish):** ~50% buku/code/paper `64K–128K+` + ~50% HQ pendek/menengah |
 
-### 3.5 Matriks Target 4D (`Token × 6 Bahasa × 13 Domain × 8 Fase Context Size 4K–128K` = `225.00B` Exact)
+### 3.5 Matriks Target 4D (`Token × 6 Bahasa × 13 Domain × 8 Fase Context Size 4K–128K` = `235.00B` Exact)
 
-#### A. Distribusi Token × 6 Bahasa × 8 Fase Context Size (`225.00B` Total)
+#### A. Distribusi Token × 6 Bahasa × 8 Fase Context Size (`235.00B` Total)
 
 | Fase (`seq_len`, Stage) | EN | AR | KO | JA | ZH | ID | **Total Fase** |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| `p0 base_4k` (`4K`, Stage 0) | 31.92B | 27.13B | 20.75B | 19.82B | 18.35B | 15.03B | **133.00B** |
-| `p1 mid_8k` (`8K`, Stage 1) | 4.83B | 4.88B | 3.73B | 3.56B | 3.31B | 2.69B | **23.00B** |
-| `p2 long_16k` (`16K`, Stage 1) | 3.04B | 3.07B | 2.35B | 2.25B | 2.09B | 1.70B | **14.50B** |
-| `p3 long_32k` (`32K`, Stage 1) | 2.52B | 2.55B | 1.94B | 1.86B | 1.73B | 1.40B | **12.00B** |
-| `p4 long_64k` (`64K`, Stage 1) | 2.10B | 2.12B | 1.62B | 1.55B | 1.44B | 1.17B | **10.00B** |
+| `p0 base_4k` (`4K`, Stage 0) | 33.36B | 28.36B | 21.68B | 20.71B | 19.18B | 15.71B | **139.00B** |
+| `p1 mid_8k` (`8K`, Stage 1) | 5.04B | 5.08B | 3.89B | 3.72B | 3.46B | 2.81B | **24.00B** |
+| `p2 long_16k` (`16K`, Stage 1) | 3.15B | 3.17B | 2.43B | 2.33B | 2.16B | 1.76B | **15.00B** |
+| `p3 long_32k` (`32K`, Stage 1) | 2.73B | 2.75B | 2.11B | 2.02B | 1.87B | 1.52B | **13.00B** |
+| `p4 long_64k` (`64K`, Stage 1) | 2.21B | 2.22B | 1.70B | 1.63B | 1.51B | 1.23B | **10.50B** |
 | `p5 long_128k` (`128K`, Stage 1 Peak LR) | 2.52B | 2.55B | 1.94B | 1.86B | 1.73B | 1.40B | **12.00B** |
-| `p6 anneal_16k` (`16K`, Stage 2 Decay) | 2.25B | 2.76B | 2.10B | 2.01B | 1.86B | 1.52B | **12.50B** |
-| `p7 anneal_128k` (`128K`, Stage 2 Decay) | 1.44B | 1.76B | 1.34B | 1.29B | 1.19B | 0.98B | **8.00B** |
-| **TOTAL 225B (Pangsa)** | **50.62B (22.5%)** | **46.82B (20.8%)** | **35.77B (15.9%)** | **34.20B (15.2%)** | **31.70B (14.1%)** | **25.89B (11.5%)** | **225.00B (100%)** |
+| `p6 anneal_16k` (`16K`, Stage 2 Decay) | 2.34B | 2.86B | 2.18B | 2.09B | 1.94B | 1.59B | **13.00B** |
+| `p7 anneal_128k` (`128K`, Stage 2 Decay) | 1.53B | 1.86B | 1.43B | 1.37B | 1.27B | 1.04B | **8.50B** |
+| **TOTAL 235B (Pangsa)** | **52.88B (22.5%)** | **48.85B (20.8%)** | **37.36B (15.9%)** | **35.73B (15.2%)** | **33.12B (14.1%)** | **27.06B (11.5%)** | **235.00B (100%)** |
 
-#### B. Distribusi Token × 13 Domain × 3 Stage Shifting (`12 Domain 100% Utuh = 215.60B` + `unknown = 9.40B`)
+#### B. Distribusi Token × 13 Domain × 3 Stage Shifting (`11 Domain Utuh = 212.30B` + `cybersec = 8.50B` + `unknown = 14.20B`)
 
-| # | Kode Domain | Kelompok Loader | Stage 0 (`p0: 4K`, `133.0B`) | Stage 1 (`p1..p5: 8K–128K`, `71.5B`) | Stage 2 (`p6..p7: Anneal`, `20.5B`) | **Total 225B** | Pangsa (%) |
+| # | Kode Domain | Kelompok Loader | Stage 0 (`p0: 4K`, `139.0B`) | Stage 1 (`p1..p5: 8K–128K`, `74.5B`) | Stage 2 (`p6..p7: Anneal`, `21.5B`) | **Total 235B** | Pangsa (%) |
 |---:|---|---|---:|---:|---:|---:|---:|
-| 1 | `edu_textbooks` | **HQ** | 23.40B (17.59%) | 14.35B (20.07%) | 5.00B (24.39%) | **42.75B** | 19.00% |
-| 2 | `web_news` | **Web** | 31.20B (23.46%) | 12.95B (18.11%) | 2.40B (11.71%) | **46.55B** | 20.69% |
-| 3 | `code_docs` | **Bucket `code/`** | 14.30B (10.75%) | 9.80B (13.71%) | 3.60B (17.56%) | **27.70B** | 12.31% |
-| 4 | `math_reasoning` | **Bucket `math/`** | 9.10B (6.84%) | 7.00B (9.79%) | 2.60B (12.68%) | **18.70B** | 8.31% |
-| 5 | `natural_sciences` | **HQ** | 7.80B (5.86%) | 4.90B (6.85%) | 1.60B (7.80%) | **14.30B** | 6.36% |
-| 6 | `books_literature` | **HQ** | 8.45B (6.35%) | 4.90B (6.85%) | 1.30B (6.34%) | **14.65B** | 6.51% |
-| 7 | `social_law_finance` | **HQ** | 7.15B (5.38%) | 3.50B (4.90%) | 0.80B (3.90%) | **11.45B** | 5.09% |
-| 8 | `medicine_applied` | **HQ** | 7.15B (5.38%) | 3.50B (4.90%) | 0.80B (3.90%) | **11.45B** | 5.09% |
-| 9 | `qa_forum_dialog` | **Web** | 6.50B (4.89%) | 2.45B (3.43%) | 0.40B (1.95%) | **9.35B** | 4.16% |
-| 10 | `humanities_culture` | **HQ** | 5.85B (4.40%) | 2.10B (2.94%) | 0.40B (1.95%) | **8.35B** | 3.71% |
-| 11 | `cybersec_standards` | **HQ** | 1.95B (1.47%) | 1.05B (1.47%) | 0.30B (1.46%) | **3.30B** | 1.47% |
-| 12 | `parallel_bridges` | **Bucket `mixed/`** | 3.90B (2.93%) | 2.45B (3.43%) | 0.70B (3.41%) | **7.05B** | 3.13% |
-| 13 | **`unknown`** | **Long-Tail/Residual** *(incl. `korpus_bahasa` ≤3.5×)* | **6.25B (4.70%)** | **2.55B (3.57%)** | **0.60B (2.93%)** | **9.40B** | **4.18%** |
-| | **TOTAL** | — | **133.00B (100%)** | **71.50B (100%)** | **20.50B (100%)** | **225.00B** | **100.00%** |
+| 1 | `edu_textbooks` | **HQ** | 23.40B (16.83%) | 14.35B (19.26%) | 5.00B (23.26%) | **42.75B** | 18.19% |
+| 2 | `web_news` | **Web** | 31.20B (22.45%) | 12.95B (17.38%) | 2.40B (11.16%) | **46.55B** | 19.81% |
+| 3 | `code_docs` | **Bucket `code/`** | 14.30B (10.29%) | 9.80B (13.15%) | 3.60B (16.74%) | **27.70B** | 11.79% |
+| 4 | `math_reasoning` | **Bucket `math/`** | 9.10B (6.55%) | 7.00B (9.40%) | 2.60B (12.09%) | **18.70B** | 7.96% |
+| 5 | `natural_sciences` | **HQ** | 7.80B (5.61%) | 4.90B (6.58%) | 1.60B (7.44%) | **14.30B** | 6.09% |
+| 6 | `books_literature` | **HQ** | 8.45B (6.08%) | 4.90B (6.58%) | 1.30B (6.05%) | **14.65B** | 6.23% |
+| 7 | `social_law_finance` | **HQ** | 7.15B (5.14%) | 3.50B (4.70%) | 0.80B (3.72%) | **11.45B** | 4.87% |
+| 8 | `medicine_applied` | **HQ** | 7.15B (5.14%) | 3.50B (4.70%) | 0.80B (3.72%) | **11.45B** | 4.87% |
+| 9 | `qa_forum_dialog` | **Web** | 6.50B (4.68%) | 2.45B (3.29%) | 0.40B (1.86%) | **9.35B** | 3.98% |
+| 10 | `humanities_culture` | **HQ** | 5.85B (4.21%) | 2.10B (2.82%) | 0.40B (1.86%) | **8.35B** | 3.55% |
+| 11 | **`cybersec_standards`** | **HQ (Specialty)** *(+Wave 6)* | **5.00B (3.60%)** | **2.60B (3.49%)** | **0.90B (4.19%)** | **8.50B** | **3.62%** |
+| 12 | `parallel_bridges` | **Bucket `mixed/`** | 3.90B (2.81%) | 2.45B (3.29%) | 0.70B (3.26%) | **7.05B** | 3.00% |
+| 13 | **`unknown`** | **Long-Tail/Residual** *(incl. `korpus_bahasa` ≤3.5×)* | **9.20B (6.62%)** | **4.00B (5.37%)** | **1.00B (4.65%)** | **14.20B** | **6.04%** |
+| | **TOTAL** | — | **139.00B (100%)** | **74.50B (100%)** | **21.50B (100%)** | **235.00B** | **100.00%** |
 
-#### C. Distribusi Token × 13 Domain × 6 Bahasa (`225.00B` Exact — Bebas Distorsi di Semua Domain)
+#### C. Distribusi Token × 13 Domain × 6 Bahasa (`235.00B` Exact — Bebas Distorsi di Semua Domain)
 
 | # | Kode Domain | EN | AR | KO | JA | ZH | ID | **Total Domain** |
 |---:|---|---:|---:|---:|---:|---:|---:|---:|
-| 1 | `edu_textbooks` | 7.07B | 9.61B | 7.34B | 7.02B | 6.50B | 5.21B | **42.75B** |
-| 2 | `web_news` | 7.71B | 10.46B | 7.99B | 7.64B | 7.09B | 5.66B | **46.55B** |
+| 1 | `edu_textbooks` | 7.11B | 9.59B | 7.33B | 7.02B | 6.50B | 5.20B | **42.75B** |
+| 2 | `web_news` | 7.75B | 10.41B | 8.00B | 7.65B | 7.08B | 5.66B | **46.55B** |
 | 3 | `code_docs` | 11.63B | 4.28B | 3.27B | 3.12B | 2.90B | 2.50B | **27.70B** |
 | 4 | `math_reasoning` | 7.85B | 2.88B | 2.21B | 2.11B | 1.96B | 1.69B | **18.70B** |
 | 5 | `natural_sciences` | 2.86B | 3.05B | 2.33B | 2.22B | 2.06B | 1.78B | **14.30B** |
-| 6 | `books_literature` | 2.42B | 3.29B | 2.51B | 2.41B | 2.23B | 1.79B | **14.65B** |
-| 7 | `social_law_finance` | 1.89B | 2.57B | 1.97B | 1.88B | 1.74B | 1.40B | **11.45B** |
-| 8 | `medicine_applied` | 1.89B | 2.57B | 1.97B | 1.88B | 1.74B | 1.40B | **11.45B** |
-| 9 | `qa_forum_dialog` | 1.55B | 2.10B | 1.60B | 1.54B | 1.42B | 1.14B | **9.35B** |
-| 10 | `humanities_culture` | 1.38B | 1.88B | 1.43B | 1.37B | 1.27B | 1.02B | **8.35B** |
-| 11 | `cybersec_standards` | 0.55B | 0.74B | 0.57B | 0.54B | 0.50B | 0.40B | **3.30B** |
+| 6 | `books_literature` | 2.44B | 3.29B | 2.51B | 2.40B | 2.23B | 1.78B | **14.65B** |
+| 7 | `social_law_finance` | 1.90B | 2.58B | 1.96B | 1.88B | 1.74B | 1.39B | **11.45B** |
+| 8 | `medicine_applied` | 1.90B | 2.58B | 1.96B | 1.88B | 1.74B | 1.39B | **11.45B** |
+| 9 | `qa_forum_dialog` | 1.56B | 2.10B | 1.60B | 1.53B | 1.42B | 1.14B | **9.35B** |
+| 10 | `humanities_culture` | 1.39B | 1.87B | 1.43B | 1.37B | 1.27B | 1.02B | **8.35B** |
+| 11 | **`cybersec_standards`** | **1.87B** | **1.76B** | **1.35B** | **1.29B** | **1.20B** | **1.03B** | **8.50B** |
 | 12 | `parallel_bridges` | 2.26B | 1.28B | 0.97B | 0.93B | 0.86B | 0.75B | **7.05B** |
-| 13 | **`unknown`** | **1.56B** | **2.11B** | **1.61B** | **1.54B** | **1.43B** | **1.15B** | **9.40B** |
-| | **TOTAL 6 BAHASA** | **50.62B** | **46.82B** | **35.77B** | **34.20B** | **31.70B** | **25.89B** | **225.00B** |
+| 13 | **`unknown`** | **2.36B** | **3.18B** | **2.44B** | **2.33B** | **2.16B** | **1.73B** | **14.20B** |
+| | **TOTAL 6 BAHASA** | **52.88B** | **48.85B** | **37.36B** | **35.73B** | **33.12B** | **27.06B** | **235.00B** |
 
-#### D. Rincian Domain #13 `unknown` (`9.40B`) × 8 Fase Context Size × 6 Bahasa
+#### D. Rincian Domain #11 `cybersec_standards` (`8.50B`) & Domain #13 `unknown` (`14.20B`) × 8 Fase × 6 Bahasa
 
-| Fase (`seq_len`, Stage) | Share `unknown` | EN | AR | KO | JA | ZH | ID | **Total `unknown`** |
-|---|---:|---:|---:|---:|---:|---:|---:|---:|
-| `p0 base_4k` (`4K`, Stage 0) | **4.70%** | 1.03B | 1.40B | 1.07B | 1.03B | 0.95B | 0.76B | **6.25B** |
-| `p1 mid_8k` (`8K`, Stage 1) | **3.57%** | 0.14B | 0.18B | 0.14B | 0.14B | 0.13B | 0.10B | **0.82B** |
-| `p2 long_16k` (`16K`, Stage 1) | **3.57%** | 0.09B | 0.12B | 0.09B | 0.09B | 0.08B | 0.06B | **0.52B** |
-| `p3 long_32k` (`32K`, Stage 1) | **3.57%** | 0.07B | 0.10B | 0.07B | 0.07B | 0.07B | 0.05B | **0.43B** |
-| `p4 long_64k` (`64K`, Stage 1) | **3.57%** | 0.06B | 0.08B | 0.06B | 0.06B | 0.05B | 0.04B | **0.36B** |
-| `p5 long_128k` (`128K`, Stage 1) | **3.57%** | 0.07B | 0.10B | 0.07B | 0.07B | 0.07B | 0.05B | **0.43B** |
-| `p6 anneal_16k` (`16K`, Stage 2) | **2.93%** | 0.06B | 0.08B | 0.06B | 0.06B | 0.06B | 0.05B | **0.37B** |
-| `p7 anneal_128k` (`128K`, Stage 2) | **2.93%** | 0.04B | 0.05B | 0.04B | 0.04B | 0.04B | 0.03B | **0.23B** |
-| **TOTAL `unknown` (4.18%)** | — | **1.56B** | **2.11B** | **1.61B** | **1.54B** | **1.43B** | **1.15B** | **9.40B** |
+| Fase (`seq_len`, Stage) | `cybersec` Total (Share) | `cybersec` (EN/AR/KO/JA/ZH/ID) | `unknown` Total (Share) | `unknown` (EN/AR/KO/JA/ZH/ID) |
+|---|---:|---|---:|---|
+| `p0 base_4k` (`4K`, S0) | **5.00B** (`3.60%`) | `1.10 / 1.04 / 0.79 / 0.76 / 0.71 / 0.61` | **9.20B** (`6.62%`) | `1.53 / 2.06 / 1.58 / 1.51 / 1.40 / 1.12` |
+| `p1 mid_8k` (`8K`, S1) | **0.84B** (`3.49%`) | `0.18 / 0.17 / 0.13 / 0.13 / 0.12 / 0.10` | **1.29B** (`5.37%`) | `0.21 / 0.29 / 0.22 / 0.21 / 0.20 / 0.16` |
+| `p2 long_16k` (`16K`, S1) | **0.52B** (`3.49%`) | `0.12 / 0.11 / 0.08 / 0.08 / 0.07 / 0.06` | **0.81B** (`5.37%`) | `0.13 / 0.18 / 0.14 / 0.13 / 0.12 / 0.10` |
+| `p3 long_32k` (`32K`, S1) | **0.45B** (`3.49%`) | `0.10 / 0.09 / 0.07 / 0.07 / 0.06 / 0.05` | **0.70B** (`5.37%`) | `0.12 / 0.16 / 0.12 / 0.11 / 0.11 / 0.09` |
+| `p4 long_64k` (`64K`, S1) | **0.37B** (`3.49%`) | `0.08 / 0.08 / 0.06 / 0.06 / 0.05 / 0.04` | **0.56B** (`5.37%`) | `0.09 / 0.13 / 0.10 / 0.09 / 0.09 / 0.07` |
+| `p5 long_128k` (`128K`, S1) | **0.42B** (`3.49%`) | `0.09 / 0.09 / 0.07 / 0.06 / 0.06 / 0.05` | **0.64B** (`5.37%`) | `0.11 / 0.14 / 0.11 / 0.11 / 0.10 / 0.08` |
+| `p6 anneal_16k` (`16K`, S2) | **0.54B** (`4.19%`) | `0.12 / 0.11 / 0.09 / 0.08 / 0.08 / 0.07` | **0.60B** (`4.65%`) | `0.10 / 0.14 / 0.10 / 0.10 / 0.09 / 0.07` |
+| `p7 anneal_128k` (`128K`, S2) | **0.36B** (`4.19%`) | `0.08 / 0.07 / 0.06 / 0.05 / 0.05 / 0.04` | **0.40B** (`4.65%`) | `0.07 / 0.09 / 0.07 / 0.06 / 0.06 / 0.05` |
+| **TOTAL** | **8.50B (`3.62%`)** | **`1.87 / 1.76 / 1.35 / 1.29 / 1.20 / 1.03`** | **14.20B (`6.04%`)** | **`2.36 / 3.18 / 2.44 / 2.33 / 2.16 / 1.73`** |
 
 #### E. Rumus Irisan 4D Lengkap (`Token[fase, domain, bahasa]`)
 - Untuk setiap kombinasi `(fase f ∈ {p0..p7}, domain d ∈ {1..13}, bahasa l ∈ {EN,AR,KO,JA,ZH,ID})`, target alokasi token terpaparnya mengikuti:
