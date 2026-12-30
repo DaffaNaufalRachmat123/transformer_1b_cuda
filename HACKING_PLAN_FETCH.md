@@ -1,0 +1,137 @@
+# HACKING_PLAN_FETCH.md — Audit Korpus `D:\korpus_bahasa` & Cakupan Fase `4K–128K`
+
+> **Tanggal Audit:** `2026-12-30` (`20:24 WIB` / `13:24 UTC`)  
+> **Referensi Target:** `HACKING_PLAN.md` (`14.20B` token — Domain #13 `unknown`, `6` Bahasa, `8` Sub-Cabang, `8` Fase Context `4K–128K`)  
+> **Sumber Data:** `D:\korpus_bahasa\data\hacking\*.jsonl`  
+> **Laporan JSON Mentah:** `D:\korpus_bahasa\data\hacking_conversion_and_phase_report.json`  
+> **Skrip Audit & Konversi:** `scripts/convert_hacking_raw_to_supported.py`
+
+---
+
+## 1. Status Format & Kondisi Disk `D:\korpus_bahasa`
+
+| Folder | Jumlah File | Ukuran Disk | Keterangan |
+| :--- | ---: | ---: | :--- |
+| `D:\korpus_bahasa\data\` | `123` | `3.354 GB` | `100%` format yang didukung project (`.jsonl` korpus + `.json` manifest CLKT + metadata) |
+| `D:\korpus_bahasa\kerja_hacking\` | `0` | `0.000 GB` | Staging raw (`.pdf`, `.pptx`, `.html`, `.pack`, `.png`, biner) sudah dibersihkan |
+| **TOTAL** | **`124`** | **`3.354 GB`** | Bebas file ekstensi tidak didukung pada korpus final |
+
+**Kebijakan Format Project:**
+- **Pipeline Ekstraksi Python:** `.tok.zst`, `.zstidx`, `.parquet`, `.jsonl`, `.jsonl.gz`, `.json.gz`, `.txt`
+- **Pre-training:** direkomendasikan `.txt` (didukung juga `.jsonl`, `.tsv`; `+ .json` & `.idx.jsonl` khusus mode `--clkt_manifest`)
+- **SFT → DPO → RL:** `.jsonl` saja
+
+---
+
+## 2. Ringkasan Total Token & Deduplikasi Ketat
+
+Deduplikasi dilakukan dalam dua lapis: **ID dokumen** (`id`) dan **content hash** (`blake2b` 12-byte dari panjang + 2KB teks awal), disertai deteksi ulang bahasa langsung dari isi teks aktual.
+
+| Metrik | Jumlah |
+| :--- | ---: |
+| **Total Raw (`data\hacking\*.jsonl`)** | `912,804,925` token (`653,033` dokumen) |
+| **Duplikat ID dibuang** | `19,003` dokumen |
+| **Duplikat Konten dibuang** | `89,832` dokumen |
+| **Total Token Unik Bersih** | **`760,974,017` token (`0.761B`)** |
+| **Total Dokumen Unik Bersih** | **`544,198` dokumen** |
+| **Target `HACKING_PLAN.md`** | `14,200,000,000` token (`14.20B`) |
+| **Cakupan Total** | **`5.36%`** |
+| **Sisa Gap Token** | **`13,439,025,983` token (`13.439B`)** |
+| **Label bahasa salah yang diperbaiki** | `8,954` dokumen |
+
+### Breakdown per Sumber (`source_type`)
+
+| Sumber | Dokumen Unik | Token Unik | Porsi |
+| :--- | ---: | ---: | ---: |
+| `hf` (HuggingFace datasets) | `353,311` | `526,859,574` (`526.86M`) | `69.23%` |
+| `github` (GitHub repositories) | `150,177` | `198,078,317` (`198.08M`) | `26.03%` |
+| `korpus_bahasa` (existing `data\korpus`) | `36,500` | `22,564,448` (`22.56M`) | `2.97%` |
+| `qiita` (Japanese security articles) | `4,210` | `13,471,678` (`13.47M`) | `1.77%` |
+| **TOTAL** | **`544,198`** | **`760,974,017` (`760.97M`)** | **`100.00%`** |
+
+---
+
+## 3. Distribusi 6 Bahasa (Deteksi Teks Aktual vs Target `HACKING_PLAN.md`)
+
+| Bahasa | Dokumen Unik | Token Unik | Porsi Saat Ini | Target `HACKING_PLAN.md` | Cakupan Target | Gap Token |
+| :--- | ---: | ---: | ---: | ---: | ---: | ---: |
+| **EN** | `323,153` | `382,252,364` (`382.25M`) | `50.23%` | `2.36B` | `16.20%` | `1.978B` |
+| **AR** | `124,713` | `224,568,426` (`224.57M`) | `29.51%` | `3.19B` | `7.04%` | `2.965B` |
+| **JA** | `55,876` | `104,146,163` (`104.15M`) | `13.69%` | `2.33B` | `4.47%` | `2.226B` |
+| **ZH** | `37,011` | `48,197,445` (`48.20M`) | `6.33%` | `2.16B` | `2.23%` | `2.112B` |
+| **KO** | `3,044` | `1,440,440` (`1.44M`) | `0.19%` | `2.44B` | **`0.06%`** | `2.439B` |
+| **ID** | `401` | `369,179` (`0.37M`) | `0.05%` | `1.72B` | **`0.02%`** | `1.720B` |
+| **TOTAL** | **`544,198`** | **`760,974,017` (`760.97M`)** | **`100.00%`** | **`14.20B`** | **`5.36%`** | **`13.439B`** |
+
+---
+
+## 4. Distribusi 8 Sub-Domain vs Kuota Tabel A `HACKING_PLAN.md`
+
+| Sub-Cabang | Dokumen Unik | Token Unik | Porsi Saat Ini | Kuota Tabel A | Cakupan Kuota | Gap Token |
+| :--- | ---: | ---: | ---: | ---: | ---: | ---: |
+| **4. Web Exploitation** (`web`) | `190,218` | `294,764,010` (`294.76M`) | `38.74%` | `1.70B` | `17.34%` | `1.405B` |
+| **2. Malware & Reverse Eng.** (`malware`) | `135,419` | `210,125,861` (`210.13M`) | `27.61%` | `2.50B` | `8.41%` | `2.290B` |
+| **1. Exploitation & Binary** (`exploitation`) | `66,868` | `105,113,141` (`105.11M`) | `13.81%` | `3.20B` | `3.29%` | `3.095B` |
+| **3. Network Penetration** (`network`) | `56,832` | `68,412,453` (`68.41M`) | `8.99%` | `1.90B` | `3.60%` | `1.832B` |
+| **5. Digital Forensics & IR** (`forensics`) | `32,448` | `42,600,227` (`42.60M`) | `5.60%` | `1.50B` | `2.84%` | `1.457B` |
+| **6. Social Engineering** (`social`) | `42,401` | `15,803,886` (`15.80M`) | `2.08%` | `1.30B` | `1.22%` | `1.284B` |
+| **8. Botnet & C2** (`botnet`) | `10,117` | `13,457,889` (`13.46M`) | `1.77%` | `0.90B` | `1.50%` | `0.887B` |
+| **7. Cryptanalysis** (`crypto`) | `9,895` | `10,696,550` (`10.70M`) | `1.41%` | `1.20B` | **`0.89%`** | `1.189B` |
+| **TOTAL** | **`544,198`** | **`760,974,017` (`760.97M`)** | **`100.00%`** | **`14.20B`** | **`5.36%`** | **`13.439B`** |
+
+### Matriks Token Sub-Domain × Bahasa
+
+| Sub-Cabang | `EN` | `AR` | `JA` | `ZH` | `KO` | `ID` |
+| :--- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `exploitation` | `8.26M` | `0.06M` | `93.90M` | `2.41M` | `0.47M` | `0.01M` |
+| `malware` | `207.41M` | `0.08M` | `1.22M` | `1.26M` | `0.12M` | `0.04M` |
+| `network` | `66.06M` | `0.14M` | `1.90M` | `0.21M` | `0.01M` | `0.09M` |
+| `web` | `23.46M` | `224.23M` | `1.79M` | `44.27M` | `0.81M` | `0.21M` |
+| `forensics` | `40.16M` | `0.00M` | `2.38M` | `0.03M` | `0.03M` | `0.00M` |
+| `social` | `15.03M` | `0.00M` | `0.76M` | `0.00M` | `0.00M` | `0.01M` |
+| `crypto` | `9.49M` | `0.01M` | `1.16M` | `0.03M` | `0.01M` | `0.00M` |
+| `botnet` | `12.38M` | `0.05M` | `1.03M` | `0.00M` | `0.00M` | `0.00M` |
+
+---
+
+## 5. Pemenuhan Fase Context `4K – 128K` (Tabel C `HACKING_PLAN.md`)
+
+### A. Distribusi Panjang Dokumen Asli (*Native Document Length*)
+
+| Bucket Panjang Dokumen | Dokumen | Token Unik | Porsi | Target Fase Utama |
+| :--- | ---: | ---: | ---: | :--- |
+| **`≤ 4K` token** | `541,429` | `746,972,211` (`746.97M`) | **`98.16%`** | `p0_base_4k` |
+| **`4K – 8K` token** | `2,751` | `13,832,438` (`13.83M`) | `1.82%` | `p1_mid_8k` |
+| **`8K – 16K` token** | `18` | `169,368` (`0.17M`) | `0.02%` | `p2_long_16k`, `p6_anneal_16k` |
+| **`16K – 32K` token** | `0` | `0` | **`0.00%`** | `p3_long_32k` |
+| **`32K – 64K` token** | `0` | `0` | **`0.00%`** | `p4_long_64k` |
+| **`64K – 128K` token** | `0` | `0` | **`0.00%`** | `p5_long_128k`, `p7_anneal_128k` |
+| **`> 128K` token** | `0` | `0` | **`0.00%`** | `p5_long_128k`, `p7_anneal_128k` |
+
+### B. Cakupan per Fase terhadap Budget Tabel C (`4K – 128K`)
+
+| Fase (`seq_len`, Stage) | Budget Tabel C | Sub-Cabang Dominan | Pool Sub-Cabang Dominan | Native Length Bucket | Cakupan Native | Alokasi Proporsional (Packed) | Bisa 100% Standalone (Packed)? |
+| :--- | ---: | :--- | ---: | ---: | ---: | ---: | :---: |
+| **`p0_base_4k`** (`4K`, S0) | `9.20B` | `social`, `web`, `network`, `botnet` | `392.44M` | `746.97M` | `8.12%` | `493.03M` (`5.36%`) | Tidak |
+| **`p1_mid_8k`** (`8K`, S1) | `1.29B` | `exploitation`, `crypto` | `115.81M` | `13.83M` | `1.07%` | `69.13M` (`5.36%`) | Tidak |
+| **`p2_long_16k`** (`16K`, S1) | `0.82B` | `malware`, `botnet` | `223.58M` | `0.17M` | `0.02%` | `43.94M` (`5.36%`) | Tidak |
+| **`p3_long_32k`** (`32K`, S1) | `0.68B` | `exploitation`, `malware` | `315.24M` | `0` | `0.00%` | `36.44M` (`5.36%`) | Ya *(packed)* |
+| **`p4_long_64k`** (`64K`, S1) | `0.58B` | `botnet`, `malware` | `223.58M` | `0` | `0.00%` | `31.08M` (`5.36%`) | Ya *(packed)* |
+| **`p5_long_128k`** (`128K`, S1) | `0.63B` | `malware`, `exploitation` | `315.24M` | `0` | `0.00%` | `33.76M` (`5.36%`) | Ya *(packed)* |
+| **`p6_anneal_16k`** (`16K`, S2) | `0.61B` | `forensics` | `42.60M` | `0.17M` | `0.03%` | `32.69M` (`5.36%`) | Ya *(packed)* |
+| **`p7_anneal_128k`** (`128K`, S2) | `0.39B` | `forensics`, `exploitation` | `147.71M` | `0` | `0.00%` | `20.90M` (`5.36%`) | Ya *(packed)* |
+
+### C. Simulasi Greedy Fill (Fase Terkecil Lebih Dulu dengan Document Packing)
+
+Jika seluruh `760.97M` token unik dipakai untuk menutup fase dari budget terkecil:
+1. **`p7_anneal_128k`** (`390M`) → **`100.0%`** terpenuhi (`390.00M`)
+2. **`p4_long_64k`** (`580M`) → **`63.96%`** terpenuhi (`370.97M`)
+3. Fase lainnya (`p6`, `p5`, `p3`, `p2`, `p1`, `p0`) → **`0.0%`**
+
+---
+
+## 6. Kesimpulan & Rekomendasi Langkah Berikutnya
+
+1. **Gap Native Long-Context (`16K–128K`):** `98.16%` korpus saat ini berukuran `≤ 4K` token dan **belum ada dokumen `> 16K` token sama sekali** (`0` dokumen). Untuk mengisi fase `p2`–`p7` secara bermakna, dibutuhkan dokumen panjang asli (paper arXiv `cs.CR`, buku/dokumentasi penuh OWASP/Radare2/Volatility, full repo packed topologis via `scripts/pack_repos_topo_128k.py`, dan log forensik/disassembly utuh).
+2. **Gap Bahasa `ID` & `KO`:** `ID` (`0.37M` / `0.02%`) dan `KO` (`1.44M` / `0.06%`) sangat kurang. Materi CTF/security berbahasa `ID` & `KO` yang sebelumnya berbentuk `.pdf`/`.pptx`/`.html` perlu di-fetch ulang lalu langsung dikonversi via `scripts/convert_hacking_raw_to_supported.py` (dan langsung hapus file raw-nya setelah konversi agar hemat ruang disk).
+3. **Ekspor Pre-Training `.txt`:** Untuk konsumsi `transformer/pretrain_dataset.cpp`, `544,198` dokumen unik dari `data\hacking\*.jsonl` dapat diekspor ke `.txt` bersih berpemisah `<|endoftext|>` dengan label bahasa yang sudah diperbaiki.
