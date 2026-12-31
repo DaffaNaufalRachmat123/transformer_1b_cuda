@@ -813,8 +813,13 @@ class Sink:
         clean = sanitize(text)
         if len(clean) < MIN_TEXT_CHARS:
             return False
-        # Sumber adjacency (fineweb/hplt) wajib lolos filter keamanan.
-        if source.key.startswith(("hf_fineweb", "hf_hplt")) and not SECURITY_KW.search(clean):
+        # Sumber adjacency Tier-2 (fineweb/hplt/hf_filter = crawl web umum) WAJIB
+        # cocok `STRONG_KW`, sesuai aturan di HACKING_PLAN.md. Sebelumnya kunci
+        # `hf_filter` tidak tercakup sehingga hasil panen /filter lolos tanpa
+        # gate apa pun dan bercampur siaran pers biasa (diukur 2027-01-01:
+        # hanya ~1/3 dok yang benar-benar membahas insiden/teknik ofensif).
+        if source.key.startswith(("hf_fineweb", "hf_hplt", "hf_filter")) \
+                and not STRONG_KW.search(clean):
             return False
         lang = detect_lang(clean)
         if declared_lang and declared_lang in LANGS:
