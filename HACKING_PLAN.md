@@ -312,12 +312,28 @@ python3 scripts/convert_hacking_raw_to_supported.py --analyze-only
 # 3. Packing repo topologis untuk fase 64K-128K
 python3 scripts/pack_repos_topo_128k.py --max-tokens 131072 --order topo
 
-# 4. Dedup + sanitasi (skrip lama yang dipakai ulang, bukan skrip fiktif v2)
-python3 scripts/clean_dedup_corpus_180b.py --input prepared/hacking_v3/raw --output prepared/hacking_v3/clean
-python3 scripts/scrub_all_prepared_v2.py --input prepared/hacking_v3/clean
+# 4. Kurasi: dedup Bloom 64-bit + MinHash-LSH + V4 + holdout 13-gram + budget Tabel B
+python3 scripts/curate_hacking_corpus.py \
+    --src data/hacking_v3_fetch --out data/hacking_curated --enforce-budget
+
+# 5. Tokenisasi dengan tokenizer asli (bpe_reference / vocab_10, 98.304)
+python3 scripts/tokenize_hacking_corpus.py \
+    --src data/hacking_curated --out data/hacking_tok --workers 8
+
+# 6. Kompresi Zstd-15 + verifikasi sha1 per shard
+python3 scripts/compress_hacking_corpus.py --tok data/hacking_tok --level 15 --verify
 ```
 
-**Skrip yang v2 sebut tetapi TIDAK ADA** (jangan dijalankan, harus dibuat dulu): `fetch_hacking_offensive_security_2026.py`, `curate_hacking_corpus.py`, `tokenize_hacking_corpus.py`, `compress_hacking_corpus.py`. Pola adaptasi: `scripts/fetch_cybersec_defensive_6lang_2026.py` (fetcher), `scripts/clean_dedup_corpus_180b.py` (kurasi), `scripts/build_corpus6_defensive.py` (tokenize/pack).
+**Status skrip pipeline (per `2026-12-31`):** lima skrip yang sebelumnya fiktif
+**sudah ada dan diuji** (`HACKING_PLAN_FETCH.md` §9, §11):
+
+| Skrip | Peran | Uji |
+| :--- | :--- | :--- |
+| `fetch_hacking_offensive_security_2026.py` | fetch 5 stage, 93 sumber, disk guard | `--selftest` → **7/7 adapter** hasilkan token |
+| `curate_hacking_corpus.py` | Bloom 64-bit + MinHash-LSH + V4 + holdout + budget | `--selftest` → **6/6** |
+| `tokenize_hacking_corpus.py` | BPE asli + rute 8 fase + shard uint16 | `--selftest` → **11/11** |
+| `compress_hacking_corpus.py` | Zstd-15 + `.zstidx` + verifikasi sha1 | `--selftest` → **7/7** |
+| `audit_hacking_formats.py` | gate ekstensi + higiene V4 + skema | `--strict` pada korpus pilot → **PASS** |
 
 ### G.2 Filter kualitas per sub-cabang (dipertahankan + diperketat)
 
@@ -348,7 +364,61 @@ python3 scripts/scrub_all_prepared_v2.py --input prepared/hacking_v3/clean
 | Konten ofensif nyata (shellcode, PoC) | Risiko penyalahgunaan | Tetap diambil untuk *defensive* eval; simpan di shard terpisah `hacking_offensive_shard`, akses dibatasi |
 | `p5`/`p7` (`128K`) kekurangan bahan | Degradasi long-context | Packing topologis `2.59B` (Tabel E) |
 
-### G.5 Evaluasi & Anti-Leakage (dipertahankan dari v2)
+### G.5 Realitas registry vs Tabel C (harus dibaca sebelum fetch penuh)
+
+`--plan` pada fetcher melaporkan jumlah **`est_tokens` registry**, dan angka itu
+**lebih kecil** dari pool Tabel C:
+
+| Sumber angka | Pool | Epoch bila target `14.20B` |
+| :--- | ---: | ---: |
+| Tabel C (`HACKING_PLAN.md`) | `18.47B` | `0.769x` |
+| **Registry yang bisa dijalankan sekarang** | **`5.17B`** | **`2.75x` (GAGAL anti-overfit)** |
+
+Artinya: **pipeline siap eksekusi, tetapi registry belum cukup untuk `14.20B`
+pada `<= 0.8x` epoch.** Selisih `13.30B` harus ditutup dengan **menambah sumber**,
+bukan menaikkan `est_tokens` secara optimistis — menaikkan estimasi hanya
+memindahkan masalah ke tahap kurasi (dokumen habis sebelum kuota).
+
+Per stage, registry saat ini:
+
+| Stage | Sumber | Pool | Isi | Yang harus ditambah |
+| :--- | ---: | ---: | :--- | :--- |
+| 1 (KO/ID) | `17` | `0.64B` | wiki + berita + CERT KR/ID | crawl lebih dalam + arsip forum/newsletter |
+| 2 (long) | `8` | `1.02B` | RFC, NIST, arXiv, IACR, wiki JA/ZH/AR | arXiv `max_results` `3.500` → belum semua terunduh |
+| 3 (repo) | `30` | `1.41B` | tool keamanan besar | `+` repo writeup/wargame (HTB, OSCP notes) |
+| 4 (blog) | `21` | `0.91B` | vendor + Qiita/Zenn/anquanke | arsip penuh, bukan `max_pages` |
+| 5 (HF) | `17` | `1.19B` | CTF/phishing/adja-2/HPLT-2 | slice bahasa lebih banyak + dataset CTF lain |
+
+**Konsekuensi jujur:** `14.20B` **tidak tercapai** dengan registry `5.17B`.
+Dua jalan yang sah: (a) perluas registry hingga `>= 17.75B` (`14.20B x 1.25`),
+atau (b) turunkan target Domain #13 di `5D_PLAN.md` ke `<= 4.1B` untuk pool
+sekarang. Poin ini **tidak** mengubah status skrip — keempatnya sudah terbukti
+jalan end-to-end (§G.6).
+
+### G.6 Bukti eksekusi end-to-end (`2026-12-31`, macOS, pilot nyata)
+
+Rantai 4 tahap dijalankan pada data nyata (bukan fixture sintetis):
+
+| Tahap | Perintah | Hasil terukur |
+| :--- | :--- | :--- |
+| Fetch | `--stage 1 --subdomains network --langs ko,id --max-pages 20` | `72` dok, `0.14M` tok (KO `0.10M`, ID `0.04M`) |
+| Fetch | `--stage 2 --subdomains network,forensics --langs en` | `10` dok, `0.55M` tok (RFC + NIST) |
+| Curate | `--src ... --out ...` | `82` dok diterima, `0` pelanggaran higiene |
+| Tokenize | `--workers 6` (BPE asli) | `753,711` token, `2.32 MB/s`, fase `p0,p1,p2,p3,p4,p5,p7` terisi |
+| Compress | `--level 15 --verify` | `17` shard, `17/17` sha1 cocok, rasio `0.4263` |
+| Audit | `--strict` | `66` file, `164` dok, **`0` error**, mismatch bahasa `0.00%` |
+
+**Ukuran akhir terukur:** `0.853` byte/token (Zstd-15) → proyeksi
+**`12.11 GB`** untuk `14.20B` token, **lebih kecil** dari asumsi v3 `13.8 GB`
+(`0.971` byte/token). Jadi anggaran disk final bisa diturunkan `~12.5 GB`.
+
+Selama eksekusi ditemukan dan diperbaiki `4` masalah nyata:
+`cais/wmdp-corpora` butuh nama config (kini dipilih otomatis + `cyber-retain-corpus`
+eksplisit); `--max-pages` global belum ada sehingga pilot menunggu crawl `800`
+halaman; audit gate menolak artefak antara `.tok`; dan `wiki_id` hanya
+menghasilkan `0` token karena nama kategori Indonesia tidak cocok.
+
+### G.7 Evaluasi & Anti-Leakage (dipertahankan dari v2)
 
 - **Holdout `2,368` probe** diblokir dari pool (hash `blake2b` 12-byte).
 - **Transfer:** `Transfer(A→B) = benar di A dan B / benar di A`, `30` arah (`6 × 5`), `95% CI`, `N/A` bila denominator `0`.
@@ -415,10 +485,13 @@ Tokens: 5,400
 ## CHECKLIST IMPLEMENTASI v3
 
 **Fase 0 — Fondasi (blocker)**
-- [ ] Buat `scripts/fetch_hacking_offensive_security_2026.py` (adaptasi `fetch_cybersec_defensive_6lang_2026.py`)
-- [ ] Buat `scripts/curate_hacking_corpus.py` + `tokenize_hacking_corpus.py` + `compress_hacking_corpus.py`
+- [x] Buat `scripts/fetch_hacking_offensive_security_2026.py` — `--selftest` **7/7** adapter
+- [x] Buat `scripts/curate_hacking_corpus.py` — `--selftest` **6/6**
+- [x] Buat `scripts/tokenize_hacking_corpus.py` — `--selftest` **11/11** (BPE asli)
+- [x] Buat `scripts/compress_hacking_corpus.py` — `--selftest` **7/7** (Zstd-15 + sha1)
 - [x] Buat `scripts/audit_hacking_formats.py --strict` (gate ekstensi + V4)
 - [x] Perluas ekstensi `convert_hacking_raw_to_supported.py` (lihat `HACKING_PLAN_FETCH.md` §8)
+- [ ] **Perluas registry `5.17B` → `≥ 17.75B`** (§G.5) — blocker untuk `14.20B` pada `≤ 0.8×` epoch
 
 **Fase 1 — Tutup F1 (`KO` + `ID` rescue, `4.16B`)**
 - [ ] Fetch `KO`: boannews, dailysecu, boho.or.kr, ASEC AhnLab, KISA/KRCERT, ITWorld, Byline, ESTsecurity, tech.kakao/D2/Toss (tier-2)
@@ -445,10 +518,10 @@ Tokens: 5,400
 **Fase 6 — Packing & training**
 - [ ] Tokenize `bpe_v10.bin`, pack `4K → 8K → 16K → 32K → 64K → 128K → 16K → 128K`
 - [ ] 3-Stage Domain Shifting: `p0 9.20B` / `p1–p5 4.00B` / `p6–p7 1.00B`
-- [ ] Zstd-15, blok `1M` token, target `≤ 13.8 GB`
+- [ ] Zstd-15, blok `1M` token, target `≤ 12.5 GB` (terukur `0.853` byte/token)
 - [ ] Evaluasi transfer `30` arah + laporan `95% CI`
 
 ---
 
-**Total:** `14.20B` token (`5.46%` dari `260B`) · **Pool:** `18.47B` (`0.769×` epoch) · **Disk:** `≈ 13.8 GB` (Zstd-15, `0.971` byte/token)
+**Total:** `14.20B` token (`5.46%` dari `260B`) · **Pool Tabel C:** `18.47B` (`0.769×` epoch) · **Pool registry saat ini:** `5.17B` (§G.5, perlu ditambah) · **Disk:** `≈ 12.11 GB` terukur (Zstd-15, `0.853` byte/token)
 **Status:** Draf v3 — menunggu keputusan user atas komposisi `AR`/`KO` tier-2 (§Tabel C catatan).

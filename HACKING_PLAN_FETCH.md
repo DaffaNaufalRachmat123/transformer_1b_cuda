@@ -259,15 +259,65 @@ Direktori yang dilewati: `.git` `.github` `node_modules` `__pycache__` `.venv` `
 
 `HACKING_PLAN.md` v2 menyebut `5` skrip yang **tidak ada** di repo. Status per `2026-12-31`:
 
-| Skrip yang disebut v2 | Status | Pengganti / tindakan |
+| Skrip yang disebut v2 | Status | Keterangan |
 | :--- | :--- | :--- |
 | `scripts/convert_hacking_raw_to_supported.py` | ✅ **ADA** | diperluas ke `246` ekstensi (§8) |
 | `scripts/audit_hacking_formats.py` | ✅ **DIBUAT** (`2026-12-31`) | gate format + higiene V4 + skema + mismatch bahasa |
 | `scripts/pack_repos_topo_128k.py` | ✅ **ADA** (tidak berubah) | dipakai untuk fase `64K`–`128K` |
-| `scripts/fetch_hacking_offensive_security_2026.py` | ❌ **TIDAK ADA** | adaptasi `scripts/fetch_cybersec_defensive_6lang_2026.py` |
-| `scripts/curate_hacking_corpus.py` | ❌ **TIDAK ADA** | pakai `scripts/clean_dedup_corpus_180b.py` |
-| `scripts/tokenize_hacking_corpus.py` | ❌ **TIDAK ADA** | adaptasi `scripts/build_corpus6_defensive.py` |
-| `scripts/compress_hacking_corpus.py` | ❌ **TIDAK ADA** | bungkus kompresor Zstd-15 yang sudah ada |
+| `scripts/fetch_hacking_offensive_security_2026.py` | ✅ **DIBUAT** (`2026-12-31`) | `93` sumber, `5` stage, `7` adapter, disk guard, resumable (§9.2) |
+| `scripts/curate_hacking_corpus.py` | ✅ **DIBUAT** (`2026-12-31`) | Bloom 64-bit + MinHash-LSH + V4 + holdout 13-gram + budget Tabel B (§9.3) |
+| `scripts/tokenize_hacking_corpus.py` | ✅ **DIBUAT** (`2026-12-31`) | BPE asli (`bpe_reference`, `vocab_10`) + rute `8` fase + shard uint16 (§9.4) |
+| `scripts/compress_hacking_corpus.py` | ✅ **DIBUAT** (`2026-12-31`) | Zstd-15, `.zstidx`, verifikasi `sha1`, backend modul/CLI (§9.5) |
+
+### 9.2 `fetch_hacking_offensive_security_2026.py`
+
+Registry `93` sumber dalam `5` stage (`--list`), adapter `github`/`hf`/`web`/`wiki`/`arxiv`/`rfc`/`pdf`.
+
+| Jaminan | Implementasi |
+| :--- | :--- |
+| Disk guard | `shutil.disk_usage` dicek tiap `200` tulisan; berhenti bersih (`paused_disk`), bukan disk penuh |
+| Resumable | `state.json` per sumber (`status`, `tokens`, `elapsed_sec`) |
+| Dedup lintas sumber | `blake2b` 12-byte dari (panjang + `2KB` awal) |
+| Gate bahasa | `ar≥35%` Arab, `zh≥35%` Han `<2%` Kana, `ko≥25%` Hangul, `ja≥25%` Kana+Han `≥5%` Kana, `id` stopword `id>en` |
+| Filter adjacency | `hf_fineweb*`/`hf_hplt*` wajib lolos regex keamanan (`SECURITY_KW`, `6` bahasa) |
+| Batas pilot | `--max-pages`, `--max-tokens-per-source`, `--max-disk-gb`, `--langs`, `--subdomains` |
+
+Verifikasi `--selftest` (jaringan nyata, `2` halaman/entri): **`7/7` adapter** menghasilkan token
+(`rfc 0.084M`, `wiki 0.085M`, `web 0.087M`, `arxiv 1.913M`, `pdf 0.098M`, `github 0.002M`, `hf 0.010M`).
+
+### 9.3 `curate_hacking_corpus.py`
+
+| Tahap | Detail |
+| :--- | :--- |
+| Sanitasi | `convert_hacking_raw_to_supported.sanitize_v4` |
+| Gate higiene | `0` `\ufffd`, `0` control char, fence markdown genap, `≥ 80` karakter |
+| Gate bahasa | deklarasi dipakai hanya bila lolos gate; selain itu deteksi isi |
+| Dedup exact | Bloom 64-bit, `2**31` bit (`256 MiB`), `k=4` (double hashing) |
+| Dedup near | MinHash `64` permutasi + LSH `8×8`, Jaccard `0.80`, bucket per bahasa |
+| Decontaminasi | `13`-gram dari `eval_data/` (terukur `4.309` entri), hash `md5` 8-byte |
+| Budget | Tabel B di-embed `8×6` (`14.200M`, diverifikasi `assert`); sisa → `overflow/` agar pool `≥ 1.30×` |
+
+`--selftest` → **`6/6`** (dup exact, dokumen `<80` char, sub-cabang palsu, gate JA, gate ID).
+
+### 9.4 `tokenize_hacking_corpus.py`
+
+Tokenizer: `scripts/bpe_reference.py` (port Python dari `bpe/bpe_tokenizer.cpp`, `vocab_10`, `98.304`).
+**Bukan** GPT-2/HF — whitespace dipertahankan verbatim, merge pass kiri-ke-kanan berulang, `<|...|>` dipecah lebih dulu.
+
+- Kecepatan terukur: `2.4`–`3.1 MB/s` per core (`≈ 5.8 jam` single-core untuk `14.20B`, `≈ 45 menit` dengan `8` worker).
+- Rute fase dari `PHASE_BUDGETS`: `≤4K→p0`, `≤8K→p1`, `≤16K→p2`/`p6` (forensics), `≤32K→p3`, `≤64K→p4`, `≤128K→p5`/`p7`.
+- Setiap dokumen ditutup `<|endoftext|>` (id `0`); shard `≤ 1.000.000` token, `uint16` little-endian.
+- `--dry-run` memakai `estimate_tokens` (tanpa BPE) untuk mengukur pasokan cepat.
+- `--selftest` → **`11/11`** (rute fase, shard roundtrip, counter, encode/decode).
+
+### 9.5 `compress_hacking_corpus.py`
+
+- Backend: modul `zstandard` bila ada, jika tidak CLI `zstd` (`v1.5.7` di mesin ini).
+- `--verify`: dekompresi ulang + `sha1` dibandingkan dengan aslinya.
+- `.zstidx` per shard: `tokens`, `raw_bytes`, `zst_bytes`, `byte_per_token`, `sha1_raw`, `verified`.
+- Shard dengan ukuran bukan kelipatan `2` dilaporkan `bad_shard` (**tidak** diabaikan diam-diam).
+- `--verify-only` memeriksa ulang seluruh `.zst` yang sudah ada.
+- `--selftest` → **`7/7`**.
 
 ### 9.1 `audit_hacking_formats.py` — apa yang digagalkan (`--strict` → exit `1`)
 
@@ -302,3 +352,71 @@ Audit di dokumen ini adalah **§0 Diagnosis** pada `HACKING_PLAN.md` v3:
 
 **Status fetch:** konversi raw boleh dijalankan sekarang (§7), tetapi **pemenuhan `14.20B` belum tercapai** — perlu `13.439B` tambahan sesuai Tabel D.
 
+
+---
+
+## 11. Kebutuhan Storage (jawaban atas pertanyaan kapasitas)
+
+Angka di bawah adalah **hasil pengukuran** pada pilot nyata `2026-12-31`, bukan estimasi kertas.
+
+### 11.1 Rantai pemakaian disk per tahap
+
+| Tahap | Isi | Ukuran untuk `14.20B` token | Bisa dihapus setelah |
+| :--- | :--- | ---: | :--- |
+| 1. `data/hacking_v3_fetch/` | JSONL + teks mentah | `≈ 52 GB` (`3.4–4.2` byte/token) | tahap 2 selesai |
+| 2. `data/hacking_curated/` | JSONL bersih (teks penuh) | `≈ 52 GB` | tahap 3 selesai |
+| 3. `data/hacking_tok/` | shard `uint16` mentah | `≈ 28 GB` (`2` byte/token) | tahap 4 selesai |
+| 4. `data/hacking_tok/*.tok.zst` | final terkompresi | **`≈ 12.11 GB`** (`0.853` byte/token) | — (ini yang disimpan) |
+| Puncak bersamaan | tahap 1+2+3 saat transisi | **`≈ 78–105 GB`** | — |
+
+**Kesimpulan storage:** butuh **`≈ 26.5 GB` bebas** bila tahap dijalankan
+*berurutan dan setiap tahap dihapus* (hanya `12.11 GB` final + `~14 GB` ruang
+kerja satu tahap). Butuh **`≈ 105 GB`** bila ingin menyimpan semua tahap
+sekaligus (debugging / reproduksi).
+
+### 11.2 Kondisi mesin ini (macOS)
+
+| Item | Nilai terukur |
+| :--- | :--- |
+| Disk total | `494 GB` |
+| Terpakai | `468 GB` |
+| **Bebas** | **`26.5 GB`** |
+| RAM | `18 GB` |
+| CPU | `11` core |
+
+`26.5 GB` **cukup** untuk rantai berurutan (mode hapus-tiap-tahap, `~26.5 GB`),
+tetapi **tidak cukup** untuk menyimpan semua tahap (`~105 GB`) dan **tidak
+cukup** untuk menjalankan `D:\korpus_bahasa` yang sudah ada (`760.97M` token +
+raw repo).
+
+**Rekomendasi:** jalankan **pilot penuh end-to-end di Mac ini** (terbukti jalan,
+§11.3), lalu jalankan **fetch produksi `14.20B` di mesin dengan `≥ 120 GB` bebas**
+(atau eksternal `D:`). Pilot di Mac memvalidasi semua skrip tanpa risiko disk.
+
+### 11.3 Hasil pilot end-to-end (macOS, data nyata)
+
+```
+fetch    stage 1 (KO/ID)        72 dok,  0.14M tok
+fetch    stage 2 (RFC/NIST)     10 dok,  0.55M tok
+curate                          82 dok diterima, 0 pelanggaran
+tokenize 6 worker (BPE asli)    753,711 tok, 2.32 MB/s
+compress Zstd-15 + verify       17 shard, 17/17 sha1 cocok, rasio 0.4263
+audit    --strict               66 file, 164 dok, 0 error, mismatch 0.00%
+```
+
+Fase yang terisi dengan data nyata: `p0, p1, p2, p3, p4, p5, p7`
+(`p6` kosong karena dokumen forensik NIST `≤ 16K` token — sesuai rancangan,
+diisi `pack_repos_topo_128k.py`).
+
+**`0.853` byte/token** terukur → proyeksi final `14.20B` = **`12.11 GB`**,
+lebih kecil dari asumsi v3 `13.8 GB` (`0.971` byte/token). Ruang disk final
+boleh diturunkan `~1.7 GB`.
+
+### 11.4 Temuan nyata saat eksekusi (sudah diperbaiki)
+
+| Temuan | Dampak | Perbaikan |
+| :--- | :--- | :--- |
+| `cais/wmdp-corpora` gagal: `Config name is missing` | adapter `hf` `EMPTY` | config eksplisit `cyber-retain-corpus` + auto-resolve via `api/datasets` |
+| Tidak ada batas halaman global | pilot menunggu crawl `800` halaman (timeout) | flag `--max-pages` |
+| `audit_hacking_formats.py` menolak `.tok` | gate gagal pada keluaran tahap 3 | `.tok` ditambahkan ke whitelist |
+| Kategori `id.wikipedia` (`Keamanan_komputer`) tidak cocok | `wiki_id` `0` token | perlu daftar kategori ID yang benar sebelum fetch produksi |

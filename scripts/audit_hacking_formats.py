@@ -53,7 +53,7 @@ except Exception:                                    # pragma: no cover
 # ---------------------------------------------------------------------------
 ALLOWED_DATA_EXTS = {
     ".jsonl", ".jsonl.gz", ".json.gz", ".json", ".txt", ".tsv",
-    ".parquet", ".tok.zst", ".zstidx", ".idx.jsonl",
+    ".parquet", ".tok", ".tok.zst", ".zstidx", ".idx.jsonl",
 }
 # Nama file tanpa ekstensi yang eksplisit diizinkan di `data/`
 ALLOWED_DATA_NAMES = {".gitkeep", ".keep"}
