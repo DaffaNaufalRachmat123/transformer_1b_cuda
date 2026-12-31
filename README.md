@@ -1,89 +1,100 @@
 # transformer_1b_cuda
 
-Standalone CUDA C++ implementation of a **~1.0B parameter (1,006.14M)** trilingual Transformer (**EN / JA / ID**) with **GQA, RoPE, SwiGLU, Weight Tying, and QK-Norm**.
+Implementasi CUDA C++ mandiri untuk decoder kausal *dense* **~1,37 miliar parameter**
+(1.373.746.432) enam bahasa: **EN / ID / JA / KO / ZH / AR**. Arsitektur: GQA,
+hybrid local/global attention, dual RoPE, SwiGLU, weight tying, dan QK-Norm —
+tanpa dependensi PyTorch saat training.
 
-Lihat [`PLAN.md`](PLAN.md) untuk rencana lengkap tokenizer 65k trilingual, byte-token balancing, dan pipeline data **Pretraining → SFT → DPO → RL**.
+**Status jujur:** yang terbukti kuat adalah *kapasitas arsitektural*. Belum ada
+checkpoint hasil scoring 260B token di `results/`. Jendela 128K adalah plafon
+konfigurasi, bukan panjang recall terukur. Baca
+[`LLM_SPECIFICATION.md`](LLM_SPECIFICATION.md) sebelum mengutip angka apa pun.
 
-## Architecture (`config_1b.json`)
+## Arsitektur ([`config_1b_128k.json`](config_1b_128k.json))
 
-| Parameter | Value |
+| Komponen | Nilai |
 |---|---|
-| `d_model` | 1792 |
-| `n_layers` | 26 |
-| `n_q_heads` | 28 (GQA) |
-| `n_kv_heads` | 7 (4:1 ratio) |
-| `d_head` | 64 (Tensor-Core FlashAttention-2 fast path) |
-| `ffn_dim` | 4864 (SwiGLU) |
-| `vocab_size` | 65,536 (Trilingual BPE: EN / JA / ID / code / math) |
-| `max_seq_len` | 2048 |
-| `rope_theta` | 500,000 |
-| `qk_norm` | `true` (per-head RMSNorm on Q & K before RoPE) |
-| `weight_tying` | `true` |
-| **Parameters** | **1,006,141,440 (1006.14M)** |
+| `d_model` / `n_layers` | 2.048 / 26 |
+| `n_q_heads` / `n_kv_heads` / `d_head` | 32 / 8 / 64 (GQA 4:1, 512 kanal KV) |
+| `ffn_dim` | 5.632 (SwiGLU, 3 matriks per layer) |
+| `vocab_size` | 98.304 (16 ID spesial, 256 basis byte, 98.032 merge) |
+| `max_seq_len` | 131.072 |
+| Attention | global tiap 4 blok + blok terakhir; sisanya jendela kausal lokal 2.048 |
+| RoPE | lokal `theta=10.000`, global `theta=5.000.000` |
+| Normalisasi | RMSNorm + QK-Norm per head (gain 64 entri, dipakai bersama) |
+| Optimizer | AdamW decay 0,1 / clip 1,0 (Muon opsional di CLI) |
+| Bahasa | `en, ja, id, ko, zh, ar` |
 
-## Build
+Config 32K tersedia di [`config_1b.json`](config_1b.json) (`rope_theta` global 500.000),
+ditambah proxy kecil [`config_proxy_120m.json`](config_proxy_120m.json) dan
+[`config_proxy_160m.json`](config_proxy_160m.json) untuk eksperimen transfer.
+
+## Struktur repo
+
+| Path | Isi |
+|---|---|
+| `transformer/` | config loader, runtime arsitektur, forward/backward CPU, loop training |
+| `cuda/` | kernel attention, GEMM, dan `train_step.cuh` |
+| `bpe/`, `vocab_10/`, `bpe_v10.bin` | tokenizer BPE 98k yang aktif |
+| `tools/` | `infer` (CPU), `train_bpe`, `dataset_check`, `test_clkt_packer` |
+| `infer_cpp/` | build alternatif `infer` yang berdiri sendiri |
+| `llm_data_pipeline/` | kurasi, mixing, packing, dan audit korpus |
+| `scripts/` | preflight, konversi, pipeline Domain #13, pembuktian CLKT |
+| `eval_data/`, `results/` | probe CLKT dan artefak evaluasi tersimpan |
+| `docs/` | dokumen pendukung (algoritma, katalog data, kuantisasi) |
+
+## Build dan jalankan
 
 ```bash
-# CUDA trainers + grad_check (on Linux/CUDA GPU host)
-cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_CUDA_ARCHITECTURES=89
+# Trainer CUDA (butuh CUDA Toolkit >= 12; sesuaikan arsitektur GPU)
+cmake -B build -DCMAKE_CUDA_ARCHITECTURES=89
 cmake --build build -j
-cmake --build build --target grad_check && ./build/grad_check
 
-# CPU inference binary (macOS / Linux)
-cmake -S infer_cpp -B build_infer -DCMAKE_BUILD_TYPE=Release
-cmake --build build_infer -j
+# Opsi lengkap pretraining (budget token, curriculum, CLKT, evaluasi)
+./build/train_pretrain_cuda --help
+
+# SFT / DPO / RL
+./build/train_sft_cuda --help
 ```
-
-## Quick Start
 
 ```bash
-# 1. Pretrain
-./build/train_pretrain_cuda \
-  --arch_config config_1b.json \
-  --data_dir data/corpus_pretrain_1b \
-  --vocab_dir vocab_10 \
-  --checkpoint_dir checkpoints \
-  --batch_size 2 --seq 2048 --max_tokens 20000000000
-
-# 2. SFT (Stage 2)
-./build/train_sft_cuda --stage 2 \
-  --arch_config config_1b.json \
-  --base_model checkpoints/ckpt_pretrain_final.safetensors \
-  --sft_dir sft_data/sft_trilingual \
-  --vocab_dir vocab_10 \
-  --batch_size 2 --max_seq 2048 --epochs 2 --lr 1.5e-5
-
-# 3. DPO (Stage 3)
-./build/train_sft_cuda --stage 3 \
-  --arch_config config_1b.json \
-  --base_model checkpoints/ckpt_sft_final.safetensors \
-  --dpo_dir sft_data/dpo_trilingual \
-  --vocab_dir vocab_10 \
-  --batch_size 1 --max_seq 2048 --epochs 1 --lr 5e-6
-
-# 4. RL / GRPO-lite (Stage 5)
-./build/train_sft_cuda --stage 5 \
-  --arch_config config_1b.json \
-  --base_model checkpoints/ckpt_dpo_final.safetensors \
-  --ref_model checkpoints/ckpt_dpo_final.safetensors \
-  --rl_dir rl_data \
-  --vocab_dir vocab_10 \
-  --verifier_cmd "python3 scripts/rl_verifier.py" \
-  --batch_size 1 --n_samples 6 --rl_max_new 512 --rl_beta 0.1 --lr 5e-6
+# Inferensi CPU portabel
+cmake -B build_tools -S tools && cmake --build build_tools -j
+./build_tools/infer --help
 ```
 
-## Project Structure
+Build root **tidak** menyertakan `tools/` maupun `infer_cpp/`; keduanya proyek CMake
+terpisah. Untuk GPU, `scripts/infer_gpu.py` tersedia tetapi masih melakukan prefill
+seluruh prompt — lihat peringatan memori di
+[`LLM_SPECIFICATION.md` §2](LLM_SPECIFICATION.md).
 
-```
-transformer_1b_cuda/
-├── PLAN.md                  # Full 1B trilingual data & training plan
-├── config_1b.json           # 1006.14M architecture config (QK-Norm enabled)
-├── config_pretrain.json     # Default pretrain architecture config (1B)
-├── CMakeLists.txt           # CUDA + C++ build
-├── cuda/                    # CUDA backend, fused kernels, FlashAttn-2, grad_check
-├── bpe/                     # Pure C++ BPE tokenizer
-├── transformer/             # ModelConfig, train_step.cuh (QK-Norm), trainers, CPU inference
-├── infer_cpp/               # Standalone CPU inference CMake project
-├── tools/                   # CLI tools (infer, dataset_check, etc.)
-└── scripts/                 # Data prep, eval, RL verifier, and pipeline scripts
-```
+## Dokumentasi
+
+| Dokumen | Isi |
+|---|---|
+| [`LLM_SPECIFICATION.md`](LLM_SPECIFICATION.md) | spesifikasi model, akuntansi konteks, prakiraan per checkpoint, bukti rilis |
+| [`LLM_FULL_PIPELINE.md`](LLM_FULL_PIPELINE.md) | kontrak pretraining, satu langkah optimizer, post-training, throughput terukur |
+| [`LLM_DATA_PIPELINE_SPECIFICATION.md`](LLM_DATA_PIPELINE_SPECIFICATION.md) | pipeline data 6 bahasa dan mode kegagalannya |
+| [`CLKT_ANALYSIS.md`](CLKT_ANALYSIS.md) | apa yang benar-benar ditetapkan eksperimen transfer lintas bahasa |
+| [`PREDICTABLE_UPGRADE.md`](PREDICTABLE_UPGRADE.md) | jalur upgrade yang dapat diprediksi |
+| [`LLM_SOURCE_INDEX.md`](LLM_SOURCE_INDEX.md) | indeks sumber kode dan artefak |
+| [`5D_PLAN.md`](5D_PLAN.md) | rencana token 260B v3.5 (4 dimensi + bahasa) |
+| [`HACKING_PLAN.md`](HACKING_PLAN.md) | Domain #13: 14,20B token, 6 bahasa, 8 fase konteks |
+| [`CLKT_BUGFIX_BACKLOG.md`](CLKT_BUGFIX_BACKLOG.md) | bug CLKT yang masih terbuka |
+
+## Jebakan yang sudah terbukti
+
+- **Simpan config hasil resolusi bersama bobot.** Loader tetap kompatibel dengan JSON
+  lama; menghilangkan kunci hybrid attention atau QK-Norm mengubah komputasi walau
+  dimensinya sama. Nama file yang mengandung "1b" tidak cukup.
+- **Konteks bersifat strict.** Untuk generasi `P < C` dan `1 ≤ new ≤ C−P`; gunakan
+  `--strict_context` agar luapan terlihat. `--ctx` hanya menurunkan plafon.
+- **Manifest bergantung newline.** Hash teks CLKT cocok setelah CRLF direkonstruksi;
+  kunci UTF-8 LF saat pembuatan dan checkout.
+- **Scorer kandidat bisa membaca prefix yang tertimpa** pada ring cache lokal;
+  bandingkan prefill segar vs cache pada 2.047/2.048/2.049.
+
+## Aturan kerja
+
+Panduan kontribusi, gaya kode, dan format commit ada di [`CLAUDE.md`](CLAUDE.md)
+(Conventional Commits: `feat(scope): ringkasan`).
