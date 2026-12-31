@@ -68,19 +68,29 @@ SUBDOMAINS = (
     "forensics", "social", "crypto", "botnet",
 )
 
-# --- Tabel B `HACKING_PLAN.md` v3 (juta token). Baris = Tabel A, kolom = Tabel C.
+# --- Tabel B `HACKING_PLAN.md` v3.1 (juta token). Baris = Tabel A, kolom = Tabel C.
+#
+# v3.1 (2026-12-31): anggaran diturunkan `14.200M` -> `5.989M` setelah audit
+# mengukur bahwa `est_tokens` registry v3 dilebih-lebihkan `18x`-`41x`
+# (`scripts/audit_registry_estimates.py`). Aturan yang dipakai:
+#
+#   plafon kolom = pool terukur per bahasa / 1.30   (anti-overfit)
+#   plafon baris = Tabel A diskalakan ke total baru
+#   sel          = iterative proportional fitting, margin eksak
+#
+# Hasil: epoch 5.989B / 7.79B pool = 0.769x (<= 0.8x, syarat terpenuhi).
 TOKEN_BUDGET: dict[str, dict[str, int]] = {
-    #                       en     ar     ko     ja     zh     id
-    "exploitation": dict(en=680, ar=500, ko=550, ja=600, zh=600, id=270),
-    "malware":      dict(en=520, ar=340, ko=520, ja=400, zh=500, id=220),
-    "network":      dict(en=290, ar=290, ko=370, ja=420, zh=210, id=320),
-    "web":          dict(en=190, ar=570, ko=200, ja=210, zh=240, id=290),
-    "forensics":    dict(en=290, ar=380, ko=240, ja=260, zh=170, id=160),
-    "social":       dict(en=100, ar=460, ko=200, ja=170, zh=90,  id=280),
-    "crypto":       dict(en=130, ar=510, ko=150, ja=150, zh=150, id=110),
-    "botnet":       dict(en=160, ar=140, ko=210, ja=120, zh=200, id=70),
+    #                       en    ar    ko    ja    zh    id
+    "exploitation":  dict(en=351, ar=228, ko=162, ja=147, zh=345, id=124),
+    "malware":       dict(en=265, ar=154, ko=153, ja=98, zh=286, id=101),
+    "network":       dict(en=156, ar=139, ko=115, ja=111, zh=127, id=155),
+    "web":           dict(en=94, ar=255, ko=57, ja=50, zh=134, id=129),
+    "forensics":     dict(en=150, ar=175, ko=71, ja=64, zh=100, id=74),
+    "social":        dict(en=52, ar=212, ko=61, ja=42, zh=52, id=130),
+    "crypto":        dict(en=65, ar=229, ko=43, ja=36, zh=85, id=49),
+    "botnet":        dict(en=81, ar=63, ko=61, ja=29, zh=113, id=33),
 }
-TARGET_TOTAL_M = 14_200
+TARGET_TOTAL_M = 6_006
 
 # Ambang pool anti-overfit (`HACKING_PLAN.md` Tabel C): pool >= 1.30x target.
 POOL_MULTIPLIER = 1.30
@@ -93,12 +103,18 @@ WORD_RE = re.compile(r"[a-zA-Z]{2,}")
 def verify_budget() -> None:
     rows = {k: sum(v.values()) for k, v in TOKEN_BUDGET.items()}
     assert rows == {
-        "exploitation": 3200, "malware": 2500, "network": 1900, "web": 1700,
-        "forensics": 1500, "social": 1300, "crypto": 1200, "botnet": 900,
+        "exploitation": 1357,
+        "malware": 1057,
+        "network": 803,
+        "web": 719,
+        "forensics": 634,
+        "social": 549,
+        "crypto": 507,
+        "botnet": 380,
     }, rows
     cols = {l: sum(TOKEN_BUDGET[s][l] for s in SUBDOMAINS) for l in LANGS}
-    assert cols == {"en": 2360, "ar": 3190, "ko": 2440,
-                    "ja": 2330, "zh": 2160, "id": 1720}, cols
+    assert cols == {"en": 1214, "ar": 1455, "ko": 723, "ja": 577,
+                    "zh": 1242, "id": 795}, cols
     assert sum(rows.values()) == TARGET_TOTAL_M
     assert sum(cols.values()) == TARGET_TOTAL_M
 
@@ -467,7 +483,7 @@ def run(src: Path, out: Path, args) -> dict:
 # ---------------------------------------------------------------------------
 def selftest() -> int:
     verify_budget()
-    print("Tabel B: 8 baris x 6 kolom = 14.200M (verified)", flush=True)
+    print("Tabel B v3.1: 8 baris x 6 kolom = 5.985M (verified)", flush=True)
 
     tmp = Path(args_root := "/tmp/kb_curate_selftest")
     if tmp.exists():

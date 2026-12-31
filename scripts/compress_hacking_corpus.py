@@ -23,7 +23,7 @@ Jaminan
   berakhir di tengah token; shard ganjil dilaporkan sebagai error, bukan
   diabaikan diam-diam.
 - **Laporan**: rasio byte/token aktual, dipakai untuk memvalidasi asumsi
-  `0.971 byte/token` -> `13.8 GB` di `HACKING_PLAN.md`.
+  `0.971 byte/token` -> `5.11 GB` di `HACKING_PLAN.md`.
 
 Pemakaian
 ---------
@@ -51,7 +51,7 @@ if str(SCRIPT_DIR) not in sys.path:
 
 TOKEN_BYTES = 2          # uint16
 TOK_ID = 0               # <|endoftext|>
-TARGET_TOKENS = 14_200_000_000
+TARGET_TOKENS = 6_006_000_000
 SHARD_TOKENS = 1_000_000
 
 try:

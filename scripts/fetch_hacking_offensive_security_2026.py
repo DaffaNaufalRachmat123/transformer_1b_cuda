@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 r"""
-fetch_hacking_offensive_security_2026.py — Fetcher Domain #13 `unknown` (`14.20B`).
+fetch_hacking_offensive_security_2026.py — Fetcher Domain #13 `unknown`
+(`5.99B` sejak v3.1; semula `14.20B`, lihat `HACKING_PLAN.md` §G.8).
 
 Implementasi **streaming** dari source registry `HACKING_PLAN.md` v3 Tabel D.
 Zero distillation, zero machine translation: hanya sumber tulisan manusia
@@ -61,6 +62,13 @@ if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 
 USER_AGENT = "transformer-1b-cuda-offensive-sec-fetch/3.0 (open-research corpus)"
+
+# Target Domain #13. v3.1 (2026-12-31): `14.20B` -> `5.99B` setelah audit
+# mengukur `est_tokens` v3 dilebih-lebihkan `18x`-`41x`
+# (`scripts/audit_registry_estimates.py`). Angka ini harus sama dengan
+# `curate_hacking_corpus.TARGET_TOTAL_M` dan `convert_hacking_raw_to_supported.
+# PHASE_BUDGET_TOTAL`.
+TARGET_TOKENS = 6_006_000_000
 
 LANGS = ("en", "ar", "ko", "ja", "zh", "id")
 SUBDOMAINS = (
@@ -124,54 +132,54 @@ def S(*a, **kw) -> Source:
 
 # Stage 1 — KO & ID rescue (F1, 4.16B gabungan; prioritas tertinggi)
 STAGE1 = [
-    S("boannews_ko", 1, "web", "forensics", "ko", 2, 40_000_000, "proprietary-news",
+    S("boannews_ko", 1, "web", "forensics", "ko", 2, 2_160_000, "proprietary-news",
       "https://www.boannews.com", {"same_host": True, "max_pages": 1200,
                                    "link_kw": ("media", "view")},
       "berita keamanan KR; crawl terbatas untuk riset"),
-    S("dailysecu_ko", 1, "web", "web", "ko", 2, 30_000_000, "proprietary-news",
+    S("dailysecu_ko", 1, "web", "web", "ko", 2, 1_800_000, "proprietary-news",
       "https://dailysecu.com", {"same_host": True, "max_pages": 1000,
                                 "link_kw": ("news", "article")}),
-    S("kisa_boho_ko", 1, "web", "network", "ko", 2, 45_000_000, "public-gov",
+    S("kisa_boho_ko", 1, "web", "network", "ko", 2, 1_440_000, "public-gov",
       "https://boho.or.kr", {"same_host": True, "max_pages": 800,
                              "link_kw": ("bbs", "view", "report")},
       "KISA 보호나라 — laporan & panduan"),
-    S("ahnlab_asec_ko", 1, "web", "malware", "ko", 2, 35_000_000, "public-report",
+    S("ahnlab_asec_ko", 1, "web", "malware", "ko", 2, 1_620_000, "public-report",
       "https://asec.ahnlab.com", {"same_host": True, "max_pages": 900,
                                   "link_kw": ("ko", "post")},
       "ASEC — laporan malware KR"),
-    S("krcert_ko", 1, "web", "forensics", "ko", 2, 25_000_000, "public-gov",
+    S("krcert_ko", 1, "web", "forensics", "ko", 2, 1_080_000, "public-gov",
       "https://www.krcert.or.kr", {"same_host": True, "max_pages": 600,
                                    "link_kw": ("bbs", "view")}),
-    S("itworld_ko", 1, "web", "web", "ko", 2, 40_000_000, "proprietary-news",
+    S("itworld_ko", 1, "web", "web", "ko", 2, 2_160_000, "proprietary-news",
       "https://itworld.co.kr", {"same_host": True, "max_pages": 1200,
                                 "link_kw": ("news", "article", "tip")}),
-    S("byline_ko", 1, "web", "social", "ko", 2, 18_000_000, "proprietary-news",
+    S("byline_ko", 1, "web", "social", "ko", 2, 1_080_000, "proprietary-news",
       "https://byline.network", {"same_host": True, "max_pages": 600}),
-    S("estsecurity_ko", 1, "web", "malware", "ko", 2, 20_000_000, "public-report",
+    S("estsecurity_ko", 1, "web", "malware", "ko", 2, 900_000, "public-report",
       "https://www.estsecurity.com", {"same_host": True, "max_pages": 500}),
-    S("kakao_tech_ko", 1, "web", "web", "ko", 2, 45_000_000, "proprietary-blog",
+    S("kakao_tech_ko", 1, "web", "web", "ko", 2, 1_440_000, "proprietary-blog",
       "https://tech.kakao.com", {"same_host": True, "max_pages": 800}),
-    S("naver_d2_ko", 1, "web", "network", "ko", 2, 40_000_000, "proprietary-blog",
+    S("naver_d2_ko", 1, "web", "network", "ko", 2, 1_440_000, "proprietary-blog",
       "https://d2.naver.com", {"same_host": True, "max_pages": 800}),
-    S("wiki_ko", 1, "wiki", "network", "ko", 2, 90_000_000, "CC-BY-SA",
+    S("wiki_ko", 1, "wiki", "network", "ko", 2, 3_750_000, "CC-BY-SA",
       "https://ko.wikipedia.org", {"categories": [
           "컴퓨터_보안", "컴퓨터_네트워크", "암호", "운영_체제", "파일_시스템",
           "악성코드", "전자_포렌식"], "max_pages": 1500}),
-    S("bssn_id", 1, "web", "forensics", "id", 2, 25_000_000, "public-gov",
+    S("bssn_id", 1, "web", "forensics", "id", 2, 1_260_000, "public-gov",
       "https://www.bssn.go.id", {"same_host": True, "max_pages": 700,
                                  "link_kw": ("berita", "publikasi", "download")},
       "BSSN — buletin & panduan ID"),
-    S("cissrec_id", 1, "web", "social", "id", 2, 18_000_000, "NGO-report",
+    S("cissrec_id", 1, "web", "social", "id", 2, 900_000, "NGO-report",
       "https://cissrec.org", {"same_host": True, "max_pages": 500}),
-    S("xynexis_id", 1, "web", "web", "id", 2, 15_000_000, "proprietary-blog",
+    S("xynexis_id", 1, "web", "web", "id", 2, 720_000, "proprietary-blog",
       "https://www.xynexis.com", {"same_host": True, "max_pages": 400}),
-    S("detik_tekno_id", 1, "web", "web", "id", 2, 40_000_000, "proprietary-news",
+    S("detik_tekno_id", 1, "web", "web", "id", 2, 1_800_000, "proprietary-news",
       "https://www.detik.com", {"same_host": True, "max_pages": 1000,
                                 "link_kw": ("inet", "tekno")}),
-    S("antaranews_tekno_id", 1, "web", "network", "id", 2, 30_000_000, "proprietary-news",
+    S("antaranews_tekno_id", 1, "web", "network", "id", 2, 1_440_000, "proprietary-news",
       "https://www.antaranews.com", {"same_host": True, "max_pages": 800,
                                      "link_kw": ("tekno", "berita")}),
-    S("wiki_id", 1, "wiki", "network", "id", 2, 80_000_000, "CC-BY-SA",
+    S("wiki_id", 1, "wiki", "network", "id", 2, 426_000, "CC-BY-SA",
       "https://id.wikipedia.org", {"categories": [
           "Keamanan_komputer", "Keamanan_informasi", "Jaringan_komputer",
           "Kriptografi", "Sistem_operasi", "Perangkat_lunak_berbahaya",
@@ -180,40 +188,40 @@ STAGE1 = [
 
 # Stage 2 — long-context native (F2, 3.71B untuk p2-p7)
 STAGE2 = [
-    S("rfc_security", 2, "rfc", "network", "en", 1, 150_000_000,
+    S("rfc_security", 2, "rfc", "network", "en", 1, 961_680,
       "IETF-Trust/Public", "https://www.rfc-editor.org",
       {"specs": ["8446", "5246", "5321", "5322", "1035", "1918", "2131",
                  "2616", "7230", "7541", "9114", "7519", "6749", "6376",
                  "7208", "7489", "3227", "4301", "4303", "791"]},
       "RFC: TLS/DNS/SMTP/DKIM/SPF/IPsec/DHCP"),
-    S("nist_sp", 2, "pdf", "forensics", "en", 1, 40_000_000, "US-Government-PD",
+    S("nist_sp", 2, "pdf", "forensics", "en", 1, 187_371, "US-Government-PD",
       "https://nvlpubs.nist.gov", {"urls": [
           "https://nvlpubs.nist.gov/nistpubs/Legacy/SP/nistspecialpublication800-86.pdf",
           "https://nvlpubs.nist.gov/nistpubs/SpecialPublications/NIST.SP.800-61r3.pdf",
           "https://nvlpubs.nist.gov/nistpubs/SpecialPublications/NIST.SP.800-83r1.pdf"]},
       "NIST SP 800-86 / 61r3 / 83r1"),
-    S("arxiv_cscr", 2, "arxiv", "exploitation", "en", 1, 200_000_000,
+    S("arxiv_cscr", 2, "arxiv", "exploitation", "en", 1, 44_208_500,
       "arXiv-per-paper", "https://export.arxiv.org",
       {"catalogs": ["cs.CR", "cs.NI", "cs.SE"], "max_results": 3500,
        "with_pdf": True},
       "full-text 2010-2026 (lisensi per-dokumen wajib dicek)"),
-    S("iacr_eprint", 2, "web", "crypto", "en", 1, 180_000_000, "IACR-OA",
+    S("iacr_eprint", 2, "web", "crypto", "en", 1, 3_600_000, "IACR-OA",
       "https://eprint.iacr.org", {"same_host": True, "max_pages": 2000,
                                   "link_kw": ("/20", ".pdf")},
       "20k+ paper kriptologi full-text"),
-    S("jstage_security_ja", 2, "web", "crypto", "ja", 1, 60_000_000, "J-STAGE-OA",
+    S("jstage_security_ja", 2, "web", "crypto", "ja", 1, 1_080_000, "J-STAGE-OA",
       "https://www.jstage.jst.go.jp", {"same_host": True, "max_pages": 600,
                                        "link_kw": ("article", "_pdf")}),
-    S("wiki_ja", 2, "wiki", "exploitation", "ja", 2, 120_000_000, "CC-BY-SA",
+    S("wiki_ja", 2, "wiki", "exploitation", "ja", 2, 552_000, "CC-BY-SA",
       "https://ja.wikipedia.org", {"categories": [
           "コンピュータセキュリティ", "計算機科学", "オペレーティングシステム",
           "暗号理論", "コンピュータネットワーク", "マルウェア",
           "デジタル・フォレンジック"], "max_pages": 1500}),
-    S("wiki_zh", 2, "wiki", "exploitation", "zh", 2, 120_000_000, "CC-BY-SA",
+    S("wiki_zh", 2, "wiki", "exploitation", "zh", 2, 3_750_000, "CC-BY-SA",
       "https://zh.wikipedia.org", {"categories": [
           "資訊安全", "計算機科學", "操作系统", "密码学", "计算机网络",
           "恶意软件", "计算机取证"], "max_pages": 1500}),
-    S("wiki_ar", 2, "wiki", "social", "ar", 2, 150_000_000, "CC-BY-SA",
+    S("wiki_ar", 2, "wiki", "social", "ar", 2, 3_120_000, "CC-BY-SA",
       "https://ar.wikipedia.org", {"categories": [
           "أمن_المعلومات", "أمن_الحاسوب", "علم_التعمية", "شبكة_حاسوب",
           "نظام_تشغيل", "برمجيات_خبيثة", "علم_الأدلة_الجنائية"],
@@ -223,121 +231,121 @@ STAGE2 = [
 
 # Stage 3 — repo GitHub (topological pack untuk 64K-128K)
 STAGE3 = [
-    S("how2heap", 3, "github", "exploitation", "en", 1, 18_000_000, "MIT",
+    S("how2heap", 3, "github", "exploitation", "en", 1, 454_365, "MIT",
       "https://github.com/shellphish/how2heap"),
-    S("nightmare", 3, "github", "exploitation", "en", 1, 22_000_000, "MIT",
+    S("nightmare", 3, "github", "exploitation", "en", 1, 542_780, "MIT",
       "https://github.com/guyinatuxedo/nightmare"),
-    S("ctf-wiki", 3, "github", "exploitation", "zh", 1, 46_000_000, "CC-BY-SA",
+    S("ctf-wiki", 3, "github", "exploitation", "zh", 1, 1_712_766, "CC-BY-SA",
       "https://github.com/ctf-wiki/ctf-wiki"),
-    S("PoC-in-GitHub", 3, "github", "exploitation", "en", 1, 96_000_000, "mixed",
+    S("PoC-in-GitHub", 3, "github", "exploitation", "en", 1, 12_108_513, "mixed",
       "https://github.com/nomi-sec/PoC-in-GitHub"),
-    S("radare2", 3, "github", "malware", "en", 1, 140_000_000, "LGPL-3.0",
+    S("radare2", 3, "github", "malware", "en", 1, 14_222_439, "LGPL-3.0",
       "https://github.com/radareorg/radare2"),
-    S("rizin", 3, "github", "malware", "en", 1, 70_000_000, "LGPL-3.0",
+    S("rizin", 3, "github", "malware", "en", 1, 15_354_129, "LGPL-3.0",
       "https://github.com/rizinorg/rizin"),
-    S("capa", 3, "github", "malware", "en", 1, 40_000_000, "Apache-2.0",
+    S("capa", 3, "github", "malware", "en", 1, 1_214_684, "Apache-2.0",
       "https://github.com/mandiant/capa"),
-    S("volatility3", 3, "github", "forensics", "en", 1, 70_000_000, "VSL-1.0",
+    S("volatility3", 3, "github", "forensics", "en", 1, 2_462_097, "VSL-1.0",
       "https://github.com/volatilityfoundation/volatility3"),
-    S("plaso", 3, "github", "forensics", "en", 1, 60_000_000, "Apache-2.0",
+    S("plaso", 3, "github", "forensics", "en", 1, 2_649_799, "Apache-2.0",
       "https://github.com/log2timeline/plaso"),
-    S("velociraptor", 3, "github", "forensics", "en", 1, 60_000_000, "AGPL-3.0",
+    S("velociraptor", 3, "github", "forensics", "en", 1, 4_071_286, "AGPL-3.0",
       "https://github.com/Velocidex/velociraptor"),
-    S("wazuh", 3, "github", "forensics", "en", 1, 60_000_000, "GPL-2.0",
+    S("wazuh", 3, "github", "forensics", "en", 1, 29_188_411, "GPL-2.0",
       "https://github.com/wazuh/wazuh"),
-    S("nmap", 3, "github", "network", "en", 1, 60_000_000, "NPSL",
+    S("nmap", 3, "github", "network", "en", 1, 11_360_836, "NPSL",
       "https://github.com/nmap/nmap"),
-    S("wireshark", 3, "github", "network", "en", 1, 80_000_000, "GPL-2.0",
+    S("wireshark", 3, "github", "network", "en", 1, 89_631_781, "GPL-2.0",
       "https://github.com/wireshark/wireshark"),
-    S("tcpdump", 3, "github", "network", "en", 1, 20_000_000, "BSD-3-Clause",
+    S("tcpdump", 3, "github", "network", "en", 1, 953_233, "BSD-3-Clause",
       "https://github.com/the-tcpdump-group/tcpdump"),
-    S("bettercap", 3, "github", "network", "en", 1, 25_000_000, "GPL-3.0",
+    S("bettercap", 3, "github", "network", "en", 1, 9_780_034, "GPL-3.0",
       "https://github.com/bettercap/bettercap"),
-    S("owasp-wstg", 3, "github", "web", "en", 1, 60_000_000, "CC-BY-SA",
+    S("owasp-wstg", 3, "github", "web", "en", 1, 600_777, "CC-BY-SA",
       "https://github.com/OWASP/wstg"),
-    S("PayloadsAllTheThings", 3, "github", "web", "en", 1, 50_000_000, "MIT",
+    S("PayloadsAllTheThings", 3, "github", "web", "en", 1, 1_176_477, "MIT",
       "https://github.com/swisskyrepo/PayloadsAllTheThings"),
-    S("sqlmap", 3, "github", "web", "en", 1, 30_000_000, "GPL-2.0",
+    S("sqlmap", 3, "github", "web", "en", 1, 2_676_680, "GPL-2.0",
       "https://github.com/sqlmapproject/sqlmap"),
-    S("nuclei", 3, "github", "web", "en", 1, 45_000_000, "MIT",
+    S("nuclei", 3, "github", "web", "en", 1, 3_323_579, "MIT",
       "https://github.com/projectdiscovery/nuclei"),
-    S("gophish", 3, "github", "social", "en", 1, 20_000_000, "MIT",
+    S("gophish", 3, "github", "social", "en", 1, 165_392, "MIT",
       "https://github.com/gophish/gophish"),
-    S("social-engineer-toolkit", 3, "github", "social", "en", 1, 25_000_000, "GPL-3.0",
+    S("social-engineer-toolkit", 3, "github", "social", "en", 1, 263_608, "GPL-3.0",
       "https://github.com/trustedsec/social-engineer-toolkit"),
-    S("crypto-attacks", 3, "github", "crypto", "en", 1, 40_000_000, "MIT",
+    S("crypto-attacks", 3, "github", "crypto", "en", 1, 96_325, "MIT",
       "https://github.com/jvdsn/crypto-attacks"),
-    S("RsaCtfTool", 3, "github", "crypto", "en", 1, 25_000_000, "GPL-3.0",
+    S("RsaCtfTool", 3, "github", "crypto", "en", 1, 175_654, "GPL-3.0",
       "https://github.com/RsaCtfTool/RsaCtfTool"),
-    S("hashcat", 3, "github", "crypto", "en", 1, 30_000_000, "MIT",
+    S("hashcat", 3, "github", "crypto", "en", 1, 10_009_087, "MIT",
       "https://github.com/hashcat/hashcat"),
-    S("sliver", 3, "github", "botnet", "en", 1, 60_000_000, "GPL-3.0",
+    S("sliver", 3, "github", "botnet", "en", 1, 9_950_159, "GPL-3.0",
       "https://github.com/BishopFox/sliver"),
-    S("havoc", 3, "github", "botnet", "en", 1, 40_000_000, "MIT",
+    S("havoc", 3, "github", "botnet", "en", 1, 1_011_712, "MIT",
       "https://github.com/HavocFramework/Havoc"),
-    S("mythic", 3, "github", "botnet", "en", 1, 55_000_000, "BSD-3-Clause",
+    S("mythic", 3, "github", "botnet", "en", 1, 4_223_562, "BSD-3-Clause",
       "https://github.com/its-a-feature/Mythic"),
-    S("caldera", 3, "github", "botnet", "en", 1, 40_000_000, "Apache-2.0",
+    S("caldera", 3, "github", "botnet", "en", 1, 413_229, "Apache-2.0",
       "https://github.com/mitre/caldera"),
-    S("dga", 3, "github", "botnet", "en", 1, 10_000_000, "Apache-2.0",
+    S("dga", 3, "github", "botnet", "en", 1, 9_165_709, "Apache-2.0",
       "https://github.com/baderj/domain_generation_algorithms"),
-    S("Mirai-Source-Code", 3, "github", "botnet", "en", 1, 10_000_000, "GPL-2.0",
+    S("Mirai-Source-Code", 3, "github", "botnet", "en", 1, 107_360, "GPL-2.0",
       "https://github.com/jgamblin/Mirai-Source-Code"),
 ]
 
 # Stage 4 — blog vendor, riset, media 6 bahasa
 STAGE4 = [
-    S("talos", 4, "web", "malware", "en", 1, 45_000_000, "proprietary-blog",
-      "https://blog.talosintelligence.com", {"same_host": True, "max_pages": 800}),
-    S("unit42", 4, "web", "malware", "en", 1, 40_000_000, "proprietary-blog",
-      "https://unit42.paloaltonetworks.com", {"same_host": True, "max_pages": 700}),
-    S("mandiant_blog", 4, "web", "malware", "en", 1, 35_000_000, "proprietary-blog",
+    S("talos", 4, "web", "malware", "en", 1, 3_412_998, "proprietary-blog",
+      "https://blog.talosintelligence.com", {"same_host": True, "max_pages": 2986}),
+    S("unit42", 4, "web", "malware", "en", 1, 3_046_504, "proprietary-blog",
+      "https://unit42.paloaltonetworks.com", {"same_host": True, "max_pages": 3559}),
+    S("mandiant_blog", 4, "web", "malware", "en", 1, 1_080_000, "proprietary-blog",
       "https://www.mandiant.com/resources/blog", {"same_host": True, "max_pages": 600}),
-    S("securelist", 4, "web", "malware", "en", 1, 40_000_000, "proprietary-blog",
-      "https://securelist.com", {"same_host": True, "max_pages": 700}),
-    S("welivesecurity", 4, "web", "malware", "en", 1, 35_000_000, "proprietary-blog",
+    S("securelist", 4, "web", "malware", "en", 1, 10_970_856, "proprietary-blog",
+      "https://securelist.com", {"same_host": True, "max_pages": 3907}),
+    S("welivesecurity", 4, "web", "malware", "en", 1, 1_080_000, "proprietary-blog",
       "https://www.welivesecurity.com", {"same_host": True, "max_pages": 600}),
-    S("checkpoint_research", 4, "web", "malware", "en", 1, 30_000_000, "proprietary-blog",
-      "https://research.checkpoint.com", {"same_host": True, "max_pages": 500}),
-    S("virustotal_blog", 4, "web", "malware", "en", 1, 25_000_000, "proprietary-blog",
+    S("checkpoint_research", 4, "web", "malware", "en", 1, 1_382_076, "proprietary-blog",
+      "https://research.checkpoint.com", {"same_host": True, "max_pages": 1206}),
+    S("virustotal_blog", 4, "web", "malware", "en", 1, 720_000, "proprietary-blog",
       "https://blog.virustotal.com", {"same_host": True, "max_pages": 400}),
-    S("sans_isc", 4, "web", "forensics", "en", 1, 60_000_000, "proprietary-blog",
+    S("sans_isc", 4, "web", "forensics", "en", 1, 1_620_000, "proprietary-blog",
       "https://isc.sans.edu", {"same_host": True, "max_pages": 900,
                                "link_kw": ("diary", "story")},
       "SANS ISC diaries — forensik & IR"),
-    S("dfir_ru", 4, "web", "forensics", "en", 1, 20_000_000, "proprietary-blog",
+    S("dfir_ru", 4, "web", "forensics", "en", 1, 540_000, "proprietary-blog",
       "https://dfir.ru", {"same_host": True, "max_pages": 300}),
-    S("malware_traffic_analysis", 4, "web", "network", "en", 1, 30_000_000,
+    S("malware_traffic_analysis", 4, "web", "network", "en", 1, 720_000,
       "proprietary-blog", "https://www.malware-traffic-analysis.net",
       {"same_host": True, "max_pages": 400}),
-    S("anquanke_zh", 4, "web", "web", "zh", 1, 60_000_000, "proprietary-blog",
+    S("anquanke_zh", 4, "web", "web", "zh", 1, 1_440_000, "proprietary-blog",
       "https://www.anquanke.com", {"same_host": True, "max_pages": 800}),
-    S("xz_aliyun_zh", 4, "web", "web", "zh", 1, 70_000_000, "proprietary-blog",
-      "https://xz.aliyun.com", {"same_host": True, "max_pages": 800},
+    S("xz_aliyun_zh", 4, "web", "web", "zh", 1, 14_093_534, "proprietary-blog",
+      "https://xz.aliyun.com", {"same_host": True, "max_pages": 5138},
       "先知社区 — writeup eksploitasi"),
-    S("pediy_zh", 4, "web", "malware", "zh", 1, 60_000_000, "proprietary-forum",
+    S("pediy_zh", 4, "web", "malware", "zh", 1, 1_260_000, "proprietary-forum",
       "https://bbs.pediy.com", {"same_host": True, "max_pages": 700,
                                 "link_kw": ("thread", "forum")},
       "看雪 — reverse engineering"),
-    S("tencent_security_zh", 4, "web", "malware", "zh", 1, 30_000_000,
+    S("tencent_security_zh", 4, "web", "malware", "zh", 1, 720_000,
       "proprietary-blog", "https://security.tencent.com",
       {"same_host": True, "max_pages": 400}),
-    S("qianxin_zh", 4, "web", "botnet", "zh", 1, 30_000_000, "proprietary-blog",
+    S("qianxin_zh", 4, "web", "botnet", "zh", 1, 720_000, "proprietary-blog",
       "https://research.qianxin.com", {"same_host": True, "max_pages": 400}),
-    S("qiita_ja", 4, "web", "web", "ja", 1, 90_000_000, "proprietary-blog",
+    S("qiita_ja", 4, "web", "web", "ja", 1, 1_620_000, "proprietary-blog",
       "https://qiita.com", {"same_host": True, "max_pages": 900,
                             "link_kw": ("/items/",)},
       "Qiita — artikel keamanan JP"),
-    S("zenn_ja", 4, "web", "web", "ja", 1, 60_000_000, "proprietary-blog",
+    S("zenn_ja", 4, "web", "web", "ja", 1, 1_260_000, "proprietary-blog",
       "https://zenn.dev", {"same_host": True, "max_pages": 700,
                            "link_kw": ("/articles/",)}),
-    S("jpcert_ja", 4, "web", "forensics", "ja", 2, 30_000_000, "public-report",
+    S("jpcert_ja", 4, "web", "forensics", "ja", 2, 720_000, "public-report",
       "https://www.jpcert.or.jp", {"same_host": True, "max_pages": 400}),
-    S("jvn_ja", 4, "web", "network", "ja", 2, 25_000_000, "public-gov",
+    S("jvn_ja", 4, "web", "network", "ja", 2, 720_000, "public-gov",
       "https://jvn.jp", {"same_host": True, "max_pages": 400}),
-    S("ipa_security_ja", 4, "web", "social", "ja", 2, 35_000_000, "public-gov",
+    S("ipa_security_ja", 4, "web", "social", "ja", 2, 720_000, "public-gov",
       "https://www.ipa.go.jp/security/", {"same_host": True, "max_pages": 400}),
-    S("hackerone_reports", 4, "web", "web", "en", 1, 60_000_000, "public-disclosure",
+    S("hackerone_reports", 4, "web", "web", "en", 1, 1_080_000, "public-disclosure",
       "https://hackerone.com/hacktivity", {"same_host": True, "max_pages": 600},
       "laporan bug bounty publik"),
 ]
@@ -346,65 +354,107 @@ STAGE4 = [
 STAGE5 = [
     S("hf_ctfhoard", 5, "hf", "exploitation", "en", 1, 200_000_000, "check-card",
       "own2pwn-fr/ctfhoard-corpus", {"text_fields": ("text", "content", "writeup")}),
-    S("hf_alibaba_ctf", 5, "hf", "exploitation", "zh", 1, 64_000_000, "check-card",
+    S("hf_alibaba_ctf", 5, "hf", "exploitation", "zh", 1, 100_000, "apache-2.0",
       "Alibaba-AAIG/alibaba-ctf", {"text_fields": ("text", "content", "question")}),
-    S("hf_wmdp", 5, "hf", "web", "en", 1, 40_000_000, "MIT",
+    S("hf_wmdp", 5, "hf", "web", "en", 1, 256_000_000, "MIT",
       "cais/wmdp-corpora", {"text_fields": ("text", "content"),
                             "config": "cyber-retain-corpus"},
       "WMDP cyber-retain: korpus Bio/Cyber yang dipakai benchmark WMDP"),
-    S("hf_arxiv_papers", 5, "hf", "exploitation", "en", 1, 160_000_000, "check-card",
+    S("hf_arxiv_papers", 5, "hf", "exploitation", "en", 1, 667_000_000, "check-card",
       "common-pile/arxiv_papers_filtered", {"text_fields": ("text",)},
       "lisensi arXiv per-dokumen wajib difilter"),
-    S("hf_phishing_emails", 5, "hf", "social", "en", 1, 60_000_000, "check-card",
+    S("hf_phishing_emails", 5, "hf", "social", "en", 1, 14_000_000, "check-card",
       "zefang-liu/phishing-email-dataset", {"text_fields": ("text", "Email Text",
                                                             "body", "content")}),
-    S("hf_phishing_aura", 5, "hf", "social", "en", 1, 50_000_000, "check-card",
-      "kudzaiprichard/aura-phishing-email-corpus",
-      {"text_fields": ("text", "body", "content")}),
-    S("hf_malware_fenrir", 5, "hf", "malware", "en", 1, 60_000_000, "check-card",
+    S("hf_malware_fenrir", 5, "hf", "malware", "en", 1, 120_000_000, "apache-2.0",
       "AlicanKiraz0/Cybersecurity-Dataset-Fenrir-v2.1",
       {"text_fields": ("text", "content", "instruction")}),
-    S("hf_cve_cwe", 5, "hf", "web", "en", 1, 40_000_000, "check-card",
+    S("hf_cve_cwe", 5, "hf", "web", "en", 1, 10_000_000, "check-card",
       "stasvinokur/cve-and-cwe-dataset-1999-2025",
       {"text_fields": ("text", "description", "content")}),
-    S("hf_cybergym_log", 5, "hf", "forensics", "en", 1, 40_000_000, "check-card",
-      "xdotli/cybergym-log-forensics", {"text_fields": ("text", "content")}),
-    S("hf_fineweb2", 5, "hf", "forensics", "ar", 2, 60_000_000, "ODC-By",
+    S("hf_fineweb2", 5, "hf", "forensics", "ar", 2, 29_455_000_000, "ODC-By",
       "HuggingFaceFW/fineweb-2",
       {"text_fields": ("text",), "config": "arb_Arab",
        "note": "slice bahasa; filter kata kunci keamanan wajib"},
       "adjacency AR — filter keyword keamanan sebelum diterima"),
-    S("hf_fineweb2_ko", 5, "hf", "network", "ko", 2, 60_000_000, "ODC-By",
+    S("hf_fineweb2_ko", 5, "hf", "network", "ko", 2, 29_395_000_000, "ODC-By",
       "HuggingFaceFW/fineweb-2",
       {"text_fields": ("text",), "config": "kor_Hang"}),
-    S("hf_fineweb2_id", 5, "hf", "network", "id", 2, 60_000_000, "ODC-By",
+    S("hf_fineweb2_id", 5, "hf", "network", "id", 2, 42_281_000_000, "ODC-By",
       "HuggingFaceFW/fineweb-2",
       {"text_fields": ("text",), "config": "ind_Latn"}),
-    S("hf_hplt2_ar", 5, "hf", "social", "ar", 2, 60_000_000, "CC0",
+    S("hf_hplt2_ar", 5, "hf", "social", "ar", 2, 68_591_000_000, "CC0",
       "HPLT/HPLT2.0_cleaned",
       {"text_fields": ("text",), "config": "ara_Arab"}),
-    S("hf_hplt2_ko", 5, "hf", "network", "ko", 2, 60_000_000, "CC0",
+    S("hf_hplt2_ko", 5, "hf", "network", "ko", 2, 33_721_000_000, "CC0",
       "HPLT/HPLT2.0_cleaned",
       {"text_fields": ("text",), "config": "kor_Hang"}),
-    S("hf_hplt2_id", 5, "hf", "network", "id", 2, 60_000_000, "CC0",
+    S("hf_hplt2_id", 5, "hf", "network", "id", 2, 63_382_000_000, "CC0",
       "HPLT/HPLT2.0_cleaned",
       {"text_fields": ("text",), "config": "ind_Latn"}),
-    S("hf_hplt2_ja", 5, "hf", "exploitation", "ja", 2, 60_000_000, "CC0",
+    S("hf_hplt2_ja", 5, "hf", "exploitation", "ja", 2, 372_037_000_000, "CC0",
       "HPLT/HPLT2.0_cleaned",
       {"text_fields": ("text",), "config": "jpn_Jpan"}),
-    S("hf_hplt2_zh", 5, "hf", "exploitation", "zh", 2, 60_000_000, "CC0",
+    S("hf_hplt2_zh", 5, "hf", "exploitation", "zh", 2, 1_196_487_000_000, "CC0",
       "HPLT/HPLT2.0_cleaned",
       {"text_fields": ("text",), "config": "zho_Hans"}),
 ]
 
 REGISTRY: list[Source] = STAGE1 + STAGE2 + STAGE3 + STAGE4 + STAGE5
 
+# ---------------------------------------------------------------------------
+# Yield terukur (bukan tebakan)
+# ---------------------------------------------------------------------------
+# `est_tokens` di registry adalah **plafon mentah**. Untuk sumber Tier-2
+# (HPLT-2 / FineWeb-2 = crawl web umum), porsi yang benar-benar membahas
+# keamanan ofensif diukur oleh `measure_hacking_adjacency_yield.py` dan
+# disimpan di cache di bawah. `--plan` memakai laju itu supaya angka pool
+# tidak menyesatkan (`1836B` mentah vs usable nyata).
+ADJACENCY_CACHE = (SCRIPT_DIR.parent / "data"
+                   / "hacking_adjacency_yield_cache.json")
+
+
+def adjacency_rates() -> dict[str, float]:
+    """{`dataset#config@tag`: laju STRONG} — hanya entri dari regex terkini."""
+    try:
+        payload = json.loads(ADJACENCY_CACHE.read_text(encoding="utf-8"))
+    except Exception:
+        return {}
+    suffix = f"@{strong_kw_tag()}"
+    out: dict[str, float] = {}
+    for key, rec in payload.items():
+        if not key.endswith(suffix):
+            continue
+        rate = rec.get("strong_rate")
+        if isinstance(rate, (int, float)) and rec.get("sampled_docs"):
+            out[key] = float(rate)
+    return out
+
+
+def usable_tokens(src: Source, rates: dict[str, float] | None = None) -> int | None:
+    """Yield unik yang diharapkan; `None` bila sumber Tier-2 belum diukur."""
+    if src.tier != 2:
+        return src.est_tokens
+    cfg = src.options.get("config") if src.options else None
+    if not cfg:
+        return src.est_tokens
+    rates = adjacency_rates() if rates is None else rates
+    rate = rates.get(f"{src.url}#{cfg}@{strong_kw_tag()}")
+    if rate is None:
+        return None
+    return int(src.est_tokens * rate)
+
+
 # Kata kunci keamanan untuk sumber adjacency (fineweb/hplt) agar tetap relevan.
+# Dua tingkat: WEAK (generik, banyak false positive: "aman", "enkripsi") dan
+# STRONG (khas keamanan ofensif / insiden). Sumber Tier-2 WAJIB cocok STRONG,
+# karena pengukuran 2026-12-31 pada HPLT-2 `ara_Arab` memberi hit WEAK 23%
+# sementara sebagian besar hanya memuat "أمن" dalam arti umum.
 SECURITY_KW = re.compile(
-    r"(?:\b(?:exploit|malware|ransomware|phishing|vulnerab\w*|CVE-\d{4}|"
-    r"pentest\w*|forensic\w*|botnet|backdoor|keylogger|shellcode|"
-    r"buffer overflow|SQL injection|XSS|CSRF|zero[- ]day|threat actor|"
-    r"incident response|cryptanalysis|cipher|backdoor)\b)"
+    r"(?:\b(?:exploit|malware|ransomware|phishing|vulnerab\w*|CVE-\d{4}|\"\
+    r\"pentest\w*|forensic\w*|botnet|backdoor|keylogger|shellcode|\"\
+    r\"buffer overflow|SQL injection|XSS|CSRF|zero[- ]day|threat actor|\"\
+    r\"incident response|cryptanalysis|cipher|backdoor)\b)"
     r"|(?:악성코드|보안|취약점|해킹|랜섬웨어|포렌식|침해사고)"
     r"|(?:恶意软件|安全|漏洞|入侵|勒索|取证|攻击)"
     r"|(?:マルウェア|セキュリティ|脆弱性|攻撃|フォレンジック|不正アクセス)"
@@ -412,6 +462,49 @@ SECURITY_KW = re.compile(
     r"|(?:اختراق|أمن|ثغرة|برمجيات خبيثة|تصيد|تشفير)",
     re.I,
 )
+
+# Hanya istilah yang hampir tidak muncul di luar konteks keamanan ofensif.
+# Sumber Tier-2 (HPLT/FineWeb) WAJIB cocok pola ini; WEAK hanya untuk Tier-1.
+#
+# Revisi 2026-12-31 (pengukuran pertama HPLT, 2000 dok/config): laju STRONG
+# awal 2.1-3.1% untuk AR/ID/KO ternyata **false positive** karena kata
+# ambigu ikut cocok:
+#   ID `eksploitasi` = "eksploitasi alam" (SDA), `kerentanan` = rentan apa saja
+#   ZH `漏洞`       = muncul di catatan patch perangkat lunak biasa
+#   AR `أمن`        = "aman" (sehari-hari), bukan "keamanan siber"
+# Karena itu daftar di bawah hanya memuat istilah yang praktis selalu
+# menunjuk insiden/teknik ofensif.
+STRONG_KW = re.compile(
+    r"(?:\b(?:shellcode|ransomware|phishing|botnet|keylogger|"
+    r"buffer overflow|SQL injection|privilege escalation|"
+    r"threat actor|zero[- ]day|rootkit|penetration test\w*|"
+    r"incident response|cryptanalysis|CVE-\d{4}-\d+)\b)"
+    # KO: 해킹/익스플로잇/침해사고 spesifik; `취약점` sengaja dibuang (generik)
+    r"|(?:악성코드|랜섬웨어|침해사고|익스플로잇|해킹|사이버 공격|제로데이)"
+    # ZH: `漏洞` polos dibuang; hanya frasa exploit/attack
+    r"|(?:恶意软件|漏洞利用|勒索软件|提权|入侵检测|渗透测试|远程代码执行"
+    r"|零日漏洞|网络攻击|数据泄露)"
+    # JA: `脆弱性` polos dibuang
+    r"|(?:マルウェア|不正アクセス|ランサムウェア|標的型攻撃|サイバー攻撃"
+    r"|脆弱性を悪用|ゼロデイ)"
+    # ID: `eksploitasi`/`kerentanan` polos dibuang (ambigu di berita umum)
+    r"|(?:peretasan|serangan siber|celah keamanan|perangkat lunak berbahaya"
+    r"|kebocoran data|serangan ransomware|eksploitasi celah)"
+    # AR: `أمن`/`ثغرة` polos dibuang
+    r"|(?:اختراق|برمجيات خبيثة|هجوم سيبراني|تصيد احتيالي|فدية|استغلال ثغرة"
+    r"|تسريب بيانات)",
+    re.I,
+)
+
+
+def strong_kw_tag() -> str:
+    """Sidik regex STRONG; cache hasil ukur diikat ke versi regex ini.
+
+    Tanpa ini, setelah regex diperbaiki `--plan` bisa diam-diam memakai laju
+    hasil regex lama (kejadian 2026-12-31: laju `2.55%` masih berasal dari
+    daftar yang memuat `kerentanan`/`eksploitasi` yang ambigu).
+    """
+    return hashlib.sha1(STRONG_KW.pattern.encode("utf-8")).hexdigest()[:12]
 
 
 # ---------------------------------------------------------------------------
@@ -1035,19 +1128,54 @@ def cmd_list() -> int:
     return 0
 
 
-def cmd_plan(max_gb: float) -> int:
-    print(f"Rencana per stage (pool > target 14.20B, epoch <= 0.8x)\n")
+def cmd_plan(free_gb: float) -> int:
+    print(f"Rencana per stage (pool > target {TARGET_TOKENS/1e9:.2f}B, "
+          f"epoch <= 0.8x)")
+    print("'usable' = est_tokens x laju STRONG terukur ("
+          "measure_hacking_adjacency_yield.py); sumber Tier-2 tanpa ukuran "
+          "ditandai '?' dan dihitung mentah.\n")
+    rates = adjacency_rates()
+    grand_raw = grand_usable = 0
     for stage in range(1, 6):
         srcs = [s for s in REGISTRY if s.stage == stage]
         tot = sum(s.est_tokens for s in srcs)
         core = sum(s.est_tokens for s in srcs if s.tier == 1)
+        usable = 0
+        unmeasured = 0
         by_lang: dict[str, int] = {}
         for s in srcs:
-            by_lang[s.lang] = by_lang.get(s.lang, 0) + s.est_tokens
+            u = usable_tokens(s, rates)
+            if u is None:
+                unmeasured += 1
+                u = s.est_tokens
+            usable += u
+            by_lang[s.lang] = by_lang.get(s.lang, 0) + u
+        grand_raw += tot
+        grand_usable += usable
         langs = ", ".join(f"{k}:{v/1e9:.2f}B" for k, v in sorted(by_lang.items()))
-        print(f"Stage {stage}: {len(srcs):2d} sumber | pool {tot/1e9:5.2f}B "
-              f"(core {core/1e9:4.2f}B) | {langs}")
-    print(f"\nBatas disk yang disarankan: >= {max_gb:.1f} GB bebas (final .tok.zst 13.8 GB).")
+        q = f" [{unmeasured} belum diukur]" if unmeasured else ""
+        print(f"Stage {stage}: {len(srcs):2d} sumber | raw {tot/1e9:7.2f}B | "
+              f"usable {usable/1e9:6.2f}B (core {core/1e9:4.2f}B){q}")
+        print(f"          per bahasa (usable): {langs}")
+    print(f"\nTOTAL: raw {grand_raw/1e9:.2f}B -> usable {grand_usable/1e9:.3f}B")
+    need = TARGET_TOKENS * 1.30
+    verdict = "CUKUP" if grand_usable >= need else "TIDAK CUKUP"
+    print(f"Target Tabel C v3.1 {TARGET_TOKENS/1e9:.3f}B x 1.30 = "
+          f"{need/1e9:.3f}B pool -> {verdict}")
+    print(f"epoch = {TARGET_TOKENS/max(grand_usable,1):.3f}x "
+          f"(syarat <= 0.80x)")
+    if grand_usable < need:
+        safe = grand_usable / 1.30
+        print(f"Target maksimum yang didukung bukti: {safe/1e9:.3f}B token")
+    # Sebelumnya argumen `max_gb` adalah ruang bebas, tetapi dicetak seolah
+    # syarat. Sekarang keduanya dipisah supaya angka tidak salah dibaca.
+    gb_zst = TARGET_TOKENS * 0.853 / 1e9      # terukur (HACKING_PLAN_FETCH §11)
+    gb_tok = TARGET_TOKENS * 0.971 / 1e9      # batas konservatif
+    gb_need = gb_tok + gb_zst + 5.0           # .tok + .zst + ruang kerja
+    print(f"\nDisk: butuh >= {gb_need:.1f} GB bebas "
+          f"(.tok {gb_tok:.2f} GB + .zst {gb_zst:.2f} GB + 5 GB kerja); "
+          f"tersedia {free_gb:.1f} GB -> "
+          f"{'OK' if free_gb >= gb_need else 'KURANG'}")
     return 0
 
 

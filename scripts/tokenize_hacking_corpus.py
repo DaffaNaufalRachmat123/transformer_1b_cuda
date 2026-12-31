@@ -77,12 +77,16 @@ PHASE_SUBS = {p[0]: set(p[3]) for p in PHASES}
 
 
 def verify_phases() -> None:
+    # v3.1: anggaran fase dihitung oleh `rebalance_hacking_budget.py`;
+    # satu sumber kebenaran tetap `conv.PHASE_BUDGETS`.
     total = sum(PHASE_BUDGET.values())
-    assert total == 14_200_000_000, total
-    assert PHASE_BUDGET["p0_base_4k"] == 9_200_000_000
-    assert sum(PHASE_BUDGET[p] for p in ("p1_mid_8k", "p2_long_16k", "p3_long_32k",
-                                         "p4_long_64k", "p5_long_128k")) == 4_000_000_000
-    assert PHASE_BUDGET["p6_anneal_16k"] + PHASE_BUDGET["p7_anneal_128k"] == 1_000_000_000
+    assert total == conv.PHASE_BUDGET_TOTAL, total
+    assert PHASE_BUDGET["p0_base_4k"] == 3_891_000_000
+    assert sum(PHASE_BUDGET[p] for p in ("p1_mid_8k", "p2_long_16k",
+                                         "p3_long_32k", "p4_long_64k",
+                                         "p5_long_128k")) == 1_689_000_000
+    assert (PHASE_BUDGET["p6_anneal_16k"]
+            + PHASE_BUDGET["p7_anneal_128k"]) == 426_000_000
 
 
 # ---------------------------------------------------------------------------
@@ -341,7 +345,7 @@ def run(args) -> dict:
     report = {
         "src": str(src), "out": str(out), "dry_run": args.dry_run,
         "docs": n_docs, "tokens": total,
-        "fill_pct": round(100.0 * total / 14_200_000_000, 3),
+        "fill_pct": round(100.0 * total / conv.PHASE_BUDGET_TOTAL, 3),
         "per_lang_docs": {f"{p}|{l}": c for (p, l), c in shards.docs_lang.items()},
         "matrix": matrix,
         "stats": dict(stats),
@@ -362,7 +366,7 @@ def run(args) -> dict:
         print(f"{ph:16s} {m['tokens']:>14,} {m['budget']:>14,} "
               f"{m['pct']:>6.2f}% {m['gap']:>12,}")
     print("-" * 78)
-    print(f"TOTAL            {total:>14,} {14_200_000_000:>14,} "
+    print(f"TOTAL            {total:>14,} {conv.PHASE_BUDGET_TOTAL:>14,} "
           f"{report['fill_pct']:>6.2f}%")
     print(f"dokumen: {n_docs:,} | {report['elapsed_sec']:.0f}s | "
           f"{report['throughput_mb_s']:.2f} MB/s")
@@ -446,7 +450,7 @@ def main() -> int:
                     help="dokumen per tugas worker (default 256)")
     ap.add_argument("--limit-docs", type=int, default=None)
     ap.add_argument("--restart", action="store_true", help="abaikan state lama")
-    ap.add_argument("--est-gb", type=float, default=13.8,
+    ap.add_argument("--est-gb", type=float, default=5.11,
                     help="perkiraan kebutuhan .tok.zst final")
     args = ap.parse_args()
 
