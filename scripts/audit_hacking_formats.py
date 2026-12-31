@@ -264,6 +264,9 @@ def audit_corpus_text_files(data_dir: Path, pretrain_dir: Path, rep: Report) -> 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--root", default=DEFAULT_ROOT, help=f"root korpus (default: {DEFAULT_ROOT})")
+    ap.add_argument("--data-dir", default=None,
+                    help="folder dokumen jsonl/txt (default: <root>/data, "
+                         "atau <root> sendiri bila berisi <sub>/*.jsonl)")
     ap.add_argument("--strict", action="store_true", help="exit 1 bila ada pelanggaran")
     ap.add_argument("--max-errors", type=int, default=100, help="batas pesan yang dicetak (default 100)")
     ap.add_argument("--lang-mismatch-tolerance", type=float, default=5.0,
@@ -277,9 +280,23 @@ def main() -> int:
         print("        pakai --root untuk menunjuk folder korpus yang benar.", file=sys.stderr)
         return 2
 
-    data_dir = root / "data"
-    raw_dir = root / "kerja_hacking" / "repos"
-    pretrain_dir = root / "data" / "hacking_pretrain_txt"
+    if args.data_dir:
+        data_dir = Path(args.data_dir)
+        raw_dir = data_dir.parent / "kerja_hacking" / "repos"
+        pretrain_dir = data_dir / "hacking_pretrain_txt"
+    else:
+        data_dir = root / "data"
+        raw_dir = root / "kerja_hacking" / "repos"
+        pretrain_dir = root / "data" / "hacking_pretrain_txt"
+        # `curate_hacking_corpus.py` menulis langsung `<out>/<sub>/<lang>.jsonl`
+        # tanpa lapisan `data/`. Dulu audit lalu memeriksa 0 dokumen dan tetap
+        # mencetak PASS -- lolos palsu. Sekarang layout itu dikenali.
+        has_docs = data_dir.is_dir() and any(data_dir.rglob("*.jsonl"))
+        if not has_docs and any(root.glob("*/*.jsonl")):
+            data_dir = root
+            pretrain_dir = root / "hacking_pretrain_txt"
+            print(f"[info] {root / 'data'} tidak berisi jsonl; memakai {root} "
+                  f"sebagai folder data (layout keluaran curate)", flush=True)
 
     rep = Report(args.max_errors)
 

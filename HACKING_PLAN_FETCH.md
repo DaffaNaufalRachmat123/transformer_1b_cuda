@@ -1,7 +1,7 @@
 # HACKING_PLAN_FETCH.md — Audit Korpus `D:\korpus_bahasa` & Cakupan Fase `4K–128K`
 
 > **Tanggal Audit:** `2026-12-30` (`20:24 WIB` / `13:24 UTC`) · **Revisi Konverter:** `2026-12-31`  
-> **Referensi Target:** `HACKING_PLAN.md` **v3** (`14.20B` token — Domain #13 `unknown`, `6` Bahasa, `8` Sub-Cabang, `8` Fase Context `4K–128K`)  
+> **Referensi Target:** `HACKING_PLAN.md` **v3.2** (`14.20B` token — Domain #13 `unknown`, `6` Bahasa, `8` Sub-Cabang, `8` Fase Context `4K–128K`)  
 > **Sumber Data:** `D:\korpus_bahasa\data\hacking\*.jsonl`  
 > **Laporan JSON Mentah:** `D:\korpus_bahasa\data\hacking_conversion_and_phase_report.json`  
 > **Skrip Audit & Konversi:** `scripts/convert_hacking_raw_to_supported.py` (`246` ekstensi) · `scripts/audit_hacking_formats.py`
@@ -263,7 +263,7 @@ Direktori yang dilewati: `.git` `.github` `node_modules` `__pycache__` `.venv` `
 | :--- | :--- | :--- |
 | `scripts/convert_hacking_raw_to_supported.py` | ✅ **ADA** | diperluas ke `246` ekstensi (§8) |
 | `scripts/audit_hacking_formats.py` | ✅ **DIBUAT** (`2026-12-31`) | gate format + higiene V4 + skema + mismatch bahasa |
-| `scripts/pack_repos_topo_128k.py` | ✅ **ADA** (tidak berubah) | dipakai untuk fase `64K`–`128K` |
+| `scripts/pack_repos_topo_128k.py` | ✅ **ADA** + **mode `--registry hacking`** (`2026-12-31`) | 8 repo -> `211.51M` token di `p3`-`p7`; lihat `HACKING_PLAN.md` §G.9 |
 | `scripts/fetch_hacking_offensive_security_2026.py` | ✅ **DIBUAT** (`2026-12-31`) | `93` sumber, `5` stage, `7` adapter, disk guard, resumable (§9.2) |
 | `scripts/curate_hacking_corpus.py` | ✅ **DIBUAT** (`2026-12-31`) | Bloom 64-bit + MinHash-LSH + V4 + holdout 13-gram + budget Tabel B (§9.3) |
 | `scripts/tokenize_hacking_corpus.py` | ✅ **DIBUAT** (`2026-12-31`) | BPE asli (`bpe_reference`, `vocab_10`) + rute `8` fase + shard uint16 (§9.4) |
@@ -338,19 +338,30 @@ python scripts/audit_hacking_formats.py --strict --max-errors 200
 
 ---
 
-## 10. Kaitan ke `HACKING_PLAN.md` v3
+## 10. Kaitan ke `HACKING_PLAN.md` v3.2
 
 Audit di dokumen ini adalah **§0 Diagnosis** pada `HACKING_PLAN.md` v3:
 
 | Temuan audit | Jawaban di plan v3 |
 | :--- | :--- |
-| `760.97M` / `5.36%` (gap `13.439B`) | Tabel A (`Core 5.56B` + `Adjacency 8.64B`) + Tabel D (supply ledger per sub-cabang = tepat `14.20B`) |
+| `760.97M` / `5.36%` (gap `13.439B`) | Tabel A (`Core 5.56B` + `Adjacency 8.64B`) + Tabel B (matriks 8×6 exact) |
 | `KO 1.44M` / `ID 0.37M` | Tabel C (ledger bahasa) + Fase 1 checklist (`KO 2.44B`, `ID 1.72B`) |
-| `0` dokumen `> 16K` | Tabel E (native long-doc + `pack_repos_topo_128k.py`, `2.59B` packed) |
+| `0` dokumen `> 16K` | Tabel E (native long-doc + `pack_repos_topo_128k.py`; **terukur `987.14M`** packed, §G.10, bukan lagi `2.59B`) |
 | `web 38.7%` vs `crypto 1.4%` | Tabel B (matriks 8×6 exact) + Fase 3 checklist |
 | `26` URL mati & `15` dataset HF fiktif | Tabel D v3 (semua `✅`/`🧪` terverifikasi) |
 
-**Status fetch:** konversi raw boleh dijalankan sekarang (§7), tetapi **pemenuhan `14.20B` belum tercapai** — perlu `13.439B` tambahan sesuai Tabel D.
+**Status fetch:** konversi raw boleh dijalankan sekarang (§7), tetapi **pemenuhan `14.20B` belum tercapai**.
+
+> ⚠️ **Koreksi `2026-12-31` (lihat `HACKING_PLAN.md` §G.8 dan §G.11).**
+> Angka `13.439B` di atas berasal dari **Tabel D**, yang disusun dari
+> `est_tokens` ketikan tangan. Audit mengukur angka itu **dilebih-lebihkan
+> `18x`-`41x`** di Stage 1/2/4, dan pasokan usable yang nyata hanya
+> **`8.125B`**. Jadi kekurangan sebenarnya bukan `13.439B` "supply ledger",
+> melainkan **`10.335B` pool usable** (`56,0%` dari pool wajib `18.460B`) — rinciannya
+> per bahasa ada di `HACKING_PLAN.md` **Tabel G §G.11.2**.
+> Target `14.20B` sendiri **tidak berubah**; yang berubah adalah isi rencana
+> fetch-nya: kekurangan harus datang dari perluasan Stage 5 + Stage 2
+> full-text, bukan dari Tabel D.
 
 
 ---
@@ -406,7 +417,8 @@ audit    --strict               66 file, 164 dok, 0 error, mismatch 0.00%
 
 Fase yang terisi dengan data nyata: `p0, p1, p2, p3, p4, p5, p7`
 (`p6` kosong karena dokumen forensik NIST `≤ 16K` token — sesuai rancangan,
-diisi `pack_repos_topo_128k.py`).
+diisi `pack_repos_topo_128k.py`). Hasil terukur 2026-12-31: `211.51M` token,
+`p4_long_64k` `0%` -> `64.35%`, `p2`/`p6` tetap `0`; lihat `HACKING_PLAN.md` §G.9.
 
 **`0.853` byte/token** terukur → proyeksi final `14.20B` = **`12.11 GB`**,
 lebih kecil dari asumsi v3 `13.8 GB` (`0.971` byte/token). Ruang disk final

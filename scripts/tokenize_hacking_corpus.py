@@ -81,12 +81,12 @@ def verify_phases() -> None:
     # satu sumber kebenaran tetap `conv.PHASE_BUDGETS`.
     total = sum(PHASE_BUDGET.values())
     assert total == conv.PHASE_BUDGET_TOTAL, total
-    assert PHASE_BUDGET["p0_base_4k"] == 3_891_000_000
+    assert PHASE_BUDGET["p0_base_4k"] == 9_200_000_000
     assert sum(PHASE_BUDGET[p] for p in ("p1_mid_8k", "p2_long_16k",
                                          "p3_long_32k", "p4_long_64k",
-                                         "p5_long_128k")) == 1_689_000_000
+                                         "p5_long_128k")) == 4_000_000_000
     assert (PHASE_BUDGET["p6_anneal_16k"]
-            + PHASE_BUDGET["p7_anneal_128k"]) == 426_000_000
+            + PHASE_BUDGET["p7_anneal_128k"]) == 1_000_000_000
 
 
 # ---------------------------------------------------------------------------

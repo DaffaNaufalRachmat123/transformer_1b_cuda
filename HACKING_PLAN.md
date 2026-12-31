@@ -1,15 +1,19 @@
-# HACKING PLAN v3.1 — Domain #13 `unknown` (`6` Bahasa, `8` Fase Context, `6.006B` Token)
+# HACKING PLAN v3.2 — Domain #13 `unknown` (`6` Bahasa, `8` Fase Context, `14.20B` Token)
 
-> **Status:** **v3.1** (`2026-12-31`) — target diturunkan `14.20B` → **`6.006B`** setelah audit `est_tokens`. Lihat **§G.8** untuk bukti, matriks baru, dan konsekuensinya.
+> **Status:** **v3.2** (`2026-12-31`) — target **`14.20B`** **dipertahankan**, sesuai `5D_PLAN.md:138`. Audit §G.8 membuktikan pasokan baru `8.125B`, tetapi yang berubah adalah **rencana fetch**, bukan target.
 > **Target Model:** 1.37B Parameter (Tier A) — `vocab_10` `98,304` token, `max_seq_len 131,072`
-> **Total Budget:** `6.006B` Token (`2.31%` dari `260.00B` — **Domain #13 `unknown_other`** di `5D_PLAN.md`)
+> **Total Budget:** `14.20B` Token (`5.46%` dari `260.00B` — **Domain #13 `unknown_other`** di `5D_PLAN.md`)
 > **Bahasa:** `EN`, `AR`, `KO`, `JA`, `ZH`, `ID` *(tidak ada bahasa ke-7)*
 > **Fase Context:** `4K` → `8K` → `16K` → `32K` → `64K` → `128K` → `16K Anneal` → `128K Anneal`
 > **Zero Distillation:** 100% tulisan manusia (2010–2026), `0%` LLM distilasi, `0%` mesin-terjemah
 
-> 📌 **Tabel A–E di bawah adalah v3 (`14.20B`) dan dipertahankan sebagai jejak
-> keputusan. Angka yang BERLAKU adalah Tabel A/B/C/E v3.1 di §G.8.3.**
-> Selisih `8.194B` harus dialihkan ke domain lain di `5D_PLAN.md`.
+> ⛔ **GATE PASOKAN — Domain #13 belum boleh masuk training.**
+> `epoch` = `14.20B ÷ 8.125B` = **`1.748×`** (syarat `≤ 0.80×`),
+> `pool/epoch` = **`0.572×`** (syarat `≥ 1.30×`). Pool wajib **`18.460B`**;
+> terukur **`8.125B`**; kekurangan **`10.335B`** (§G.11.3). Target **tidak**
+> diturunkan: §G.8.3 v3.1 yang menurunkan ke `6.006B` **dibatalkan** oleh
+> pemilik plan (`2026-12-31`). Angka v3.1 dipertahankan **hanya** sebagai
+> pembanding hasil ukur (§G.9, §G.10).
 
 ---
 
@@ -76,11 +80,12 @@ Breakdown sumber: `hf` `526.86M` (`69.2%`) · `github` `198.08M` (`26.0%`) · `k
 
 ### 1.1 Kebijakan Anti-Overfit (menggantikan angka v2)
 
-| Parameter | Nilai v3.1 | Cara hitung |
+| Parameter | Nilai v3.2 | Cara hitung |
 | :--- | ---: | :--- |
-| Budget | `6.006B` | pool terukur `7.812B` / `1.30` (lihat §G.8.3) |
-| **Pool unik terukur** | **`7.812B`** | jumlah `usable` seluruh registry setelah audit |
-| **Epoch** | **`0.769×`** | `6.006 ÷ 7.812` → **`≤ 0.8×`** ✅ (aman vs batas `4.0×` Muennighoff 2023) |
+| Budget | `14.20B` | `5D_PLAN.md:138` — target tetap, **bukan** diturunkan dari pasokan |
+| **Pool unik terukur** | **`8.125B`** | jumlah `usable` seluruh registry setelah audit (§G.8.2) |
+| **Epoch** | **`1.748×`** | `14.20 ÷ 8.125` → **`> 0.8×`** ⛔ **gate tertutup** (butuh pool `18.460B`) |
+| **Pool/epoch** | **`0.572×`** | syarat `≥ 1.30×` → kurang **`10.335B`** pasokan (§G.11.3) |
 | `D:\korpus_bahasa` | `≤ 3.5×` epoch / `≤ 0.10B` paparan | dihitung dari `22.56M` unik saat ini |
 | Bloom dedup | 64-bit (`m=2^34`, `k=4`), false-positive `≤ 1e-6` | 650k+ dok |
 | Holdout | `2,368` probe dekontaminasi | probe di-*hash* & diblokir dari pool |
@@ -370,19 +375,19 @@ python3 scripts/compress_hacking_corpus.py --tok data/hacking_tok --level 15 --v
 
 ### G.5 Realitas registry vs Tabel C (harus dibaca sebelum fetch penuh)
 
-> ⚠️ **DIGANTIKAN oleh §G.8 (`v3.1`, `2026-12-31`).** Angka `5.17B` di bawah
-> berasal dari `est_tokens` yang diketik tangan. Audit mengukur angka itu
-> **dilebih-lebihkan `18x`-`41x`** pada Stage 1/2/4, sehingga berlaku
-> pembalikan logika: masalahnya bukan registry kurang besar, melainkan
-> **target yang melampaui pasokan nyata**. Target Domain #13 sudah diturunkan
-> ke **`6.006B`**. Bagian ini dipertahankan hanya sebagai jejak keputusan.
+> ⚠️ **DIGANTIKAN oleh §G.8 / §G.11 (`v3.2`, `2026-12-31`).** Angka `5.17B` di
+> bawah berasal dari `est_tokens` yang diketik tangan. Audit mengukur angka itu
+> **dilebih-lebihkan `18x`-`41x`** pada Stage 1/2/4. Kesimpulannya bukan
+> "target diturunkan", melainkan **"pasokan yang belum ada"**: target `14.20B`
+> dipertahankan (§G.11.1), kekurangan `10.335B` dicatat terbuka (§G.11.3).
+> Bagian ini dipertahankan hanya sebagai jejak keputusan.
 
 `--plan` pada fetcher melaporkan jumlah **`est_tokens` registry**, dan angka itu
 **lebih kecil** dari pool Tabel C:
 
 | Sumber angka | Pool | Epoch bila target `14.20B` |
 | :--- | ---: | ---: |
-| Tabel C (`HACKING_PLAN.md`) | `18.47B` | `0.769x` |
+| Tabel C (`HACKING_PLAN.md`) | `18.47B` | `0.739x` |
 | **Registry yang bisa dijalankan sekarang** | **`5.17B`** | **`2.75x` (GAGAL anti-overfit)** |
 
 Artinya: **pipeline siap eksekusi, tetapi registry belum cukup untuk `14.20B`
@@ -438,7 +443,7 @@ menghasilkan `0` token karena nama kategori Indonesia tidak cocok.
 
 ---
 
-## G.8 AUDIT v3.1 — target `14.20B` → `6.006B` (`2026-12-31`)
+## G.8 AUDIT (`2026-12-31`) — `est_tokens` registry dibantah pengukuran, target tetap `14.20B`
 
 ### G.8.1 Kenapa audit ini ada
 
@@ -484,7 +489,7 @@ Estimasi API juga tidak bisa dipakai apa adanya: `api.github.com/repos.size`
 memuat riwayat git + biner, dengan galat terukur `0.40x`-`2.40x`
 (`ffuf 0.68x`, `Yara-Rules/rules 2.40x`, `angr 0.40x`).
 
-### G.8.3 Aturan baru: target diturunkan dari pasokan, bukan sebaliknya
+### G.8.3 Aturan v3.1 (dibatalkan) — target diturunkan dari pasokan
 
 ```
 plafon kolom (bahasa) = pool terukur bahasa / 1.30     # anti-overfit
@@ -494,74 +499,79 @@ fase                  = Tabel E diskalakan proporsional
 ```
 
 Aturan ini **dieksekusi skrip**, bukan diketik:
-`scripts/rebalance_hacking_budget.py` menghitung ulang seluruh anggaran dari
-pool terukur, menulis `data/hacking_budget_v31.json`, lalu mem-patch kelima
-skrip pipeline sekaligus. `--verify` gagal bila tabel di dokumen ini menyimpang
-dari JSON tersebut.
+`scripts/rebalance_hacking_budget.py` menghitung anggaran, menulis
+`data/hacking_budget_v31.json`, lalu mem-patch kelima skrip pipeline sekaligus
+(`TOKEN_BUDGET`, `SUBDOMAIN/LANG/PHASE_BUDGETS`, `TARGET_TOKENS`,
+`verify_phases`). `--verify` gagal bila tabel di dokumen ini menyimpang dari
+JSON tersebut.
 
-Hasil: `TOTAL = 6.006B`, `epoch = 6.006 / 7.812 = 0.769x` (`<= 0.8x` ✓),
-`pool/epoch = 1.301x` (syarat `>= 1.30x` ✓).
+Hasil saat aturan itu dipakai: `TOTAL = 6.006B`, `epoch = 0.739x`,
+`pool/epoch = 1.353x` — seluruh syarat anti-overfit lolos. Itulah basis angka
+di §G.9 dan §G.10.
 
-**Tabel C v3.1 — plafon per bahasa (pool `7.812B`, epoch `0.769x`, pool/epoch `1.301x`):**
+> ⚠️ **Aturan di atas DIBATALKAN pada `2026-12-31` (v3.2).** Menurunkan target
+> berarti mengubah `5D_PLAN.md`, dokumen induk yang mengalokasikan `14.20B`
+> untuk Domain #13. Pemilik plan memilih arah sebaliknya: **target tetap,
+> pasokan yang dikejar.**
 
-| Bahasa | Pool terukur | Target v3.1 |
-| :--- | ---: | ---: |
-| `EN` | `1.579B` | **`1,214`M** |
-| `AR` | `1.893B` | **`1,455`M** |
-| `KO` | `0.940B` | **`723`M** |
-| `JA` | `0.751B` | **`577`M** |
-| `ZH` | `1.615B` | **`1,242`M** |
-| `ID` | `1.034B` | **`795`M** |
-| **TOTAL** | **`7.812B`** | **`6,006`M** |
+Aturan yang berlaku (v3.2, dieksekusi `--demand`):
 
-**Tabel B v3.1 — matriks sub-cabang x bahasa (juta token):**
+```
+target        = 5D_PLAN.md:138                # 14.200M, tidak berubah
+pool wajib    = 1.30 x target per bahasa      # 18.460B
+kekurangan    = pool wajib - pool terukur     # 10.335B
+gate training = pool >= 18.460B               # BELUM terpenuhi
+```
 
-| Sub-Cabang | `EN` | `AR` | `KO` | `JA` | `ZH` | `ID` | **Total** |
-| :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| 1. Exploitation & Binary | `351` | `228` | `162` | `147` | `345` | `124` | **`1,357`** |
-| 2. Malware Dev & RE | `265` | `154` | `153` | `98` | `286` | `101` | **`1,057`** |
-| 3. Network & Wireless | `156` | `139` | `115` | `111` | `127` | `155` | **`803`** |
-| 4. Web Exploitation | `94` | `255` | `57` | `50` | `134` | `129` | **`719`** |
-| 5. Digital Forensics & IR | `150` | `175` | `71` | `64` | `100` | `74` | **`634`** |
-| 6. Social Eng & Phishing | `52` | `212` | `61` | `42` | `52` | `130` | **`549`** |
-| 7. Cryptanalysis | `65` | `229` | `43` | `36` | `85` | `49` | **`507`** |
-| 8. Botnet & C&C | `81` | `63` | `61` | `29` | `113` | `33` | **`380`** |
-| **TOTAL** | **`1,214`** | **`1,455`** | **`723`** | **`577`** | **`1,242`** | **`795`** | **`6,006`** |
-
-Angka di atas identik dengan `TOKEN_BUDGET` di `scripts/curate_hacking_corpus.py`
-(`verify_budget()` gagal bila menyimpang), `SUBDOMAIN_BUDGETS` /
-`LANG_BUDGETS` / `PHASE_BUDGETS` di `scripts/convert_hacking_raw_to_supported.py`,
-`TARGET_TOKENS` di fetcher dan kompresor.
-
-**Tabel E v3.1 — fase (`4K`-`128K`), Tabel E v3 diskalakan (~`x0.4230`):**
-
-| Fase | v3 | v3.1 |
-| :--- | ---: | ---: |
-| `p0 base_4k` | `9.200B` | `3.891B` |
-| `p1 mid_8k` | `1.290B` | `0.545B` |
-| `p2 long_16k` | `0.820B` | `0.346B` |
-| `p3 long_32k` | `0.680B` | `0.287B` |
-| `p4 long_64k` | `0.580B` | `0.245B` |
-| `p5 long_128k` | `0.630B` | `0.266B` |
-| `p6 anneal_16k` | `0.610B` | `0.258B` |
-| `p7 anneal_128k` | `0.390B` | `0.168B` |
+Tabel v3.1 (`6.006B`) sengaja **tidak** diulang di sini supaya tidak ada dua
+kebenaran yang beredar; tabel yang berlaku ada di **§G.11.2**. Angka v3.1
+masih muncul di §G.9.2, §G.10.3, dan §G.11.3 — di sana ia berfungsi sebagai
+**pembanding hasil ukur**, bukan sebagai target.
 
 ### G.8.4 Dua konsekuensi yang tidak boleh disembunyikan
 
-1. **`5D_PLAN.md` harus diperbarui.** Domain #13 turun `8.194B`; angka itu
-   dialihkan ke domain lain (kandidat termurah: `web_news`, `code_docs`, atau
-   menambah `cybersec_standards` yang sumbernya jauh lebih kaya). Selama
-   `5D_PLAN.md` masih menulis `14.20B`, dua dokumen ini **bertentangan**.
-2. **Fase `p2`-`p7` tetap tidak terpenuhi.** Audit panjang dokumen 2026-12-30:
-   `98.16%` dokumen `<= 4K`, `4K-8K` `1.82%`, `8K-16K` `0.17%`, `>16K`
-   **`0`**. Skala target baru tidak menolong: `p2`-`p7` butuh `1.565B` dan
-   sumber native panjang di registry hanya menghasilkan `~50M`. Satu-satunya
-   jalan adalah `pack_repos_topo_128k.py` (belum ada) yang menggabungkan repo
-   utuh menjadi jendela `128K` tanpa memotong fungsi.
+1. **`5D_PLAN.md` TIDAK diubah — `HACKING_PLAN.md` yang mengikuti.** Target
+   `14.20B` tetap. Yang harus ditanggung plan ini adalah konsekuensinya:
+   pool wajib `18.460B` vs terukur `8.125B` → **kekurangan `10.335B`**, dan
+   `epoch = 1.748×` sehingga **Domain #13 belum boleh masuk training** sampai
+   kekurangan itu ditutup (§G.11.3-§G.11.5). Rencana v3.1 yang mengalihkan
+   `8.194B` ke domain lain **dibatalkan**.
+2. **Fase `p2`-`p7` belum terpenuhi, tetapi tidak lagi `0`.** Lihat §G.9
+   (baseline) dan §G.10 (dipakai sekarang):
+   `pack_repos_topo_128k.py --registry hacking` sudah dijalankan pada `62` repo
+   ofensif/DFIR (`44.754` dokumen, `987.14M` token BPE) dan menaikkan `p2`-`p7`
+   dari `0%` ke **`62.19%`** pada basis v3.1 (`1.570B`) — pada basis v3.2
+   (`3.710B`) isinya **`26,31%`** (§G.11.3). `p2` **penuh** pada basis mana pun,
+   dan `0` dokumen dibuang. Pasokan repo tetap di bawah kebutuhan, jadi
+   kekurangannya **tidak bisa** ditutup dengan packing — packing hanya
+   memindahkan token yang sudah ada ke fase panjang, tidak menambah pasokan.
+
+#### G.8.4.1 Koreksi: `estimate_tokens` 19-87% terlalu rendah untuk kode
+
+`convert_hacking_raw_to_supported.estimate_tokens` memakai `rest / 4.0`
+(4 karakter per token). BPE asli (`bpe_reference.py`) pada kode sumber
+menghasilkan `2.31`-`3.31` byte/token, sehingga estimasi **lebih rendah**
+dibanding token nyata:
+
+| Repo | Estimasi heuristik | Token BPE nyata | Faktor |
+| :--- | ---: | ---: | ---: |
+| `SecLists` | `150.32M` | `312.20M` | `2.08x` |
+| `wireshark` | `89.63M` | `144.64M` | `1.61x` |
+| `ghidra` | `55.09M` | `81.80M` | `1.48x` |
+| `capstone` | `24.65M` | `53.28M` | `2.16x` |
+| `wazuh` | `29.19M` | `42.21M` | `1.45x` |
+| `rizin` | `15.35M` | `28.65M` | `1.87x` |
+| `radare2` | `14.22M` | `25.97M` | `1.83x` |
+| `volatility3` | `2.46M` | `2.93M` | `1.19x` |
+| **62 repo** | **`552.32M`** | **`982.15M`** | **`1.78x`** |
+
+Konsekuensi: pool inti berbasis kode **diremehkan**, bukan dilebih-lebihkan.
+Ini arah galat yang aman untuk anti-overfit, tetapi ukuran `.tok`/`.zst`
+harus memakai `982.15M`, bukan `552.32M`.
 
 ### G.8.5 Komposisi isi (bukan hanya volume)
 
-Dari `7.812B` pool terukur:
+Dari `8.125B` pool terukur:
 
 | Komposisi | Token | Porsi |
 | :--- | ---: | ---: |
@@ -606,6 +616,476 @@ python3 scripts/rebalance_hacking_budget.py --verify   # dokumen == JSON?
 `rebalance_hacking_budget.py` wajib dijalankan ulang bila ada sumber
 ditambah/dikoreksi; kalau tidak, angka di dokumen akan menyimpang dari kode
 (dan `--verify` akan menolaknya).
+
+---
+
+## G.9 Hasil packing topologis (2026-12-31, diukur)
+
+`pack_repos_topo_128k.py --registry hacking` sudah **ada dan sudah dijalankan
+pada `62` repo**. Ia mengkloning satu repo, menyusun file menurut dependensi
+nyata (`import`, `use`, `#include`, `mod`, `require`) dengan Kahn's algorithm —
+definisi inti lebih dulu, konsumen/tes belakangan — lalu mengeluarkan jendela
+`.jsonl` dengan skema yang sama seperti `curate_hacking_corpus.py` (`subcabang`,
+`lang`, `tokens`, `phase_bucket`, `text`). Mode lama (`code`, dipakai
+`build_phase_context_corpora_6lang.py`) tidak berubah.
+
+```bash
+python3 scripts/pack_repos_topo_128k.py --registry hacking --dry-run
+python3 scripts/pack_repos_topo_128k.py --registry hacking            # ~35 menit
+python3 scripts/pack_repos_topo_128k.py --registry hacking --tier e6  # 6 repo Tabel E
+python3 scripts/pack_repos_topo_128k.py --selftest                    # 8/8
+```
+
+### G.9.1 Keluaran nyata (62 repo, jendela tunggal `65.536`) — *baseline*
+
+> Angka di §G.9.1-G.9.2 adalah percobaan **jendela tunggal** yang membuat
+> `p2`/`p3`/`p6` kosong. Hasil yang dipakai sekarang ada di **§G.10**
+> (jadwal campuran). Bagian ini dipertahankan sebagai pembanding.
+
+
+`data/hacking_v3_fetch/repos_topo/repos_topo_128k.jsonl` — `2.2 GB`,
+**`16.792` dokumen**, **`982.15M` token BPE exact** (`bpe_reference.py`, bukan
+estimasi), `0` dokumen di atas `131.072` token. Total `est_tokens` terukur
+`552.32M`; faktor realisasi **`1.78x`**.
+
+Sepuluh repo terbesar:
+
+| Repo | Dok | Token BPE | `est_tokens` | Faktor | b/tok |
+| :--- | ---: | ---: | ---: | ---: | ---: |
+| `SecLists` | 5.134 | `312.20M` | `150.32M` | `2.08x` | 1.84 |
+| `wireshark` | 2.716 | `144.64M` | `89.63M` | `1.61x` | 2.75 |
+| `ghidra` | 1.520 | `81.80M` | `55.09M` | `1.48x` | 2.93 |
+| `capstone` | 863 | `53.28M` | `24.65M` | `2.16x` | 2.02 |
+| `wazuh` | 739 | `42.21M` | `29.19M` | `1.45x` | 3.16 |
+| `rizin` | 498 | `28.65M` | `15.35M` | `1.87x` | 2.31 |
+| `radare2` | 452 | `25.97M` | `14.22M` | `1.83x` | 2.35 |
+| `hashcat` | 303 | `23.80M` | `10.01M` | `2.38x` | — |
+| `atomic-red-team` | 505 | `22.31M` | `15.76M` | `1.42x` | 2.84 |
+| `john` | 311 | `22.08M` | `10.16M` | `2.17x` | — |
+| **62 repo** | **`16.792`** | **`982.15M`** | **`552.32M`** | **`1.78x`** | — |
+
+`frida` menghasilkan `0` dokumen (`8` file saja, tidak ada jendela `>= 16K`);
+`Neo23x0/sigma` sengaja dibuang karena duplikat `SigmaHQ/sigma`.
+
+### G.9.2 Efek pada fase panjang (baseline, jendela tunggal)
+
+Gate curate (`3.465` -> `16.038` dokumen, `0.528B` unit heuristik), lalu
+tokenisasi BPE penuh:
+
+| Fase | Anggaran | Terisi | Isi | Dokumen ditulis |
+| :--- | ---: | ---: | ---: | ---: |
+| `p2_long_16k` | `346M` | `310.154` | `0.09%` | — |
+| `p3_long_32k` | `287M` | `11.05M` | `3.85%` | — |
+| `p4_long_64k` | `245M` | `244.997M` | **`100.00%`** | — |
+| `p5_long_128k` | `266M` | `265.977M` | **`99.99%`** | — |
+| `p6_anneal_16k` | `258M` | `11.366` | **`0.00%`** | — |
+| `p7_anneal_128k` | `168M` | `167.990M` | **`99.99%`** | — |
+| **Total** | **`1.570B`** | **`690.33M`** | **`43.97%`** | `11.658` |
+
+`p2`-`p7` naik dari `0%` ke **`43,97%`**, dan tiga fase (`p4`, `p5`, `p7`)
+**penuh**. Kompresi Zstd-15: `1.851` shard, `1.38 GB` mentah -> `0.33 GB`
+(`ratio 0.2393`), sha1 round-trip **`1.851/1.851`** cocok, `byte/token 0.479`.
+Audit `--strict`: `16.038` dokumen, `0` error, mismatch bahasa `0.45%`.
+
+### G.9.3 Konsekuensi yang tidak boleh disembunyikan
+
+1. **`4.380` dokumen dibuang karena fase penuh** (`drop_phase_full`). Dokumen
+   `~64K` tidak bisa turun ke `p3` (`32K`) atau `p2` (`16K`), jadi setelah
+   `p4`/`p5`/`p7` penuh, sisanya dibuang — sekitar `290M` token kode.
+   **Selesai:** `0` dokumen dibuang setelah jadwal campuran (§G.10).
+2. **Distribusi jendela tidak cocok dengan anggaran fase.** Satu jendela target
+   `65.536` membuat `11.762` dari `16.792` dokumen jatuh di bucket `32K-64K`,
+   sehingga hanya `p4`/`p5`/`p7` (kapasitas `679M`) yang terisi. `p2`/`p3`/`p6`
+   (kapasitas `891M`) hampir kosong karena pasokan `8K`-`32K` hanya `463`
+   dokumen. **Selesai:** jadwal jendela campuran `16K`/`32K`/`64K`/`128K`
+   proporsional anggaran fase (§G.10) mengisi `p2` sampai `100%` dan `p2`-`p7`
+   ke `62,2%`.
+3. **`p6` mustahil penuh dari repo.** `p6` khusus `forensics` dan hanya menerima
+   dokumen `<= 16K`; total pasokan forensik `46.5M` (`est`) sehingga plafon
+   nyata `p6` sekitar `30%`, bukan `100%`.
+4. **Dua sistem satuan yang berbeda dan keduanya benar.** `est_tokens` dan
+   `curate` memakai heuristik `chars/4`; `pack` dan `tokenize` memakai BPE
+   nyata. Untuk kode/wordlist BPE nyata `1.78x` lebih banyak (`1.84`-`3.31`
+   byte/token vs `4.0` asumsi heuristik). Artinya `982.15M` token BPE sesuai
+   dengan `552.32M` unit heuristik — konsisten, tetapi `.tok`/`.zst` harus
+   dihitung dari angka BPE, bukan dari heuristik.
+5. **`SecLists` mengisi `78%` sel `exploitation x EN`** (`312.20M` dari plafon
+   `399M`) dengan daftar kata/payload. Ini bukan kebocoran anggaran (sel itu
+   memang kosong tanpa `SecLists`), tetapi komposisi isinya perlu diputuskan
+   (lihat §G.8.5).
+
+### G.9.4 Empat bug yang ditemukan saat menjalankan ini
+
+1. `pack_repos_topo_128k.py` memakai `CODE_EXTS` (subset) sementara
+   `estimate_hacking_source_yield.py --measure` memakai
+   `conv.ALL_CONVERTIBLE_EXTS`. Hasil pack jatuh ke `0.38x` dari angka terukur
+   dan selisihnya tidak bisa dijelaskan. Kini memakai aturan seleksi yang sama.
+2. File `> 150.000` karakter dipotong dan sisanya **dibuang**. Kini dipecah di
+   batas baris (`_split_large`).
+3. Pemotongan ke `<= 131.072` token memakai `6` iterasi `x0.97` dan masih
+   menyisakan `1` dokumen `> 128K`. Kini `40` iterasi `x0.985`; diverifikasi
+   maksimum `131.056`.
+4. `audit_hacking_formats.py` hanya memeriksa `<root>/data`. Keluaran curate
+   berbentuk `<root>/<sub>/<lang>.jsonl`, jadi audit memeriksa **0 dokumen**
+   dan tetap mencetak `VERDICT: PASS` — lolos palsu. Kini layout itu dikenali
+   (dan ada `--data-dir`), sehingga `16.038` dokumen benar-benar diperiksa.
+
+Tambahan pengaman: `fetch_hacking_offensive_security_2026.py` otomatis
+melewati repo yang sudah dikemas topologis (`--keep-topo-overlap` untuk
+mematikan). Tanpa ini, `62` repo akan masuk dua kali — sebagai dokumen pendek
+dan sebagai jendela panjang — dan dedup exact/MinHash tidak akan menangkapnya
+karena ukurannya berbeda, sehingga pool dobel hitung.
+
+---
+
+## G.10 Jadwal jendela campuran (diukur `2026-12-31`)
+
+> ℹ️ Bagian ini **murni hasil ukur**, tidak bergantung pada target. Angka
+> "anggaran" di dalamnya memakai basis **v3.1** (`1.570B`) karena itu basis yang
+> aktif saat pack dijalankan. Padanan basis **v3.2** (`3.710B`) ada di §G.11.3;
+> proporsi jadwalnya tidak berubah, karena porsi adalah **rasio**, bukan absolut.
+
+§G.9.3 butir 2 memberi diagnosis yang benar tetapi belum memperbaiki apa pun.
+Perbaikannya sederhana dan tidak menambah sumber data: **keluarkan dokumen
+dengan panjang yang memang diminta tiap fase**, bukan satu panjang seragam.
+
+`tokenize_hacking_corpus.route_phase` memilih fase dari panjang dokumen
+(`<= 16K -> p2/p6`, `<= 32K -> p3`, `<= 64K -> p4`, `> 64K -> p5/p7`), jadi
+mengisi `p2`/`p3`/`p6` hanya bisa dengan dokumen sepanjang itu.
+
+```bash
+python3 scripts/pack_repos_topo_128k.py --registry hacking                # default: campuran
+python3 scripts/pack_repos_topo_128k.py --registry hacking --schedule single  # reproduksi §G.9
+```
+
+### G.10.1 Kelas jendela dan porsinya
+
+Porsi tiap kelas = **jumlah anggaran fase yang dilayaninya ÷ panjang kelas**
+(satuan token, bukan jumlah dokumen), lalu dibulatkan ke siklus `100` dokumen
+dengan *largest remainder* dan dise-bar merata (Bresenham) supaya tidak
+`70` dokumen `w16k` berurutan.
+
+| Kelas | Panjang | `min`-`target`-`max` | Fase | Dok/siklus | Porsi token | Anggaran v3.1 | Anggaran v3.2 |
+| :--- | ---: | ---: | :--- | ---: | ---: | ---: | ---: |
+| `w16k` | `16K` | `8.193`-`13.654`-`16.384` | `p2` (non-forensics), `p6` (forensics) | `70` | `38,9%` | `604M` | `1.430M` |
+| `w32k` | `32K` | `16.385`-`27.307`-`32.768` | `p3` | `17` | `18,9%` | `287M` | `680M` |
+| `w64k` | `64K` | `32.769`-`54.614`-`65.536` | `p4` | `7` | `15,6%` | `245M` | `580M` |
+| `w128k` | `128K` | `65.537`-`109.227`-`131.072` | `p5`, `p7` (forensics/exploitation) | `6` | `26,7%` | `434M` | `1.020M` |
+
+`piece` = 1/6 jendela, `target` = 5/6 jendela. Dengan potongan sekecil itu
+jendela di bawah `min` tidak mungkin melompati `max`, sehingga dokumen tidak
+pernah gagal masuk kelasnya sendiri. Total anggaran yang dilayani `1.570B` (v3.1) atau `3.710B` (v3.2) — porsi tiap
+kelas sama di kedua basis.
+
+### G.10.2 Keluaran nyata (62 repo, jadwal campuran)
+
+`44.754` dokumen, **`987,14M` token BPE** (`1,79x` dari `552,32M` terukur),
+`5` pemotongan paksa (`0,01%`), `44.735` dokumen (`99,96%`) `>= 8K` token.
+Berkas `2,2 GB`.
+
+| Kelas | Dokumen | Token | Rentang | Fase |
+| :--- | ---: | ---: | ---: | :--- |
+| `w16k` | `31.266` | `378,22M` | `8.193`-`16.384` | `p2`/`p6` |
+| `w32k` | `7.618` | `185,85M` | `16.385`-`32.768` | `p3` |
+| `w64k` | `3.158` | `154,99M` | `32.769`-`65.536` | `p4` |
+| `w128k` | `2.712` | `268,08M` | `65.537`-`131.072` | `p5`/`p7` |
+| **Total** | **`44.754`** | **`987,14M`** | — | — |
+
+Distribusi bucket panjang: `8K-16K` `31.263`, `16K-32K` `7.611`,
+`32K-64K` `3.155`, `64K-128K` `2.706`, `< 8K` `19` (hanya ekor repo).
+
+### G.10.3 Efek pada fase panjang (basis v3.1; padanan v3.2 di §G.11.3)
+
+Curate `44.260` dokumen diterima (`0,548B` unit heuristik; `exact=0`,
+`near=107`, `lang=100`, `higiene=287`; retensi `98,9%`), lalu tokenisasi BPE
+penuh:
+
+| Fase | Anggaran | Sebelum (§G.9) | Sesudah | Isi |
+| :--- | ---: | ---: | ---: | ---: |
+| `p2_long_16k` | `346M` | `310.154` | **`345.999.726`** | **`100,00%`** |
+| `p3_long_32k` | `287M` | `11,05M` | **`188,11M`** | `65,54%` |
+| `p4_long_64k` | `245M` | `244,99M` | **`153,20M`** | `62,53%` |
+| `p5_long_128k` | `266M` | `265,98M` | **`142,97M`** | `53,75%` |
+| `p6_anneal_16k` | `258M` | `11.366` | **`24,81M`** | `9,62%` |
+| `p7_anneal_128k` | `168M` | `167,99M` | **`121,00M`** | `72,02%` |
+| **`p2`-`p7`** | **`1.570B`** | **`690,33M`** (`43,97%`) | **`976,09M`** | **`62,19%`** |
+
+`p2`-`p7` naik `43,97%` -> **`62,19%`**, `p2` **penuh**, dan **`0` dokumen
+dibuang** (dulu `4.380`). Total `.tok` `976.180.366` token.
+
+Kompresi Zstd-15: `25.086` shard, `1,95 GB` mentah -> `0,47 GB`
+(`ratio 0,2411`), sha1 round-trip **`25.086/25.086`** cocok,
+`byte/token 0,482` -> proyeksi `6,006B` = **`2,90 GB`**; pada target v3.2
+`14,20B` = **`6,84 GB`** (batas atas prosa `0,853` -> `12,11 GB`). Audit `--strict`:
+`44.260` dokumen, `0` error, `0` warning, mismatch bahasa `0,45%`.
+
+### G.10.4 Sisa kekurangan dan sebabnya
+
+Selisih `1.570B - 976,09M` = **`594M`** token **tidak bisa** ditutup dari repo:
+pasokan BPE seluruh `62` repo hanya `987,14M`, dan itu sudah terpakai
+seluruhnya. Artinya:
+
+1. **`p6` (`9,62%`) tetap terbatas struktur.** `p6` hanya menerima `forensics`
+   `<= 16K`; pasokan forensik `<= 16K` di repo nyata hanya `24,81M` dari
+   anggaran `258M`. Plafon nyatanya `~10%`, bukan `30%` seperti dugaan di
+   §G.9.3 butir 3. Penutupnya harus `forensics` non-repo (laporan IR, NIST
+   SP 800-86/61r3, blog DFIR) yang dipotong `<= 16K`.
+2. **`p5` (`53,75%`) dan `p4` (`62,53%`) dibatasi porsi jadwal, bukan pasokan.**
+   Porsinya memang `26,7%`/`15,6%` dari total; kalau porsinya dinaikkan, `p2`
+   yang sudah penuh akan tumpah. Jadi menaikkan `p4`/`p5` berarti menambah
+   pasokan repo, bukan mengubah jadwal.
+3. **Kekurangan `594M` itu pekerjaan Stage 2/4**, bukan packing: NIST SP
+   800-86/61r3/83r1, RFC, IACR ePrint, arXiv `cs.CR` full-text, dan blog vendor
+   (`securelist`, `talos`, `unit42`, `checkpoint`, `xz_aliyun_zh`). Packing
+   hanya memindahkan token yang sudah ada ke fase panjang — ia tidak menambah
+   pasokan, dan itu terbukti: `987,14M` masuk, `976,09M` keluar, `0` dibuang.
+
+### G.10.5 Tiga bug yang ditemukan saat mengimplementasikan jadwal ini
+
+1. **Batas potongan dibaca saat file dibaca, bukan saat potongan ditulis.**
+   `parts = _split_large(txt, lim["piece"])` dihitung sekali per file; kalau
+   kelas berganti di tengah file, potongan sepanjang `w128k` (`40K` karakter)
+   masuk ke jendela `w16k` dan terpaksa dipotong di `cap` — `774` dokumen
+   (`1,7%`) kehilangan ekor. Kini pemecahan terjadi di dalam `emit`, mengikuti
+   kelas yang sedang berjalan: pemotongan turun ke `5`.
+2. **Cabang "tidak muat" hanya diperiksa bila buffer sudah terisi.** Pada
+   buffer kosong, potongan `18,7K` token langsung masuk jendela `w16k`
+   (`cap 16.384`) tanpa pemeriksaan. Kini pemeriksaan `pt > max - buf_toks`
+   berlaku juga untuk buffer kosong.
+3. **Pemecahan tidak dijamin maju -> `RecursionError`.** `stop = min(len, limit)`
+   membuat `chunk[:stop] == chunk` untuk file satu-baris, sehingga rekursi
+   tak berujung dan pack mati di `nmap` (`RecursionError: maximum recursion
+   depth exceeded`, `989` lapis). Kini `stop` dipaksa `< len(chunk)` dengan
+   `stop = max(1, min(len(chunk) - 1, limit))`.
+
+Ketiganya hanya muncul pada data nyata: `SecLists` (wordlist satu-baris) dan
+`nmap` (file minified) tidak pernah terpakai di selftest sintetis, jadi
+`--selftest` 12/12 lulus sementara pack penuh gagal. Sekarang selftest menguji
+pula siklus, porsi token, dan pemetaan `min`/`target`/`max` ke fase.
+
+---
+
+## G.11 Target `14.20B` dipertahankan (v3.2, keputusan `2026-12-31`)
+
+### G.11.1 Keputusan dan alasannya
+
+Audit §G.8 tidak salah: `est_tokens` registry memang dilebih-lebihkan
+`18x`-`41x`, dan pasokan terukur hanya `8.125B`. Yang diperdebatkan adalah
+**arah koreksinya**.
+
+| Arah | Konsekuensi |
+| :--- | :--- |
+| Turunkan target ke `6.006B` (v3.1) | Dokumen konsisten hari ini, tetapi `5D_PLAN.md` harus diubah dan `8.194B` dialihkan ke domain lain |
+| **Pertahankan `14.20B` (v3.2, dipilih)** | `5D_PLAN.md` tidak diubah; `HACKING_PLAN.md` menanggung **kekurangan `10.335B`** dan menutupnya lewat fetch |
+
+`5D_PLAN.md` adalah dokumen induk; `HACKING_PLAN.md` adalah pelaksana salah satu
+domainnya. Karena itu angka induk yang menang, dan kekurangan pasokan dicatat
+sebagai **utang fetch**, bukan alasan menurunkan target.
+
+Perintah yang menghasilkan seluruh tabel di bawah (jalankan ulang setiap kali
+registry berubah, jangan diketik):
+
+```bash
+python3 scripts/rebalance_hacking_budget.py --demand            # hitung + patch skrip
+python3 scripts/rebalance_hacking_budget.py --demand --emit-md  # cetak tabel
+python3 scripts/rebalance_hacking_budget.py --verify            # cek dokumen ini
+```
+
+### G.11.2 Tabel yang berlaku (v3.2)
+
+Tabel ini **identik dengan Tabel A/B/C/E v3 di awal dokumen** — target tidak
+berubah, jadi bentuk alokasinya juga tidak berubah. Bedanya hanya satu: dulu
+tabel itu dianggap didukung pasokan `18.47B`; sekarang terbukti pasokannya
+`8.125B`, dan selisihnya dinyatakan terbuka di Tabel G.
+
+**Tabel C v3.2 — target per bahasa (pool `8.125B`, epoch `1.748x`, pool/epoch `0.572x`):**
+
+| Bahasa | Pool terukur | Target v3.2 |
+| :--- | ---: | ---: |
+| `EN` | `1.892B` | **`2,360`M** |
+| `AR` | `1.893B` | **`3,190`M** |
+| `KO` | `0.940B` | **`2,440`M** |
+| `JA` | `0.751B` | **`2,330`M** |
+| `ZH` | `1.615B` | **`2,160`M** |
+| `ID` | `1.034B` | **`1,720`M** |
+| **TOTAL** | **`8.125B`** | **`14,200`M** |
+
+**Tabel B v3.2 — matriks sub-cabang x bahasa (juta token):**
+
+| Sub-Cabang | `EN` | `AR` | `KO` | `JA` | `ZH` | `ID` | **Total** |
+| :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1. Exploitation & Binary | `680` | `500` | `550` | `600` | `600` | `270` | **`3,200`** |
+| 2. Malware Dev & RE | `520` | `340` | `520` | `400` | `500` | `220` | **`2,500`** |
+| 3. Network & Wireless | `290` | `290` | `370` | `420` | `210` | `320` | **`1,900`** |
+| 4. Web Exploitation | `190` | `570` | `200` | `210` | `240` | `290` | **`1,700`** |
+| 5. Digital Forensics & IR | `290` | `380` | `240` | `260` | `170` | `160` | **`1,500`** |
+| 6. Social Eng & Phishing | `100` | `460` | `200` | `170` | `90` | `280` | **`1,300`** |
+| 7. Cryptanalysis | `130` | `510` | `150` | `150` | `150` | `110` | **`1,200`** |
+| 8. Botnet & C&C | `160` | `140` | `210` | `120` | `200` | `70` | **`900`** |
+| **TOTAL** | **`2,360`** | **`3,190`** | **`2,440`** | **`2,330`** | **`2,160`** | **`1,720`** | **`14,200`** |
+
+**Tabel E v3.2 — fase (`4K`-`128K`):**
+
+| Fase | v3 | v3.2 |
+| :--- | ---: | ---: |
+| `p0 base_4k` | `9.200B` | `9.200B` |
+| `p1 mid_8k` | `1.290B` | `1.290B` |
+| `p2 long_16k` | `0.820B` | `0.820B` |
+| `p3 long_32k` | `0.680B` | `0.680B` |
+| `p4 long_64k` | `0.580B` | `0.580B` |
+| `p5 long_128k` | `0.630B` | `0.630B` |
+| `p6 anneal_16k` | `0.610B` | `0.610B` |
+| `p7 anneal_128k` | `0.390B` | `0.390B` |
+
+**Tabel G v3.2 — kekurangan pasokan per bahasa (target `14,200`M, headroom `1.30`):**
+
+| Bahasa | Target | Pool dibutuhkan | Pool terukur | Kekurangan | Lolos filter | Token mentah harus dipindai |
+| :--- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `EN` | `2,360`M | `3.068B` | `1.892B` | **`+1,176`M** | `0.400%` | `294B` |
+| `AR` | `3,190`M | `4.147B` | `1.893B` | **`+2,254`M** | `2.530%` | `89B` |
+| `KO` | `2,440`M | `3.172B` | `0.940B` | **`+2,232`M** | `2.267%` | `98B` |
+| `JA` | `2,330`M | `3.029B` | `0.751B` | **`+2,278`M** | `0.200%` | `1,139B` |
+| `ZH` | `2,160`M | `2.808B` | `1.615B` | **`+1,193`M** | `0.133%` | `897B` |
+| `ID` | `1,720`M | `2.236B` | `1.034B` | **`+1,202`M** | `1.533%` | `78B` |
+| **TOTAL** | **`14,200`M** | **`18.460B`** | **`8.125B`** | **`+10,335`M** | — | **`2.596T`** |
+
+### G.11.3 Dampak ke hasil terukur (`976.180.366` token, §G.10)
+
+Angka isi di §G.10.3 memakai basis v3.1 (`1.570B`). Dengan basis v3.2
+(`3.710B`) hasil yang **sama** terbaca seperti ini:
+
+| Fase | Target v3.2 | Terisi (§G.10) | Isi | Kurang |
+| :--- | ---: | ---: | ---: | ---: |
+| `p0_base_4k` | `9.200B` | `10.345` | `0,00%` | `9.199.989.655` |
+| `p1_mid_8k` | `1.290B` | `75.722` | `0,01%` | `1.289.924.278` |
+| `p2_long_16k` | `820M` | `345.999.726` | **`42,20%`** | `474.000.274` |
+| `p3_long_32k` | `680M` | `188.111.712` | `27,66%` | `491.888.288` |
+| `p4_long_64k` | `580M` | `153.203.703` | `26,41%` | `426.796.297` |
+| `p5_long_128k` | `630M` | `142.973.261` | `22,69%` | `487.026.739` |
+| `p6_anneal_16k` | `610M` | `24.808.620` | `4,07%` | `585.191.380` |
+| `p7_anneal_128k` | `390M` | `120.997.277` | `31,02%` | `269.002.723` |
+| **`p2`-`p7`** | **`3.710B`** | **`976.094.299`** | **`26,31%`** | **`2.733.905.701`** |
+| **TOTAL** | **`14.200B`** | **`976.180.366`** | **`6,87%`** | **`13.223.819.634`** |
+
+Yang **tidak** berubah oleh perpindahan basis: `p2` tetap fase dengan isi
+tertinggi, `p6` tetap terendah, dan `0` dokumen dibuang. Yang berubah hanya
+pembacanya — `62,19%` menjadi `26,31%` untuk himpunan fase yang sama.
+
+### G.11.4 Peta jalan penutupan `10.335B`
+
+Kekurangan terbesar ada di `AR` (`+2.254M`), `JA` (`+2.278M`), dan `KO`
+(`+2.232M`) — ironisnya tiga bahasa yang **paling mahal** dipindai, karena
+filter domainnya paling ketat (`JA 0.200%`, `ZH 0.133%`).
+
+Per stage, hari ini:
+
+| Stage | Isi terukur | Sifat pasokan |
+| :--- | ---: | :--- |
+| 1 crawl KO/ID + wiki | `0.025B` | orde megabyte, bukan miliar — crawl 10x lebih dalam pun tak sampai `0.3B` |
+| 2 RFC/NIST/arXiv/IACR | `0.057B` | `20` RFC + `3` PDF; arXiv `--max_results` belum penuh, IACR ePrint belum diambil |
+| 3 repo GitHub `62` | `0.987B` | **sudah habis**, `0` dokumen dibuang (§G.10) |
+| 4 blog vendor `21` | `0.049B` | dibatasi `max_pages`, bukan arsip penuh |
+| 5 HF + adjacency | `7.441B` | satu-satunya sumber berskala: `1.837B` token mentah dipindai, lolos `0,405%` |
+
+Konsekuensi aritmetiknya jelas: `10.335B` **tidak mungkin** datang dari Stage
+1/2/4 yang totalnya `0.131B`. Ia harus datang dari perluasan Stage 5 (sweep HF
+per bahasa) ditambah Stage 2 full-text. Dengan tingkat lolos filter terukur,
+itu berarti memindai **`2.596T`** token mentah — dan `~78%` di antaranya
+(`1.139B` untuk `JA` + `897B` untuk `ZH`) hanya untuk dua bahasa.
+
+Itu sebabnya v3.2 menyebut target `14.20B` sebagai **aspirasi multi-tahap**,
+bukan pekerjaan satu sprint. Sebelum sweep itu dijalankan, tidak ada gunanya
+memoles packing: `987,14M` sudah masuk dan `976,09M` sudah keluar, `0` dibuang.
+
+### G.11.5 Gate training (mengikat)
+
+Domain #13 **tidak boleh** masuk training selama salah satu belum terpenuhi:
+
+1. `pool_total >= 18.460B` (agar `epoch <= 0.80×`);
+2. per bahasa, `pool[lang] >= 1.30 × target[lang]` (kolom Tabel G);
+3. `rebalance_hacking_budget.py --demand --verify` melaporkan `feasible`.
+
+Selama gate tertutup, hasil §G.10 (`976.180.366` token, `25.086` shard,
+`0,47 GB`, sha1 `25.086/25.086`) tetap disimpan sebagai **pilot terverifikasi** —
+tidak dibuang, tetapi tidak boleh menjadi satu-satunya sumber Domain #13.
+
+Bila setelah sweep penuh gate tetap tidak tercapai, opsi menurunkan target
+kembali ke meja pemilik plan — dengan Tabel G sebagai bukti, bukan dengan
+`est_tokens` seperti v3.
+
+---
+
+## G.12 Stage 2 full-text — dijalankan dan diukur (`2026-12-31`)
+
+§G.11.4 menyebut Stage 1/2/4 hanya menyumbang `0,131B`, tetapi itu **estimasi**.
+Bagian ini menggantinya dengan hasil ukur: apa yang benar-benar bisa diambil,
+berapa token BPE nyata, dan fase mana yang bergerak.
+
+### G.12.1 Hasil per sumber
+
+| Sumber | Status | Dok | BPE | Fase yang terisi |
+| :--- | :--- | ---: | ---: | :--- |
+| `rfc_security` (20 RFC) | ✅ berhasil | `19` | `1.027.498` | `p1`, `p3`, `p4`, `p5` |
+| `nist_sp` (800-86 / 61r3 / 83r1) | ✅ berhasil | `3` | `174.749` | `p3`, `p4`, `p7` |
+| `arxiv_forensics` (pilot `0,4M`) | ✅ berhasil | `22` | `523.363` | **`p6`**, `p3`, `p4` |
+| `iacr_eprint` | ❌ **Cloudflare `403`** | `5` | `~5K` | hanya halaman *listing*, bukan paper |
+| `jstage_security_ja` | ❌ tidak merespons | `1` | `~6K` | hanya beranda |
+| **TOTAL terukur** | | **`53`** | **`1.630.710`** | |
+
+`iacr_eprint` dan `jstage_security_ja` **tidak bisa** dipakai sebagai full-text:
+PDF IACR dijaga Cloudflare (`HTTP 403`, halaman "Just a moment…"), J-STAGE
+mengembalikan koneksi kosong. Keduanya tetap dicatat sebagai sumber *abstract-only*
+(Tier-2), bukan sumber token.
+
+### G.12.2 Fase yang bergerak (basis `14,20B`)
+
+| Fase | Sebelum | Setelah Stage 2 | Isi |
+| :--- | ---: | ---: | ---: |
+| `p3_long_32k` | `188.111.712` | `188.538.774` | `27,73%` |
+| `p4_long_64k` | `153.203.703` | `153.938.404` | `26,54%` |
+| `p5_long_128k` | `142.973.261` | `143.256.806` | `22,74%` |
+| `p6_anneal_16k` | `24.808.620` | `24.869.645` | `4,08%` |
+| `p7_anneal_128k` | `120.997.277` | `121.101.577` | `31,05%` |
+
+### G.12.3 Kesimpulan yang mengikat: Stage 2 **tidak** menutup `10,335B`
+
+`1.630.710` token adalah **`0,011%`** dari target `14,20B`. Bahkan bila arXiv
+diambil penuh, plafonnya tetap kecil:
+
+| Sumber | Plafon realistis | Alasan |
+| :--- | ---: | :--- |
+| RFC | `~1,0M` | hanya `~8.700` RFC, sebagian besar pendek; yang relevan `~200` |
+| NIST SP | `~0,17M` | `3` dokumen yang relevan |
+| arXiv `cs.CR` + DFIR | `~44M` + `~18M` | `max_results` × panjang paper; itu batas API, bukan batas niat |
+| **Total Stage 2** | **`~63M`** | **`0,44%`** dari `14,20B` |
+
+Jadi angka `2.596T` token mentah di Tabel G **tidak** bisa digantikan Stage 2.
+Kekurangan `10,335B` hanya bisa datang dari **perluasan Stage 5** (sweep HF
+per bahasa, laju lolos filter `0,133%`-`2,530%`). Stage 2 tetap dijalankan karena
+ia satu-satunya sumber yang menyentuh `p4`/`p6`/`p7` dengan dokumen **native
+panjang** — tetapi kontribusinya orde megabyte, bukan miliar.
+
+### G.12.4 Batas struktural `p6` (temuan baru)
+
+`p6_anneal_16k` hanya menerima dokumen `<= 16.384` token dengan
+`subdomain == forensics`. Itu irisan yang sangat sempit: paper arXiv forensik
+`~10K`-`14K` token lolos, tetapi NIST (104K) dan RFC (60K-116K) tidak.
+
+Dari `22` dokumen `arxiv_forensics` pilot, hanya **`5`** (`23%`) jatuh ke `p6`.
+Dengan plafon `~6.000` paper DFIR di arXiv, `p6` realistis berhenti di
+**`~17M`** token — yaitu **`2,8%`** dari anggaran `610M`. `p6` **tidak bisa**
+dipenuhi pada target `14,20B` dari sumber full-text mana pun yang tersedia.
+
+### G.12.5 Dua bug yang ditemukan dan diperbaiki
+
+| Bug | Gejala | Perbaikan |
+| :--- | :--- | :--- |
+| `--force` menulis ulang ke file yang sama | `nist_sp` jadi `4` dok untuk `3` PDF (duplikat `800-86`) | `Sink._seed_seen()` memuat hash dari `<root>/<sub>/<lang>.jsonl` yang sudah ada |
+| `got = sink.tokens` memakai total **global** | sumber ke-2 dst. langsung terpotong: `nist_sp` cuma dapat `1` dari `3` PDF saat dijalankan setelah `rfc_security` | `Sink.base_tokens` diset di `run()`; semua adapter memakai `sink.tokens - sink.base_tokens` |
+
+Bug kedua menjelaskan kenapa `nist_sp` tampak "cap `0M`": `187.371` sudah terlampaui
+oleh `815K` milik `rfc_security` sebelum NIST mulai. Setelah perbaikan, batas
+berlaku **per sumber**, bukan per proses.
 
 ---
 
@@ -664,7 +1144,7 @@ Tokens: 5,400
 
 ---
 
-## CHECKLIST IMPLEMENTASI v3.1
+## CHECKLIST IMPLEMENTASI v3.2
 
 **Fase 0 — Fondasi (blocker)**
 - [x] Buat `scripts/fetch_hacking_offensive_security_2026.py` — `--selftest` **7/7** adapter
@@ -674,27 +1154,36 @@ Tokens: 5,400
 - [x] Buat `scripts/audit_hacking_formats.py --strict` (gate ekstensi + V4)
 - [x] Perluas ekstensi `convert_hacking_raw_to_supported.py` (lihat `HACKING_PLAN_FETCH.md` §8)
 - [x] Audit `est_tokens` → `scripts/audit_registry_estimates.py` (**5/5** selftest) — §G.8
-- [x] Ukur repo GitHub nyata → `estimate_hacking_source_yield.py --measure` (30 repo, `0.239B`)
+- [x] Ukur repo GitHub nyata → `estimate_hacking_source_yield.py --measure` (62 repo, `0.552B` terukur)
 - [x] Ukur laju filter crawl → `measure_hacking_adjacency_yield.py` (**6/6**, 3 shard)
 - [x] Ukur hasil sitemap → `estimate_crawl_yield.py` (**5/5**)
-- [x] Turunkan target `14.20B` → **`6.006B`** dan selaraskan 5 skrip (§G.8.3)
+- [x] **Pertahankan target `14.20B`** (batal turun ke `6.006B`) — `--demand` di `rebalance_hacking_budget.py` (**17/17** selftest), `--verify` selaras (§G.11.1)
+- [x] Nyatakan **kekurangan pasokan `10.335B`** secara eksplisit + gate training (§G.11.3, §G.11.5)
 
-**Fase 1 — `KO` + `ID` (target v3.1: `KO 0.723B` / `ID 0.795B`)**
+**Fase 1 — `KO` + `ID` (target v3.2: `KO 2.440M` / `ID 1.720M`)**
 - [ ] Fetch `KO`: boannews, dailysecu, boho.or.kr, ASEC AhnLab, KISA/KRCERT, ITWorld, Byline, ESTsecurity, tech.kakao/D2/Toss (tier-2)
 - [ ] Fetch `ID`: BSSN, CISSReC, Xynexis, detik/antaranews tekno, repo thesis PT, ID Wikipedia
-- [ ] Audit: `KO` dan `ID` mencapai plafon kolom v3.1 (gate skrip `≥25%` Hangul / stopword ID)
+- [ ] Audit: `KO` dan `ID` mencapai plafon kolom v3.2 (gate skrip `≥25%` Hangul / stopword ID)
+- [ ] **Kekurangan `KO +2.232M` / `ID +1.202M`** — butuh `98B` / `78B` token mentah dipindai (Tabel G)
 
-**Fase 2 — Long-context (`p2`–`p7` v3.1 = `1.565B`)**
-- [ ] Fetch NIST SP 800-86/61r3/83r1 + RFC set + IACR ePrint + arXiv `cs.CR` full-text
-- [ ] **Buat + jalankan `pack_repos_topo_128k.py`** untuk 6 repo besar (`sliver`, `volatility3`, `ghidra`, `nuclei`, `radare2`, `wazuh`) — tanpa ini `p2`–`p7` tetap `0` (§G.8.4)
+**Fase 2 — Long-context (`p2`–`p7` v3.2 = `3.710B`)**
+- [x] Fetch NIST SP 800-86/61r3/83r1 + RFC set — **terukur `1.202.247` BPE / `22` dok** (§G.12.1)
+- [x] Fetch `arxiv_forensics` (sumber baru, `subdomain=forensics`) — **satu-satunya yang mengisi `p6`**, `5/22` dok jatuh ke `p6` (§G.12.4)
+- [ ] Fetch arXiv `cs.CR` (`arxiv_cscr`, `44M` est) — belum dijalankan
+- [ ] ❌ IACR ePrint full-text — **PDF diblok Cloudflare `403`**; hanya *abstract-only* (§G.12.1)
+- [ ] ❌ J-STAGE full-text — tidak merespons; hanya beranda (§G.12.1)
+- [x] **Buat + jalankan `pack_repos_topo_128k.py --registry hacking`** — 62 repo, `44.754` dokumen, `987.14M` token BPE, `p2`-`p7` `0%` → `26,31%` basis v3.2 (`62,19%` basis v3.1), `p2` penuh, `0` dokumen dibuang (§G.10, §G.11.3)
+- [x] **Jadwal jendela campuran** `16K`/`32K`/`64K`/`128K` proporsional anggaran fase (`--schedule proportional`, default) — `p2` `0,09%` → `100%`, pemotongan paksa `2.859` → `5` (§G.10)
+- [ ] **Tutup sisa `2.734B` token `p2`-`p7` dari sumber non-repo** — NIST/RFC/arXiv/blog vendor; `p6` `4,07%` dan `p5` `22,69%` tidak bisa dinaikkan dengan packing (§G.10.4, §G.11.4)
 
-**Fase 3 — Seimbangkan sub-cabang (Tabel B v3.1)**
-- [ ] Kejar `crypto` (`505M`) dan `botnet` (`379M`) — dua baris dengan pasokan paling tipis
-- [ ] Rebalance `web` (plafon `716M`) dan pindahkan `AR` dari `web` ke `social`/`crypto`/`forensics`
+**Fase 3 — Seimbangkan sub-cabang (Tabel B v3.2)**
+- [ ] Kejar `crypto` (`1.200M`) dan `botnet` (`900M`) — dua baris dengan pasokan paling tipis
+- [ ] Rebalance `web` (`1.700M`) dan pindahkan `AR` dari `web` ke `social`/`crypto`/`forensics`
 
-**Fase 4 — Bahasa akademik (plafon v3.1: `EN 1.203B`, `JA 0.577B`, `ZH 1.232B`, `AR 1.455B`)**
+**Fase 4 — Bahasa akademik (target v3.2: `EN 2.360M`, `JA 2.330M`, `ZH 2.160M`, `AR 3.190M`)**
 - [ ] Qiita/Zenn/はてな (JA), 安全客/先知/看雪/腾讯/奇安信 (ZH)
 - [ ] `AR` tier-2: ar.wikipedia + OWASP-AR + thesis OA + long-tail residual
+- [ ] **`JA`/`ZH` adalah pos terberat**: kekurangan `+2.278M`/`+1.193M` butuh `1.139B`/`897B` token mentah dipindai (Tabel G)
 
 **Fase 5 — Kurasi & verifikasi**
 - [ ] Bloom 64-bit dedup, V4 7-layer, per-doc language gate
@@ -703,12 +1192,13 @@ Tokens: 5,400
 - [ ] **Putuskan komposisi `core : adjacency`** — sekarang `4.7% : 95.3%` (§G.8.5)
 
 **Fase 6 — Packing & training**
+- [ ] **GATE:** jangan mulai training sebelum `pool >= 18.460B` (§G.11.5)
 - [ ] Tokenize `bpe_v10.bin`, pack `4K → 8K → 16K → 32K → 64K → 128K → 16K → 128K`
-- [ ] 3-Stage Domain Shifting v3.1: `p0 3.891B` / `p1–p5 1.689B` / `p6–p7 0.426B`
-- [ ] Zstd-15, blok `1M` token, target `≤ 5.123 GB` (terukur `0.853` byte/token)
+- [ ] 3-Stage Domain Shifting v3.2: `p0 9.200B` / `p1–p5 4.000B` / `p6–p7 1.000B`
+- [ ] Zstd-15, blok `1M` token, target `≤ 12.11 GB` (prosa `0.853`; kode/wordlist `0.482` byte/token → `6,84 GB` pada `14,20B`, lihat §G.10.3)
 - [ ] Evaluasi transfer `30` arah + laporan `95% CI`
 
 ---
 
-**Total:** `6.006B` token (`2.31%` dari `260B`) · **Pool terukur:** `7.812B` (`0.769×` epoch) · **Pool/epoch:** `1.301×` ✅ · **Disk:** `≈ 5.123 GB` terukur (Zstd-15, `0.853` byte/token)
-**Status:** v3.1 (`2026-12-31`) — target diturunkan & diselaraskan; sisa keputusan pemilik plan ada di §G.8.4 (alokasi `8.194B` ke domain lain) dan §G.8.5 (komposisi `core : adjacency`).
+**Total:** `14.20B` token (`5.46%` dari `260B`) · **Pool terukur:** `8.125B` (`1.748×` epoch ⛔) · **Pool/epoch:** `0.572×` ⛔ · **Kekurangan:** `10.335B` (§G.11.3) · **Disk:** `6,84`-`12,11 GB` (Zstd-15)
+**Status:** v3.2 (`2026-12-31`) — target `14.20B` dipertahankan sesuai `5D_PLAN.md`; Domain #13 **belum boleh training** sampai pool `>= 18.460B`. Sisa keputusan pemilik plan ada di §G.8.5 (komposisi `core : adjacency`) dan §G.11.4 (prioritas sweep bahasa).

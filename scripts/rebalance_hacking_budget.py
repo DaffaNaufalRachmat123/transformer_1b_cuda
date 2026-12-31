@@ -1,24 +1,39 @@
 #!/usr/bin/env python3
 r"""
-rebalance_hacking_budget.py — turunkan anggaran Domain #13 v3.1 dari pool terukur.
+rebalance_hacking_budget.py — anggaran Domain #13, dua mode.
 
 Latar
 -----
 `HACKING_PLAN.md` v3 menetapkan `14.20B` token dari `5D_PLAN.md`, lalu registry
 diisi `est_tokens` yang diketik tangan. Audit `2026-12-31`
 (`scripts/audit_registry_estimates.py`) mengukur bahwa angka itu
-**dilebih-lebihkan `18x`-`41x`** di Stage 1/2/4. Karena itu anggaran v3.1
-**diturunkan dari pasokan**, bukan sebaliknya — dan setiap kali sumber
-berubah (mis. sitemap terukur, repo diukur ulang), anggaran harus
-diturunkan ulang secara deterministik oleh skrip ini, bukan diketik.
+**dilebih-lebihkan `18x`-`41x`** di Stage 1/2/4, dan pasokan nyata hanya
+`8.125B`.
 
-Aturan (dipilih pemilik plan, §G.8.3)
-------------------------------------
+Dua mode (v3.2)
+---------------
 ```
-plafon kolom (bahasa) = pool terukur bahasa / 1.30      # anti-overfit
-plafon baris (sub)    = Tabel A v3 diskalakan ke total
-sel                   = iterative proportional fitting
-fase                  = Tabel E v3 diskalakan proporsional
+--demand      TARGET DULU (dipakai sekarang, sesuai 5D_PLAN.md)
+              kolom = Tabel C v3 / 5D_PLAN.md:138 (EN 2.36B ... ID 1.72B)
+              baris = Tabel A v3, fase = Tabel E v3
+              -> total 14.200M, lalu laporkan KEKURANGAN pasokan per bahasa
+
+(default)     PASOKAN DULU (v3.1, dipertahankan sebagai alternatif)
+              plafon kolom = pool terukur / 1.30
+              -> total 6.250M hari ini
+```
+
+Pemilik plan memilih `--demand`: target `14.20B` dari `5D_PLAN.md` tetap
+resmi, dan selisih pasokan dicatat sebagai pekerjaan fetch, bukan alasan
+menurunkan target. Konsekuensinya `epoch` saat ini `1.748x` — Domain #13
+**dilarang masuk training** sampai `pool >= 1.30 x target` (§G.11.5).
+
+Aturan
+------
+```
+mode --demand : kolom = 5D_PLAN  | baris = Tabel A v3 | fase = Tabel E v3
+mode default  : kolom = pool/1.30 | baris = Tabel A diskalakan | fase = Tabel E
+sel           = iterative proportional fitting (margin eksak)
 ```
 
 Yang dihasilkan
@@ -31,13 +46,16 @@ Yang dihasilkan
    `assert` di `convert_hacking_raw_to_supported.py`.
 4. Patch `TARGET_TOKENS` di fetcher dan kompresor, plus `verify_phases()`
    tiga-grup di tokenizer.
-5. `--emit-md` mencetak Tabel A/B/C/E v3.1 siap tempel ke `HACKING_PLAN.md`.
+5. `--emit-md` mencetak Tabel A/B/C/E v3.2 + **Tabel G (kekurangan pasokan)**
+   siap tempel ke `HACKING_PLAN.md`.
 
 Pemakaian
 ---------
-    python3 scripts/rebalance_hacking_budget.py                 # hitung + patch
-    python3 scripts/rebalance_hacking_budget.py --dry-run       # hitung saja
-    python3 scripts/rebalance_hacking_budget.py --emit-md       # cetak markdown
+    python3 scripts/rebalance_hacking_budget.py --demand          # 14.20B + Tabel G
+    python3 scripts/rebalance_hacking_budget.py --demand --dry-run
+    python3 scripts/rebalance_hacking_budget.py --demand --emit-md
+    python3 scripts/rebalance_hacking_budget.py --dry-run         # mode pasokan (v3.1)
+    python3 scripts/rebalance_hacking_budget.py --verify
     python3 scripts/rebalance_hacking_budget.py --selftest
 """
 
@@ -84,6 +102,16 @@ SHAPE_B = {
     "botnet":       dict(en=160, ar=140, ko=210, ja=120, zh=200, id=70),
 }
 POOL_HEADROOM = 1.30
+# Tabel C v3 = alokasi Domain #13 `unknown` di `5D_PLAN.md:138` (juta token).
+# Jumlahnya tepat 14.200M, sama dengan Tabel A v3 dan Tabel E v3 — jadi mode
+# `--demand` memulihkan tabel v3 apa adanya, tanpa menebak.
+DEMAND_C = {"en": 2360, "ar": 3190, "ko": 2440, "ja": 2330, "zh": 2160, "id": 1720}
+# Tingkat lolos filter domain (STRONG_KW) yang TERUKUR, untuk menghitung berapa
+# token mentah yang harus dipindai demi menutup kekurangan pasokan.
+# Sumber: §G.8 audit, pengukuran HPLT/fineweb-2 (lihat HACKING_PLAN.md §G.11.3).
+SCAN_RATE = {"en": 0.00400, "ar": 0.02530, "ko": 0.02267,
+             "ja": 0.00200, "zh": 0.00133, "id": 0.01533}
+TAG = "v3.2"
 JSON_PATH = SCRIPT_DIR.parent / "data" / "hacking_budget_v31.json"
 
 
@@ -134,11 +162,25 @@ def ipf(shape: dict, row: dict, col: dict) -> dict:
     return I
 
 
-def build() -> dict:
+def build(target_m: int | None = None, demand: bool = False) -> dict:
     pool = measure_pool()
-    # plafon kolom: pool / 1.30, dibulatkan ke bawah ke juta
-    col = {l: int(pool[l] / POOL_HEADROOM // 1_000_000) for l in LANGS}
-    total = sum(col.values())
+    if demand:
+        # Target dulu (5D_PLAN.md). Kolom = Tabel C v3, diskalakan ke target.
+        base = sum(DEMAND_C.values())
+        total = target_m or base
+        col = {l: int(DEMAND_C[l] * total / base) for l in LANGS}
+        col[max(col, key=col.get)] += total - sum(col.values())
+    else:
+        # Pasokan dulu: plafon kolom = pool / 1.30, bulat ke bawah ke juta.
+        col = {l: int(pool[l] / POOL_HEADROOM // 1_000_000) for l in LANGS}
+        total = sum(col.values())
+        if target_m:
+            # Target dipatok (angka yang sudah disetujui), kolom tetap mengikuti
+            # bentuk pool terukur. Dipakai bila pasokan bertambah tetapi target
+            # tidak ingin diubah: margin anti-overfit justru jadi lebih longgar.
+            scaled = {l: int(col[l] * target_m / total) for l in LANGS}
+            scaled[max(scaled, key=scaled.get)] += target_m - sum(scaled.values())
+            col, total = scaled, target_m
     # baris: Tabel A diskalakan, sisa ke baris terbesar
     row = {s: int(SHAPE_A[s] * total / sum(SHAPE_A.values())) for s in SUBS}
     row[max(row, key=row.get)] += total - sum(row.values())
@@ -147,6 +189,11 @@ def build() -> dict:
     ph[-1] += total - sum(ph)
     assert sum(ph) == total
     I = ipf(SHAPE_B, row, col)
+
+    # Kekurangan pasokan: berapa pool yang dibutuhkan agar `epoch <= 1/1.30`.
+    req = {l: col[l] * POOL_HEADROOM for l in LANGS}
+    gap = {l: req[l] - pool[l] / 1_000_000 for l in LANGS}
+    scan = {l: (max(0.0, gap[l]) / SCAN_RATE[l]) for l in LANGS}
     return {
         "total_m": total, "col": col, "row": row, "phase": ph,
         "matrix": I,
@@ -154,6 +201,14 @@ def build() -> dict:
         "pool_total": round(sum(pool.values())),
         "epoch": round(total * 1_000_000 / sum(pool.values()), 4),
         "pool_over_epoch": round(sum(pool.values()) / (total * 1_000_000), 4),
+        "demand_mode": demand,
+        "required_pool": {l: round(req[l]) for l in LANGS},
+        "required_pool_total": round(sum(req.values())),
+        "supply_gap": {l: round(gap[l]) for l in LANGS},
+        "supply_gap_total": round(sum(gap.values())),
+        "scan_raw": {l: round(scan[l]) for l in LANGS},
+        "scan_raw_total": round(sum(scan.values())),
+        "feasible": all(g <= 0 for g in gap.values()),
     }
 
 
@@ -307,15 +362,15 @@ def apply(B: dict) -> list[str]:
 def emit_md(B: dict) -> str:
     I, col, row, ph, total = (B["matrix"], B["col"], B["row"],
                               B["phase"], B["total_m"])
-    out = [f"**Tabel C v3.1 — plafon per bahasa (pool `{B['pool_total']/1e9:.3f}B`, "
+    out = [f"**Tabel C {TAG} — target per bahasa (pool `{B['pool_total']/1e9:.3f}B`, "
            f"epoch `{B['epoch']:.3f}x`, pool/epoch `{B['pool_over_epoch']:.3f}x`):**",
-           "", "| Bahasa | Pool terukur | Target v3.1 |", "| :--- | ---: | ---: |"]
+           "", "| Bahasa | Pool terukur | Target v3.2 |", "| :--- | ---: | ---: |"]
     for l in LANGS:
         out.append(f"| `{LANG_NAME[l]}` | `{B['pool'][l]/1e9:.3f}B` | "
                    f"**`{col[l]:,}`M** |")
     out += [f"| **TOTAL** | **`{B['pool_total']/1e9:.3f}B`** | "
             f"**`{total:,}`M** |", "",
-            "**Tabel B v3.1 — matriks sub-cabang x bahasa (juta token):**", "",
+            f"**Tabel B {TAG} — matriks sub-cabang x bahasa (juta token):**", "",
             "| Sub-Cabang | " + " | ".join(f"`{LANG_NAME[l]}`" for l in LANGS)
             + " | **Total** |",
             "| :--- | " + " | ".join("---:" for _ in LANGS) + " | ---: |"]
@@ -325,12 +380,33 @@ def emit_md(B: dict) -> str:
                    + f" | **`{sum(I[s].values()):,}`** |")
     out.append("| **TOTAL** | " + " | ".join(f"**`{col[l]:,}`**" for l in LANGS)
                + f" | **`{total:,}`** |")
-    out += ["", "**Tabel E v3.1 — fase (`4K`-`128K`):**", "",
-            "| Fase | v3.1 |", "| :--- | ---: |"]
-    for name, v in zip(("p0 base_4k", "p1 mid_8k", "p2 long_16k", "p3 long_32k",
-                        "p4 long_64k", "p5 long_128k", "p6 anneal_16k",
-                        "p7 anneal_128k"), ph):
-        out.append(f"| `{name}` | `{v/1000:.3f}B` |")
+    out += ["", f"**Tabel E {TAG} — fase (`4K`-`128K`):**", "",
+            "| Fase | v3 | v3.2 |", "| :--- | ---: | ---: |"]
+    v3 = [int(v * 14_200 / sum(SHAPE_E)) for v in SHAPE_E]
+    v3[-1] += 14_200 - sum(v3)
+    for name, a, b in zip(("p0 base_4k", "p1 mid_8k", "p2 long_16k", "p3 long_32k",
+                           "p4 long_64k", "p5 long_128k", "p6 anneal_16k",
+                           "p7 anneal_128k"), v3, ph):
+        out.append(f"| `{name}` | `{a/1000:.3f}B` | `{b/1000:.3f}B` |")
+
+    # Tabel G — kekurangan pasokan (hanya bermakna di mode `--demand`).
+    out += ["", f"**Tabel G {TAG} — kekurangan pasokan per bahasa "
+            f"(target `{total:,}`M, headroom `{POOL_HEADROOM:.2f}`):**", "",
+            "| Bahasa | Target | Pool dibutuhkan | Pool terukur | "
+            "Kekurangan | Lolos filter | Token mentah harus dipindai |",
+            "| :--- | ---: | ---: | ---: | ---: | ---: | ---: |"]
+    for l in LANGS:
+        out.append(f"| `{LANG_NAME[l]}` | `{col[l]:,}`M | "
+                   f"`{B['required_pool'][l]/1000:,.3f}B` | "
+                   f"`{B['pool'][l]/1e9:.3f}B` | "
+                   f"**`{B['supply_gap'][l]:+,}`M** | "
+                   f"`{SCAN_RATE[l]*100:.3f}%` | "
+                   f"`{B['scan_raw'][l]/1000:,.0f}B` |")
+    out.append(f"| **TOTAL** | **`{total:,}`M** | "
+               f"**`{B['required_pool_total']/1000:,.3f}B`** | "
+               f"**`{B['pool_total']/1e9:.3f}B`** | "
+               f"**`{B['supply_gap_total']:+,}`M** | — | "
+               f"**`{B['scan_raw_total']/1e6:.3f}T`** |")
     return "\n".join(out)
 
 
@@ -360,12 +436,25 @@ def verify_plan_md(B: dict) -> int:
         chk(re.search(pat, md) is not None, f"Tabel B baris {s}")
         chk(f"**`{B['row'][s]:,}`**" in md, f"Tabel A baris {s}")
 
-    # Tabel E: perbandingan v3 vs v3.1
+    # Tabel E: perbandingan v3 vs v3.2
     names = ["p0 base_4k", "p1 mid_8k", "p2 long_16k", "p3 long_32k",
              "p4 long_64k", "p5 long_128k", "p6 anneal_16k", "p7 anneal_128k"]
     for n, v in zip(names, B["phase"]):
         chk(re.search(rf"\| `{re.escape(n)}` \| `[\d.]+B` \| `{v/1000:.3f}B` \|", md)
             is not None, f"Tabel E {n} = {v/1000:.3f}B")
+
+    # Tabel G: kekurangan pasokan per bahasa
+    for l in LANGS:
+        chk(f"**`{B['supply_gap'][l]:+,}`M**" in md,
+            f"Tabel G gap {l} = {B['supply_gap'][l]:+,}M")
+        chk(f"`{B['scan_raw'][l]/1000:,.0f}B`" in md,
+            f"Tabel G scan {l} = {B['scan_raw'][l]/1000:,.0f}B")
+    chk(f"**`{B['supply_gap_total']:+,}`M**" in md,
+        f"Tabel G gap total = {B['supply_gap_total']:+,}M")
+    chk(f"**`{B['scan_raw_total']/1e6:.3f}T`**" in md,
+        f"Tabel G scan total = {B['scan_raw_total']/1e6:.3f}T")
+    chk(f"**`{B['required_pool_total']/1000:,.3f}B`**" in md,
+        f"pool dibutuhkan = {B['required_pool_total']/1000:,.3f}B")
 
     # header & ringkasan
     chk(f"`{B['total_m']/1000:.3f}B`" in md, f"total {B['total_m']/1000:.3f}B")
@@ -375,6 +464,9 @@ def verify_plan_md(B: dict) -> int:
     chk(f"`{B['pool_over_epoch']:.3f}×`" in md,
         f"pool/epoch {B['pool_over_epoch']:.3f}x")
     print(f"\n{'HACKING_PLAN.md SELARAS dengan ' + str(JSON_PATH.name) if not bad else f'{bad} angka menyimpang'}")
+    print(f"status pasokan: epoch {B['epoch']:.3f}x "
+          f"({'CUKUP' if B['feasible'] else 'BELUM MEMENUHI'} syarat <= 0.800x; "
+          f"kurang {B['supply_gap_total']:,}M token pasokan)")
     return 0 if not bad else 1
 
 
@@ -410,6 +502,32 @@ def selftest() -> int:
     chk(abs(sum(SHAPE_A.values()) - 14_200) == 0, "Tabel A v3 berjumlah 14.200M")
     chk(sum(SHAPE_E) == 14_200, "Tabel E v3 berjumlah 14.200M")
     chk(POOL_HEADROOM == 1.30, "headroom 1.30")
+
+    # --- v3.2: mode --demand harus memulihkan tabel v3 apa adanya -----------
+    chk(sum(DEMAND_C.values()) == 14_200, "Tabel C (5D_PLAN:138) berjumlah 14.200M")
+    chk({l: sum(SHAPE_B[s][l] for s in SUBS) for l in LANGS} == DEMAND_C,
+        "kolom Tabel B v3 == alokasi 5D_PLAN (tabel v3 bisa dipulihkan)")
+    chk({s: sum(SHAPE_B[s].values()) for s in SUBS} == SHAPE_A,
+        "baris Tabel B v3 == Tabel A v3")
+
+    # --- v3.2: aritmetika kekurangan pasokan -------------------------------
+    fake_pool = {l: 1_000_000_000.0 for l in LANGS}
+    saved_mp = globals()["measure_pool"]
+    globals()["measure_pool"] = lambda: dict(fake_pool)
+    try:
+        D = build(demand=True)
+    finally:
+        globals()["measure_pool"] = saved_mp
+    chk(D["total_m"] == 14_200, "mode demand -> total 14.200M")
+    chk(D["col"] == DEMAND_C, "mode demand -> kolom = 5D_PLAN")
+    chk(D["matrix"] == {s: dict(SHAPE_B[s]) for s in SUBS},
+        "mode demand -> matriks = Tabel B v3 (tanpa pergeseran IPF)")
+    chk(all(D["required_pool"][l] == round(D["col"][l] * 1.30) for l in LANGS),
+        "required_pool = 1.30 x target")
+    chk(all(D["supply_gap"][l] == D["required_pool"][l] - 1_000 for l in LANGS),
+        "gap = required - pool")
+    chk(not D["feasible"], "pool 1B -> belum feasible")
+    chk(all(D["scan_raw"][l] > 0 for l in LANGS), "scan_raw terisi saat gap > 0")
     print(f"\n{ok}/{total} selftest lulus")
     return 0 if ok == total else 1
 
@@ -418,6 +536,13 @@ def main() -> int:
     ap = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--dry-run", action="store_true")
+    ap.add_argument("--target-m", type=int, default=None,
+                    help="patok total target (juta token). Default: turunan "
+                         "pool/1.30. Dipakai untuk mempertahankan angka yang "
+                         "sudah disetujui saat pasokan bertambah.")
+    ap.add_argument("--demand", action="store_true",
+                    help="mode v3.2: target dulu (5D_PLAN.md:138, 14.200M), "
+                         "lalu laporkan kekurangan pasokan per bahasa (Tabel G)")
     ap.add_argument("--emit-md", action="store_true")
     ap.add_argument("--selftest", action="store_true")
     ap.add_argument("--verify", action="store_true",
@@ -433,12 +558,19 @@ def main() -> int:
             return 1
         return verify_plan_md(json.loads(JSON_PATH.read_text(encoding="utf-8")))
 
-    B = build()
+    B = build(args.target_m, demand=args.demand)
+    print(f"mode         : {'demand (target dulu)' if args.demand else 'pasokan (/1.30)'}")
     print(f"pool terukur : {B['pool_total']/1e9:.4f}B "
           f"({', '.join(f'{l}={B['pool'][l]/1e9:.2f}' for l in LANGS)})")
-    print(f"target v3.1  : {B['total_m']:,}M")
-    print(f"epoch        : {B['epoch']:.4f}x  (syarat <= 0.80)")
+    print(f"target {TAG}  : {B['total_m']:,}M")
+    print(f"epoch        : {B['epoch']:.4f}x  (syarat <= 0.80)"
+          f"{'' if B['epoch'] <= 0.80 else '  <-- BELUM MEMENUHI'}")
     print(f"pool/epoch   : {B['pool_over_epoch']:.4f}x  (syarat >= 1.30)")
+    print(f"kurang       : {B['supply_gap_total']:+,}M token pasokan "
+          f"(butuh pool {B['required_pool_total']/1000:,.3f}B, "
+          f"ada {B['pool_total']/1e9:.3f}B)")
+    print(f"pindai       : {B['scan_raw_total']/1e6:.3f}T token mentah "
+          f"(pada tingkat lolos filter terukur)")
     print()
     print(emit_md(B))
 

@@ -51,7 +51,7 @@ if str(SCRIPT_DIR) not in sys.path:
 
 TOKEN_BYTES = 2          # uint16
 TOK_ID = 0               # <|endoftext|>
-TARGET_TOKENS = 6_006_000_000
+TARGET_TOKENS = 14_200_000_000
 SHARD_TOKENS = 1_000_000
 
 try:
@@ -235,7 +235,7 @@ def compress_tree(tok: Path, level: int, verify: bool, force: bool) -> dict:
         "zst_gb": round(total_zst / 1e9, 3),
         "compression_ratio": round(ratio, 4),
         "byte_per_token_zst": round(bpt, 4),
-        "projected_gb_at_14_2B": round(TARGET_TOKENS * bpt / 1e9, 2),
+        "projected_gb_at_target": round(TARGET_TOKENS * bpt / 1e9, 2),
         "per_phase": {
             ph: {
                 "shards": c["shards"],
@@ -256,8 +256,9 @@ def compress_tree(tok: Path, level: int, verify: bool, force: bool) -> dict:
     print(f"token      : {total_tokens:,}")
     print(f"raw        : {report['raw_gb']:.2f} GB")
     print(f"zst        : {report['zst_gb']:.2f} GB (rasio {ratio:.4f})")
-    print(f"byte/token : {bpt:.3f}  -> proyeksi 14.2B = "
-          f"{report['projected_gb_at_14_2B']:.2f} GB")
+    print(f"byte/token : {bpt:.3f}  -> proyeksi "
+          f"{TARGET_TOKENS/1e9:.3f}B = "
+          f"{report['projected_gb_at_target']:.2f} GB")
     print(f"laporan    : {tok/'compress_report.json'}")
     print("=" * 78)
     return report

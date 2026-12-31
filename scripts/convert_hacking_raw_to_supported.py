@@ -69,25 +69,25 @@ SUBDOMAINS = (
 # `5_989_000_000 / 14_200_000_000 = 0.42176`, dibulatkan ke juta dan dijaga
 # agar jumlahnya tetap sama dengan `PHASE_BUDGET_TOTAL`.
 SUBDOMAIN_BUDGETS = {
-    "exploitation": 1_357_000_000,
-    "malware": 1_057_000_000,
-    "network": 803_000_000,
-    "web": 719_000_000,
-    "forensics": 634_000_000,
-    "social": 549_000_000,
-    "crypto": 507_000_000,
-    "botnet": 380_000_000,
+    "exploitation": 3_200_000_000,
+    "malware": 2_500_000_000,
+    "network": 1_900_000_000,
+    "web": 1_700_000_000,
+    "forensics": 1_500_000_000,
+    "social": 1_300_000_000,
+    "crypto": 1_200_000_000,
+    "botnet": 900_000_000,
 }
 
 # `HACKING_PLAN.md` v3.1 Tabel C language budgets (tokens).
 # Plafon per bahasa = pool terukur per bahasa / 1.30 (aturan anti-overfit).
 LANG_BUDGETS = {
-    "en": 1_214_000_000,
-    "ar": 1_455_000_000,
-    "ko": 723_000_000,
-    "ja": 577_000_000,
-    "zh": 1_242_000_000,
-    "id": 795_000_000,
+    "en": 2_360_000_000,
+    "ar": 3_190_000_000,
+    "ko": 2_440_000_000,
+    "ja": 2_330_000_000,
+    "zh": 2_160_000_000,
+    "id": 1_720_000_000,
 }
 
 # HACKING_PLAN.md Tabel C phase budgets (tokens)
@@ -97,17 +97,17 @@ LANG_BUDGETS = {
 # `HACKING_PLAN.md` §G.8.4): tanpa `pack_repos_topo_128k.py`, `p2`-`p7`
 # tidak akan terisi dari sumber yang ada.
 PHASE_BUDGETS = [
-    ("p0_base_4k", 4_096, 3_891_000_000, ("social", "web", "network", "botnet")),
-    ("p1_mid_8k", 8_192, 545_000_000, ("exploitation", "crypto")),
-    ("p2_long_16k", 16_384, 346_000_000, ("malware", "botnet")),
-    ("p3_long_32k", 32_768, 287_000_000, ("exploitation", "malware")),
-    ("p4_long_64k", 65_536, 245_000_000, ("botnet", "malware")),
-    ("p5_long_128k", 131_072, 266_000_000, ("malware", "exploitation")),
-    ("p6_anneal_16k", 16_384, 258_000_000, ("forensics",)),
-    ("p7_anneal_128k", 131_072, 168_000_000, ("forensics", "exploitation")),
+    ("p0_base_4k", 4_096, 9_200_000_000, ("social", "web", "network", "botnet")),
+    ("p1_mid_8k", 8_192, 1_290_000_000, ("exploitation", "crypto")),
+    ("p2_long_16k", 16_384, 820_000_000, ("malware", "botnet")),
+    ("p3_long_32k", 32_768, 680_000_000, ("exploitation", "malware")),
+    ("p4_long_64k", 65_536, 580_000_000, ("botnet", "malware")),
+    ("p5_long_128k", 131_072, 630_000_000, ("malware", "exploitation")),
+    ("p6_anneal_16k", 16_384, 610_000_000, ("forensics",)),
+    ("p7_anneal_128k", 131_072, 390_000_000, ("forensics", "exploitation")),
 ]
 PHASE_BUDGET_TOTAL = sum(b for _, _, b, _ in PHASE_BUDGETS)
-assert PHASE_BUDGET_TOTAL == 6_006_000_000, PHASE_BUDGET_TOTAL
+assert PHASE_BUDGET_TOTAL == 14_200_000_000, PHASE_BUDGET_TOTAL
 assert sum(SUBDOMAIN_BUDGETS.values()) == PHASE_BUDGET_TOTAL
 assert sum(LANG_BUDGETS.values()) == PHASE_BUDGET_TOTAL
 

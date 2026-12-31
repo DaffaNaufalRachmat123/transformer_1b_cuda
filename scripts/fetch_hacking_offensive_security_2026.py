@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 r"""
 fetch_hacking_offensive_security_2026.py — Fetcher Domain #13 `unknown`
-(`5.99B` sejak v3.1; semula `14.20B`, lihat `HACKING_PLAN.md` §G.8).
+(`14.20B`, target v3.2 — lihat `HACKING_PLAN.md` §G.11).
 
 Implementasi **streaming** dari source registry `HACKING_PLAN.md` v3 Tabel D.
 Zero distillation, zero machine translation: hanya sumber tulisan manusia
@@ -14,6 +14,7 @@ Pemakaian
     python3 scripts/fetch_hacking_offensive_security_2026.py --selftest
     python3 scripts/fetch_hacking_offensive_security_2026.py --stage 1
     python3 scripts/fetch_hacking_offensive_security_2026.py --stage 1 --langs ko,id
+    python3 scripts/fetch_hacking_offensive_security_2026.py --stage 2 --sources rfc_security,nist_sp
     python3 scripts/fetch_hacking_offensive_security_2026.py --stage all --max-disk-gb 18
 
 Model sumber
@@ -68,7 +69,7 @@ USER_AGENT = "transformer-1b-cuda-offensive-sec-fetch/3.0 (open-research corpus)
 # (`scripts/audit_registry_estimates.py`). Angka ini harus sama dengan
 # `curate_hacking_corpus.TARGET_TOTAL_M` dan `convert_hacking_raw_to_supported.
 # PHASE_BUDGET_TOTAL`.
-TARGET_TOKENS = 6_006_000_000
+TARGET_TOKENS = 14_200_000_000
 
 LANGS = ("en", "ar", "ko", "ja", "zh", "id")
 SUBDOMAINS = (
@@ -200,6 +201,19 @@ STAGE2 = [
           "https://nvlpubs.nist.gov/nistpubs/SpecialPublications/NIST.SP.800-61r3.pdf",
           "https://nvlpubs.nist.gov/nistpubs/SpecialPublications/NIST.SP.800-83r1.pdf"]},
       "NIST SP 800-86 / 61r3 / 83r1"),
+    # DFIR full-text. Dinamai terpisah dari `arxiv_cscr` karena `subdomain`
+    # ditentukan per-sumber, bukan per-dokumen: tanpa sumber ini paper forensik
+    # tetap masuk `p2` (karena `exploitation`), sehingga `p6` tidak pernah terisi.
+    # Paper ~9K-16K token otomatis dirutekan ke `p6_anneal_16k`.
+    S("arxiv_forensics", 2, "arxiv", "forensics", "en", 1, 18_000_000,
+      "arXiv-per-paper", "https://export.arxiv.org",
+      {"max_results": 1200, "with_pdf": True,
+       "queries": ["all:malware AND all:forensics",
+                   "all:forensics AND all:artifacts",
+                   "all:forensics AND all:windows",
+                   "all:ransomware AND all:detection",
+                   "all:forensics AND all:linux"]},
+      "arXiv DFIR: memory/disk forensics, artefak, ransomware triage"),
     S("arxiv_cscr", 2, "arxiv", "exploitation", "en", 1, 44_208_500,
       "arXiv-per-paper", "https://export.arxiv.org",
       {"catalogs": ["cs.CR", "cs.NI", "cs.SE"], "max_results": 3500,
@@ -291,6 +305,70 @@ STAGE3 = [
       "https://github.com/baderj/domain_generation_algorithms"),
     S("Mirai-Source-Code", 3, "github", "botnet", "en", 1, 107_360, "GPL-2.0",
       "https://github.com/jgamblin/Mirai-Source-Code"),
+    S("SecLists", 3, "github", "exploitation", "en", 1, 150_318_413, "MIT",
+      "https://github.com/danielmiessler/SecLists"),
+    S("ghidra", 3, "github", "malware", "en", 1, 55_093_531, "Apache-2.0",
+      "https://github.com/NationalSecurityAgency/ghidra"),
+    S("capstone", 3, "github", "malware", "en", 1, 24_647_378, "BSD-3-Clause",
+      "https://github.com/capstone-engine/capstone"),
+    S("atomic-red-team", 3, "github", "exploitation", "en", 1, 15_761_154, "MIT",
+      "https://github.com/redcanaryco/atomic-red-team"),
+    S("nuclei-templates", 3, "github", "web", "en", 1, 11_920_598, "MIT",
+      "https://github.com/projectdiscovery/nuclei-templates"),
+    S("john", 3, "github", "crypto", "en", 1, 10_163_775, "GPL-2.0",
+      "https://github.com/openwall/john"),
+    S("angr", 3, "github", "malware", "en", 1, 6_462_714, "BSD-2-Clause",
+      "https://github.com/angr/angr"),
+    S("hacktricks", 3, "github", "web", "en", 1, 4_839_659, "unverified",
+      "https://github.com/carlospolop/hacktricks"),
+    S("zaproxy", 3, "github", "web", "en", 1, 4_353_637, "Apache-2.0",
+      "https://github.com/zaproxy/zaproxy"),
+    S("sleuthkit", 3, "github", "forensics", "en", 1, 3_927_504, "CPL-1.0",
+      "https://github.com/sleuthkit/sleuthkit"),
+    S("pwndbg", 3, "github", "exploitation", "en", 1, 3_589_856, "MIT",
+      "https://github.com/pwndbg/pwndbg"),
+    S("write-ups-2017", 3, "github", "exploitation", "en", 1, 2_515_037, "unverified",
+      "https://github.com/ctfs/write-ups-2017"),
+    S("write-ups-2016", 3, "github", "exploitation", "en", 1, 2_479_236, "unverified",
+      "https://github.com/ctfs/write-ups-2016"),
+    S("sigma", 3, "github", "forensics", "en", 1, 2_145_802, "DRL-1.1",
+      "https://github.com/SigmaHQ/sigma"),
+    S("libewf", 3, "github", "forensics", "en", 1, 2_079_394, "LGPL-3.0",
+      "https://github.com/libyal/libewf"),
+    S("write-ups-2015", 3, "github", "exploitation", "en", 1, 2_047_944, "unverified",
+      "https://github.com/ctfs/write-ups-2015"),
+    S("write-ups-2014", 3, "github", "exploitation", "en", 1, 1_983_306, "unverified",
+      "https://github.com/ctfs/write-ups-2014"),
+    S("rules", 3, "github", "malware", "en", 1, 1_612_274, "GPL-2.0",
+      "https://github.com/Yara-Rules/rules"),
+    S("mitmproxy", 3, "github", "network", "en", 1, 1_489_864, "MIT",
+      "https://github.com/mitmproxy/mitmproxy"),
+    S("commix", 3, "github", "web", "en", 1, 1_364_489, "GPL-3.0",
+      "https://github.com/commixproject/commix"),
+    S("CTF-All-In-One", 3, "github", "exploitation", "en", 1, 853_089, "CC-BY-SA-4.0",
+      "https://github.com/firmianay/CTF-All-In-One"),
+    S("CheatSheetSeries", 3, "github", "web", "en", 1, 829_030, "CC-BY-SA-4.0",
+      "https://github.com/OWASP/CheatSheetSeries"),
+    S("aircrack-ng", 3, "github", "network", "en", 1, 754_749, "GPL-2.0",
+      "https://github.com/aircrack-ng/aircrack-ng"),
+    S("thc-hydra", 3, "github", "crypto", "en", 1, 581_581, "AGPL-3.0",
+      "https://github.com/vanhauser-thc/thc-hydra"),
+    S("masscan", 3, "github", "network", "en", 1, 533_853, "AGPL-3.0",
+      "https://github.com/robertdavidgraham/masscan"),
+    S("gef", 3, "github", "exploitation", "en", 1, 339_381, "MIT",
+      "https://github.com/hugsy/gef"),
+    S("flare-floss", 3, "github", "malware", "en", 1, 281_214, "Apache-2.0",
+      "https://github.com/mandiant/flare-floss"),
+    S("ffuf", 3, "github", "web", "en", 1, 120_414, "Apache-2.0",
+      "https://github.com/ffuf/ffuf"),
+    S("evilginx2", 3, "github", "social", "en", 1, 61_116, "BSD-3-Clause",
+      "https://github.com/kgretzky/evilginx2"),
+    S("hollows-hunter", 3, "github", "malware", "en", 1, 57_551, "BSD-2-Clause",
+      "https://github.com/hasherezade/hollows_hunter"),
+    S("MBE", 3, "github", "exploitation", "en", 1, 34_078, "BSD-2-Clause",
+      "https://github.com/RPISEC/MBE"),
+    S("frida", 3, "github", "malware", "en", 1, 8_245, "wxWindows-3.1",
+      "https://github.com/frida/frida"),
 ]
 
 # Stage 4 — blog vendor, riset, media 6 bahasa
@@ -392,6 +470,64 @@ STAGE5 = [
     S("hf_hplt2_id", 5, "hf", "network", "id", 2, 63_382_000_000, "CC0",
       "HPLT/HPLT2.0_cleaned",
       {"text_fields": ("text",), "config": "ind_Latn"}),
+    S("hf_filter_ko", 5, "hf_filter", "forensics", "ko", 2, 200000000, "CC0",
+      "HPLT/HPLT2.0_cleaned",
+      {"config": "kor_Hang", "drop_pii": True, "page_size": 100,
+       "keywords": ["악성코드",
+                       "해킹",
+                       "랜섬웨어",
+                       "침해사고",
+                       "익스플로잇",
+                       "사이버 공격",
+                       "제로데이",
+                       "포렌식",
+                       "취약점"]},
+      "HPLT-2 KO via datasets-server /filter (tanpa unduh korpus)"),
+    S("hf_filter_id", 5, "hf_filter", "network", "id", 2, 200000000, "CC0",
+      "HPLT/HPLT2.0_cleaned",
+      {"config": "ind_Latn", "drop_pii": True, "page_size": 100,
+       "keywords": ["peretasan",
+                       "serangan siber",
+                       "celah keamanan",
+                       "ransomware",
+                       "forensik",
+                       "kebocoran data",
+                       "phishing"]},
+      "HPLT-2 ID via /filter"),
+    S("hf_filter_ja", 5, "hf_filter", "exploitation", "ja", 2, 300000000, "CC0",
+      "HPLT/HPLT2.0_cleaned",
+      {"config": "jpn_Jpan", "drop_pii": True, "page_size": 100,
+       "keywords": ["マルウェア",
+                       "不正アクセス",
+                       "ランサムウェア",
+                       "サイバー攻撃",
+                       "ゼロデイ",
+                       "フォレンジック",
+                       "標的型攻撃",
+                       "脆弱性"]},
+      "HPLT-2 JA via /filter"),
+    S("hf_filter_zh", 5, "hf_filter", "exploitation", "zh", 2, 300000000, "CC0",
+      "HPLT/HPLT2.0_cleaned",
+      {"config": "zho_Hans", "drop_pii": True, "page_size": 100,
+       "keywords": ["恶意软件",
+                       "勒索软件",
+                       "网络攻击",
+                       "数据泄露",
+                       "渗透测试",
+                       "零日漏洞",
+                       "入侵检测",
+                       "取证"]},
+      "HPLT-2 ZH via /filter"),
+    S("hf_filter_ar", 5, "hf_filter", "social", "ar", 2, 200000000, "CC0",
+      "HPLT/HPLT2.0_cleaned",
+      {"config": "ara_Arab", "drop_pii": True, "page_size": 100,
+       "keywords": ["اختراق",
+                       "برمجيات خبيثة",
+                       "تصيد",
+                       "هجوم سيبراني",
+                       "فدية",
+                       "تسريب بيانات"]},
+      "HPLT-2 AR via /filter"),
     S("hf_hplt2_ja", 5, "hf", "exploitation", "ja", 2, 372_037_000_000, "CC0",
       "HPLT/HPLT2.0_cleaned",
       {"text_fields": ("text",), "config": "jpn_Jpan"}),
@@ -627,9 +763,37 @@ class Sink:
         self.handles: dict[Path, object] = {}
         self.docs = 0
         self.tokens = 0
+        # Token pada awal sumber yang sedang diproses. Adapter WAJIB memakai
+        # `tokens - base_tokens` saat membandingkan dengan `cap_tokens`; memakai
+        # `sink.tokens` langsung membuat sumber ke-2 dan seterusnya terpotong
+        # karena totalnya sudah kumulatif sejak sumber pertama.
+        self.base_tokens = 0
         self.written_since_check = 0
         self.per_lang: dict[str, int] = {l: 0 for l in LANGS}
         self.per_sub: dict[str, int] = {s: 0 for s in SUBDOMAINS}
+        self._seed_seen()
+
+    def _seed_seen(self) -> None:
+        """Muat hash dari korpus yang SUDAH ditulis, supaya `--force`/resume tidak
+        menambah duplikat ke file yang sama (dedup `seen` aslinya hanya di memori).
+
+        Hanya memindai `<root>/<subdomain>/<lang>.jsonl`; direktori bantu seperti
+        `repos_topo/` sengaja dilewati (ukurannya GB dan bukan keluaran Sink).
+        """
+        for sub in SUBDOMAINS:
+            for lang in LANGS:
+                p = self.root / sub / f"{lang}.jsonl"
+                if not p.exists():
+                    continue
+                with p.open(encoding="utf-8") as fh:
+                    for line in fh:
+                        try:
+                            rec = json.loads(line)
+                        except json.JSONDecodeError:
+                            continue
+                        txt = rec.get("text")
+                        if txt:
+                            self.seen.add(content_hash(txt))
 
     # -- disk ------------------------------------------------------------
     def _check_disk(self) -> None:
@@ -745,7 +909,7 @@ def fetch_github(src: Source, sink: Sink, stage_dir: Path, cap_tokens: int) -> d
                 rel = p.relative_to(work).as_posix()
                 if sink.emit(source=src, text=f"# {src.key} :: {rel}\n\n{txt}",
                              url=f"{src.url}/blob/HEAD/{rel}"):
-                    got += sink.tokens  # akumulasi kasar; cap berbasis token
+                    got = sink.tokens - sink.base_tokens  # cap berbasis token per sumber
                 if got >= cap_tokens:
                     break
             if got >= cap_tokens:
@@ -789,6 +953,11 @@ def fetch_hf(src: Source, sink: Sink, stage_dir: Path, cap_tokens: int) -> dict:
     ds_name = src.url
     cfg = src.options.get("config")
     fields = src.options.get("text_fields", ("text",))
+    # `max_rows` mengukur **laju lolos per baris** (jumlah baris yang dipindai),
+    # terpisah dari `cap_tokens` (jumlah token yang disimpan). Tanpa ini,
+    # probe sumber Tier-2 hanya bisa ditebak dari est_tokens yang sudah terbukti
+    # melebih-lebihkan 18x-41x.
+    max_rows = int(src.options.get("max_rows") or 0)
     got, rows = 0, 0
     try:
         if cfg:
@@ -808,6 +977,8 @@ def fetch_hf(src: Source, sink: Sink, stage_dir: Path, cap_tokens: int) -> dict:
     for row in ds:
         if got >= cap_tokens:
             break
+        if max_rows and rows >= max_rows:
+            break
         rows += 1
         text = ""
         for f in fields:
@@ -821,7 +992,7 @@ def fetch_hf(src: Source, sink: Sink, stage_dir: Path, cap_tokens: int) -> dict:
         if not text:
             continue
         if sink.emit(source=src, text=text, url=f"hf:{ds_name}#{rows}"):
-            got = sink.tokens
+            got = sink.tokens - sink.base_tokens
     return {"tokens": got, "rows_scanned": rows}
 
 
@@ -859,7 +1030,7 @@ def fetch_web(src: Source, sink: Sink, stage_dir: Path, cap_tokens: int) -> dict
         except Exception:
             continue
         if sink.emit(source=src, text=txt, url=url):
-            got = sink.tokens
+            got = sink.tokens - sink.base_tokens
         if len(queue) < max_pages:
             try:
                 queue.extend(links_in(raw, url, same_host, kw)[:60])
@@ -908,7 +1079,7 @@ def fetch_wiki(src: Source, sink: Sink, stage_dir: Path, cap_tokens: int) -> dic
                     continue
                 if sink.emit(source=src, text=txt,
                              url=f"{src.url}/wiki/{m['title'].replace(' ', '_')}"):
-                    got = sink.tokens
+                    got = sink.tokens - sink.base_tokens
             cursor = data.get("continue", {}).get("cmcontinue")
             if not cursor:
                 break
@@ -918,11 +1089,16 @@ def fetch_wiki(src: Source, sink: Sink, stage_dir: Path, cap_tokens: int) -> dic
 def fetch_arxiv(src: Source, sink: Sink, stage_dir: Path, cap_tokens: int) -> dict:
     max_results = int(src.options.get("max_results", 1000))
     with_pdf = bool(src.options.get("with_pdf", True))
+    # `queries` memungkinkan kueri bebas (mis. `all:malware AND all:forensics`);
+    # `catalogs` dipertahankan untuk sumber lama yang hanya menyaring kategori.
+    search = list(src.options.get("queries", [])) or [
+        f"cat:{c}" for c in src.options.get("catalogs", ["cs.CR"])]
     got, n = 0, 0
-    for cat in src.options.get("catalogs", ["cs.CR"]):
+    for sq in search:
         start = 0
+        enc = urllib.parse.quote(sq, safe=":()")
         while start < max_results and got < cap_tokens:
-            q = (f"http://export.arxiv.org/api/query?search_query=cat:{cat}"
+            q = (f"http://export.arxiv.org/api/query?search_query={enc}"
                  f"&start={start}&max_results=100&sortBy=submittedDate&sortOrder=descending")
             try:
                 raw = http_get(q, timeout=40)
@@ -947,7 +1123,7 @@ def fetch_arxiv(src: Source, sink: Sink, stage_dir: Path, cap_tokens: int) -> di
                     except Exception:
                         text = ""
                 if sink.emit(source=src, text=text, url=f"https://arxiv.org/abs/{aid_s}"):
-                    got = sink.tokens
+                    got = sink.tokens - sink.base_tokens
             start += 100
             time.sleep(3)       # sopan terhadap API arXiv
     return {"tokens": got, "entries": n}
@@ -964,7 +1140,7 @@ def fetch_rfc(src: Source, sink: Sink, stage_dir: Path, cap_tokens: int) -> dict
         except Exception:
             continue
         if sink.emit(source=src, text=raw.decode("utf-8", errors="replace"), url=url):
-            got = sink.tokens
+            got = sink.tokens - sink.base_tokens
         time.sleep(0.5)
     return {"tokens": got}
 
@@ -989,19 +1165,107 @@ def fetch_pdf(src: Source, sink: Sink, stage_dir: Path, cap_tokens: int) -> dict
         except Exception:
             continue
         if sink.emit(source=src, text=txt, url=url):
-            got = sink.tokens
+            got = sink.tokens - sink.base_tokens
     return {"tokens": got, "pdfs": n}
+
+
+def fetch_hf_filter(src: Source, sink: Sink, stage_dir: Path, cap_tokens: int) -> dict:
+    """Ambil baris lewat `datasets-server` `/filter`, bukan dengan mengunduh korpus.
+
+    Latar belakang (diukur `2027-01-01`): streaming `datasets` untuk
+    `HPLT2.0_cleaned` MATI di tengah jalan
+    (`Got disconnected from remote data host. Retrying in 5sec [1/20]`) setelah
+    `2j13m` tanpa progres, dan tetap mengunduh shard parquet penuh
+    (`3,3 GB` untuk `2.000` baris). `/filter` menyaring di sisi server sehingga
+    yang diunduh hanya baris yang cocok.
+
+    Batasan yang harus diterima: `num_rows_total` dilaporkan `partial=True`,
+    artinya server hanya memindai sebagian file. Nilai itu adalah **plafon
+    halaman**, bukan jumlah sebenarnya di dataset.
+    """
+    ds_name = src.url
+    cfg = src.options.get("config")
+    keyword_field = src.options.get("keyword_field", "text")
+    # Klausa disusun di sini, bukan diketik di registry: menghindari escaping
+    # bersarang `"text" LIKE '%kw%'` yang mudah salah dan sulit dibaca.
+    where_list = list(src.options.get("where", [])) or [
+        f'"{keyword_field}" LIKE ' + "'%" + kw + "%'"
+        for kw in src.options.get("keywords", [])
+    ]
+    max_rows = int(src.options.get("max_rows") or 0)
+    drop_pii = bool(src.options.get("drop_pii", True))
+    page = int(src.options.get("page_size", 100))
+    got, rows, pages = 0, 0, 0
+    for where in where_list:
+        offset = 0
+        total = None
+        while got < cap_tokens:
+            if max_rows and rows >= max_rows:
+                return {"tokens": got, "rows_scanned": rows, "pages": pages}
+            params = {"dataset": ds_name, "config": cfg, "split": "train",
+                      "where": where, "length": page, "offset": offset}
+            url = ("https://datasets-server.huggingface.co/filter?"
+                   + urllib.parse.urlencode(params))
+            data = None
+            for attempt in range(4):
+                try:
+                    data = json.loads(http_get(url, timeout=60))
+                    break
+                except Exception as exc:            # 503 = rate-limit
+                    last = exc
+                    time.sleep(6 * (attempt + 1))
+            if data is None:
+                print(f"      filter gagal ({where[:40]}): {type(last).__name__}",
+                      flush=True)
+                break
+            total = data.get("num_rows_total")
+            batch = data.get("rows", [])
+            if not batch:
+                break
+            pages += 1
+            for item in batch:
+                row = item.get("row", item)
+                if got >= cap_tokens:
+                    break
+                rows += 1
+                if drop_pii and row.get("pii"):
+                    continue                    # jangan simpan data pribadi
+                text = row.get(keyword_field) or ""
+                if not isinstance(text, str) or len(text) < MIN_TEXT_CHARS:
+                    continue
+                url_doc = row.get("u") or row.get("url") or f"hf:{ds_name}#{rows}"
+                if sink.emit(source=src, text=text, url=str(url_doc)):
+                    got = sink.tokens - sink.base_tokens
+            offset += len(batch)
+            if total is not None and offset >= total:
+                break
+            time.sleep(1.5)                        # sopan ke datasets-server
+    return {"tokens": got, "rows_scanned": rows, "pages": pages}
 
 
 ADAPTERS = {
     "github": fetch_github, "hf": fetch_hf, "web": fetch_web, "wiki": fetch_wiki,
     "arxiv": fetch_arxiv, "rfc": fetch_rfc, "pdf": fetch_pdf,
+    "hf_filter": fetch_hf_filter,
 }
 
 
 # ---------------------------------------------------------------------------
 # Runner
 # ---------------------------------------------------------------------------
+def topo_repo_slugs() -> set[str]:
+    """Slug GitHub yang sudah dipacking topologis (lowercase)."""
+    try:
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        import pack_repos_topo_128k as prt
+    except Exception:
+        return set()
+    out = set()
+    for _name, url, *_rest in getattr(prt, "REGISTRY_HACKING", ()):
+        out.add(url.split("github.com/")[-1].removesuffix(".git").strip("/").lower())
+    return out
+
+
 def load_state(path: Path) -> dict:
     if path.exists():
         try:
@@ -1030,10 +1294,34 @@ def run(args) -> dict:
     wanted_langs = set(args.langs.split(",")) if args.langs else set(LANGS)
     wanted_subs = set(args.subdomains.split(",")) if args.subdomains else set(SUBDOMAINS)
 
+    want_src = {k.strip() for k in getattr(args, "sources", "").split(",") if k.strip()}
     selected = [s for s in REGISTRY
                 if s.stage in wanted_stages
                 and (s.lang in wanted_langs or s.lang == "multi")
-                and s.subdomain in wanted_subs]
+                and s.subdomain in wanted_subs
+                and (not want_src or s.key in want_src)]
+    if want_src:
+        missing = want_src - {s.key for s in selected}
+        if missing:
+            raise SystemExit(f"[gagal] sumber tidak dipilih: {sorted(missing)}")
+
+    # Repo yang sudah dikemas `pack_repos_topo_128k.py --registry hacking`
+    # menjadi jendela 32K-128K TIDAK boleh diambil ulang sebagai dokumen
+    # pendek: isinya sama, hanya ukurannya beda, sehingga dedup exact/near-dup
+    # di tahap curate tidak akan menangkapnya dan pool jadi dobel hitung.
+    if not getattr(args, "keep_topo_overlap", False):
+        topo_slugs = topo_repo_slugs()
+        if topo_slugs:
+            kept = []
+            for s in selected:
+                slug = s.url.split("github.com/")[-1].removesuffix(".git").strip("/")
+                if s.kind == "github" and slug.lower() in topo_slugs:
+                    print(f"[topo] {s.key:26s} dilewati: sudah dikemas sebagai "
+                          f"jendela panjang (repos_topo_128k.jsonl)", flush=True)
+                    state.setdefault(s.key, {})["status"] = "superseded_by_topo"
+                    continue
+                kept.append(s)
+            selected = kept
 
     # Batas halaman global (pilot / uji cepat). Menghormati batas per-sumber
     # bila sudah lebih kecil.
@@ -1044,6 +1332,10 @@ def run(args) -> dict:
                 s.options["max_pages"] = args.max_pages
             else:
                 s.options["max_pages"] = min(int(cur), args.max_pages)
+
+    if args.max_rows:
+        for s_ in selected:
+            s_.options.setdefault("max_rows", args.max_rows)
 
     sink = Sink(root, reserve_gb=reserve, state_path=state_path)
     report = {}
@@ -1060,6 +1352,7 @@ def run(args) -> dict:
                   f"{src.lang:2s} cap={cap/1e6:.0f}M", flush=True)
             t0 = time.time()
             before = sink.tokens
+            sink.base_tokens = before
             try:
                 res = ADAPTERS[src.kind](src, sink, stage_dir, cap)
                 status = "done" if not res.get("error") else "error"
@@ -1232,6 +1525,9 @@ def main() -> int:
     ap.add_argument("--stage", default="1", help="1..5 atau all (default 1)")
     ap.add_argument("--langs", default="", help="mis. ko,id")
     ap.add_argument("--subdomains", default="", help="mis. web,social")
+    ap.add_argument("--sources", default="",
+                    help="batasi ke kunci sumber tertentu, mis. "
+                         "rfc_security,nist_sp,arxiv_cscr")
     ap.add_argument("--max-disk-gb", type=float, default=None,
                     help="batas pemakaian; default = free - reserve")
     ap.add_argument("--reserve-gb", type=float, default=None,
@@ -1239,7 +1535,13 @@ def main() -> int:
     ap.add_argument("--max-tokens-per-source", type=int, default=None)
     ap.add_argument("--max-pages", type=int, default=None,
                     help="batas halaman global per sumber (untuk pilot)")
+    ap.add_argument("--max-rows", type=int, default=None,
+                    help="batas baris dipindai per sumber HF (mengukur laju lolos)")
     ap.add_argument("--force", action="store_true", help="ulangi sumber yang sudah done")
+    ap.add_argument("--keep-topo-overlap", dest="keep_topo_overlap",
+                    action="store_true",
+                    help="jangan lewati repo yang sudah dikemas "
+                         "pack_repos_topo_128k (default: dilewati, mencegah dobel hitung)")
     args = ap.parse_args()
 
     if args.root is None:
