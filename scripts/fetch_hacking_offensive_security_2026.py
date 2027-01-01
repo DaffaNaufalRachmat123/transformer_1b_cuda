@@ -1480,6 +1480,10 @@ def cmd_plan(free_gb: float) -> int:
 def cmd_selftest(args) -> int:
     """Uji tiap adapter dengan 1 unit sumber (murah, beberapa MB)."""
     root = Path(args.root) / "selftest"
+    # WAJIB bersih: `Sink._seed_seen()` memuat hash dari file yang sudah ada,
+    # sehingga menjalankan selftest dua kali di direktori yang sama membuat
+    # semua probe terdedup dan dilaporkan EMPTY padahal adapter sehat.
+    shutil.rmtree(root, ignore_errors=True)
     root.mkdir(parents=True, exist_ok=True)
     sink = Sink(root, reserve_gb=1.0, state_path=root / "state.json")
     probes = [
@@ -1499,11 +1503,15 @@ def cmd_selftest(args) -> int:
          "https://github.com/shellphish/how2heap"),
         ("hf",       "hf_probe",       "web",     "en",
          {"text_fields": ("text", "content")}, "cais/wmdp-corpora"),
+        ("hf_filter", "hff_probe",     "forensics", "ko",
+         {"config": "kor_Hang", "keywords": ["악성코드"], "page_size": 3},
+         "HPLT/HPLT2.0_cleaned"),
     ]
     ok = 0
     for kind, key, sub, lang, opts, url in probes:
         src = S("probe_"+key, 0, kind, sub, lang, 1, 2_000_000, "test", url, opts)
         before = sink.tokens
+        sink.base_tokens = before      # cap berlaku per-adapter, bukan kumulatif
         try:
             res = ADAPTERS[kind](src, sink, root, cap_tokens=2_000_000)
             got = (sink.tokens - before) / 1e6

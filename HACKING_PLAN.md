@@ -1089,6 +1089,133 @@ berlaku **per sumber**, bukan per proses.
 
 ---
 
+## G.13 Stage 5 — panen HF lewat `datasets-server` (`2027-01-01`)
+
+Stage 5 adalah satu-satunya sumber berskala, jadi §G.12 menyimpulkan `10,335B`
+harus datang dari sini. Bagian ini mencatat apa yang berhasil, apa yang gagal,
+dan **koreksi angka** yang dipakai Tabel G.
+
+### G.13.1 Ukuran sebenarnya `HPLT2.0_cleaned`
+
+Diambil dari `datasets-server/size`, bukan `est_tokens`:
+
+| Config | Baris | Ukuran | Target bahasa |
+| :--- | ---: | ---: | :--- |
+| `kor_Hang` | `38.866.835` | `121,4 GB` | `KO` |
+| `ind_Latn` | `98.141.856` | `228,2 GB` | `ID` |
+| `jpn_Jpan` | `417.708.183` | `1.339,3 GB` | `JA` |
+| `zho_Hans` | `1.246.525.955` | `4.307,4 GB` | `ZH` |
+| `ara_Arab` | — | — | `AR` |
+
+`eng_Latn` **tidak ada** di koleksi ini (Inggris ada di koleksi terpisah), jadi
+Stage 5 hanya melayani `AR/KO/JA/ZH/ID`.
+
+### G.13.2 Kegagalan streaming, dan jalan keluarnya
+
+| Pendekatan | Hasil terukur |
+| :--- | :--- |
+| `datasets` streaming (`load_dataset(..., streaming=True)`) | **menggantung**: `2j13m`, `0` koneksi TCP, CPU `0%`, berhenti di `140` dok / `0,51M`; log `Got disconnected from remote data host. Retrying in 5sec [1/20]` |
+| `datasets-server` `/filter` | **jalan**: `1.363` dok / `4,00M` token dalam `356s` |
+
+Rasionya **`~41×` lebih cepat** (`274` → `11.200` token/detik), dan yang penting:
+`/filter` menyaring di sisi server sehingga tidak ada `3,3 GB` shard yang
+terunduh. Streaming tetap harus menarik parquet penuh walau hanya butuh
+`2.000` baris.
+
+### G.13.3 Batas `/filter`: `partial=True`
+
+`num_rows_total` untuk `"text" LIKE '%악성코드%'` di `kor_Hang` hanya `2.437`
+padahal config-nya `38,9M` baris. Artinya server memindai **sebagian** file dan
+nilai itu adalah **plafon halaman yang tersedia**, bukan jumlah sebenarnya.
+Konsekuensi: `/filter` bagus untuk memanen apa yang terindeks, tetapi tidak bisa
+dipakai untuk menyatakan "pasokan `KO` habis".
+
+### G.13.4 Inkonsistensi yang diperbaiki: `SECURITY_KW` vs `STRONG_KW`
+
+`emit()` semula hanya menggating kunci `hf_fineweb`/`hf_hplt`, sehingga sumber
+baru `hf_filter` **lolos tanpa gate apa pun**. Sampel acak menunjukkan presisi
+`~33%`: siaran pers tablet dan berita update Windows ikut masuk. Setelah gate
+dipindah ke `STRONG_KW` (sesuai aturan plan sendiri: "sumber Tier-2 WAJIB cocok
+STRONG"), presisi sampel naik ke **`~75%`** dan volume turun wajar.
+
+| Kondisi | Dok | Token | Waktu | Presisi sampel |
+| :--- | ---: | ---: | ---: | ---: |
+| tanpa gate | `1.363` | `4,00M` | `356s` | `~33%` |
+| `STRONG_KW` | `489` | `1,50M` | `86s` | `~75%` |
+
+### G.13.5 Yang harus dikoreksi dari Tabel G
+
+Tabel G memakai laju `STRONG_KW` dari sampel **1.500 baris** per config, sehingga
+`ZH 0,133%` = `2/1500` dan `JA 0,200%` = `3/1500`. Angka `2,596T` token mentah
+di sana adalah **ekstrapolasi dari sampel sangat kecil** dan harus dibaca
+sebagai indikasi orde besaran, bukan angka pasti. Panen `/filter` di §G.13.6
+memberi ukuran langsung yang lebih dapat dipercaya.
+
+### G.13.6 Hasil panen `/filter` (semua bahasa, `2027-01-01`)
+
+Dijalankan dengan gate `STRONG_KW`, `--force`, cap `80M`-`120M` per bahasa:
+
+| Bahasa | Dok | Token | Berhenti karena |
+| :--- | ---: | ---: | :--- |
+| `AR` | `8.368` | `128,632M` | kata kunci habis (cap `400M` tidak tercapai) |
+| `KO` | `10.876` | `42,974M` | kata kunci habis (cap `120M` tidak tercapai) |
+| `JA` | `1.462` | `7,127M` | tidak diketahui (§G.13.7) |
+| `ZH` | `1.462` | `3,704M` | tidak diketahui (§G.13.7) |
+| `ID` | `510` | `2,119M` | 1 kata kunci gagal (`RuntimeError`); angka understated |
+| **TOTAL** | **`22.678`** | **`184,556M`** | |
+
+`AR` butuh **dua** putaran: putaran pertama berhenti di cap `80M`, lalu
+dilanjutkan dengan cap `400M` dan berhenti sendiri di `128,632M` — jadi
+plafon `AR` dari `/filter` adalah **`~128,6M`**, tertinggi di antara kelima
+bahasa, padahal `AR` adalah kekurangan terbesar (`+2.254M`).
+
+Dua angka antara yang sempat salah dan sudah dikoreksi: `AR` pernah terbaca
+`2` dok (diukur sebelum run selesai) dan total pernah dilaporkan `135,949M`
+(sebelum putaran kedua `AR`). Nilai final di atas diambil dari file `*.jsonl`,
+bukan dari log proses.
+
+### G.13.7 `JA` dan `ZH` berhenti di angka yang sama — **penyebab belum pasti**
+
+`JA` dan `ZH` sama-sama berhenti di **tepat `1.462` dokumen**, padahal cap-nya
+`120M` token dan `JA` baru memakai `7,13M`. Dua kemungkinan:
+
+1. **Jendela pindai server** — `/filter` hanya memindai sebagian file, sehingga
+   `num_rows_total` kecil dan cepat habis;
+2. **Rate-limit** — `datasets-server` pernah mengembalikan `503`
+   (`the dataset index is loading`) dan, pada percobaan verifikasi berikutnya,
+   **seluruh** kueri mengembalikan `None` (diblokir setelah banyak permintaan).
+
+Saya **tidak** bisa memisahkan keduanya: verifikasi ulang yang seharusnya
+menjawabnya justru terkena blokir. Karena itu klaim "batas jendela" di versi
+sebelum bagian ini **diturunkan** menjadi "belum terverifikasi".
+
+Yang **terverifikasi** justru sebaliknya untuk `AR`: dengan cap `80M`, `AR`
+mencapai `80,024M` — artinya pasokannya **jauh di atas** `KO` dan tidak dibatasi
+jendela scan. Jadi `/filter` **bukan** sampler seragam; hasilnya bergantung pada
+config, dan generalisasi "sampler, bukan harvester" terlalu cepat diambil.
+
+Presisi yang terukur (§G.13.4) tetap berlaku: `~75%` dari sampel acak benar-benar
+membahas insiden atau teknik ofensif.
+
+### G.13.8 Status jujur terhadap `10,335B`
+
+| Sumber | Terukur | Porsi kebutuhan |
+| :--- | ---: | ---: |
+| Stage 2 full-text (§G.12) | `1,63M` | `0,016%` |
+| Stage 5 `/filter` (§G.13.6) | `184,56M` | `1,79%` |
+| **Total baru** | **`186,19M`** | **`1,80%`** |
+
+Sisa `10,15B` hanya bisa datang dari unduh massal HPLT (`~6 TB` untuk 4 bahasa,
+belum termasuk `AR`). Pada laju unduh terukur `~1,8 MB/s` itu **`~38 hari`
+nonstop**; pada `20 MB/s` masih `~3,4 hari`. Disk `16 GB` bebas, jadi arus harus
+diproses stream-hapus, bukan disimpan.
+
+Angka itu **bukan** alasan menurunkan target — tetapi juga bukan pekerjaan yang
+bisa diselesaikan di sesi ini. Target `14,20B` tetap, gate `pool >= 18,460B`
+tetap tertutup, dan Domain #13 tetap **tidak boleh** masuk training.
+
+---
+
 ## LAMPIRAN — CONTOH DATA
 
 ### Contoh 1 — Exploitation (`p1 mid_8k`, `EN`)
@@ -1189,6 +1316,13 @@ Tokens: 5,400
 - [ ] Bloom 64-bit dedup, V4 7-layer, per-doc language gate
 - [ ] Whitelist lisensi manual untuk setiap dataset HF (`gated:false` ≠ boleh latih)
 - [ ] Holdout `2,368` probe + `blake2b` blocklist
+- [x] **Stage 5 dijalankan** via `datasets-server /filter` (adapter baru `hf_filter`) — `22.678` dok / **`184,56M`** token, presisi `~75%` (§G.13.6)
+- [x] Ukur ukuran nyata HPLT-2 (`size` API): `KO 121 GB`, `ID 228 GB`, `JA 1.339 GB`, `ZH 4.307 GB` (§G.13.1)
+- [x] Perbaiki gate Tier-2: `hf_filter` semula lolos tanpa gate; kini wajib `STRONG_KW` (§G.13.4)
+- [x] Perbaiki hang streaming `datasets` (`Got disconnected... Retrying [1/20]`) → `/filter`, `~41x` lebih cepat (§G.13.2)
+- [ ] **Unduh massal HPLT-2** (`~6 TB`) — satu-satunya jalan menutup `10,15B` sisa (§G.13.8)
+- [x] `AR` justru **tertinggi** (`128,63M` setelah 2 putaran) — plafon `/filter`-nya `~128,6M` (§G.13.6)
+- [ ] `JA`/`ZH` berhenti di `1.462` dok — penyebab (jendela scan vs rate-limit) **belum terverifikasi** (§G.13.7)
 - [ ] **Putuskan komposisi `core : adjacency`** — sekarang `4.7% : 95.3%` (§G.8.5)
 
 **Fase 6 — Packing & training**
