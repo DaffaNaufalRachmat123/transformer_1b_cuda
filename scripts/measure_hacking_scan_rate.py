@@ -63,14 +63,26 @@ OUT_JSON = ROOT / "data" / "hacking_scan_rate_v33.json"
 
 # Config yang diukur. `en` sengaja memakai FineWeb karena `HPLT2.0_cleaned`
 # tidak punya `eng_Latn` (§G.13.1) — itu lubang yang harus terlihat di tabel.
+#
+# Kolom `label` memisahkan korpus. Satu bahasa boleh punya beberapa korpus, dan
+# laporan menjumlahkan pasokannya: pertanyaan yang harus dijawab `P2.3` bukan
+# "apakah HPLT cukup" tetapi "apakah SEMUA korpus sah cukup".
 CORPORA = (
-    #  kode  lang  dataset                      config
-    ("ko", "ko", "HPLT/HPLT2.0_cleaned", "kor_Hang"),
-    ("id", "id", "HPLT/HPLT2.0_cleaned", "ind_Latn"),
-    ("ja", "ja", "HPLT/HPLT2.0_cleaned", "jpn_Jpan"),
-    ("zh", "zh", "HPLT/HPLT2.0_cleaned", "zho_Hans"),
-    ("ar", "ar", "HPLT/HPLT2.0_cleaned", "ara_Arab"),
-    ("en", "en", "HuggingFaceFW/fineweb", "CC-MAIN-2024-10"),
+    #  kode  lang  label        dataset                      config
+    ("ko", "ko", "hplt2", "HPLT/HPLT2.0_cleaned", "kor_Hang"),
+    ("id", "id", "hplt2", "HPLT/HPLT2.0_cleaned", "ind_Latn"),
+    ("ja", "ja", "hplt2", "HPLT/HPLT2.0_cleaned", "jpn_Jpan"),
+    ("zh", "zh", "hplt2", "HPLT/HPLT2.0_cleaned", "zho_Hans"),
+    ("ar", "ar", "hplt2", "HPLT/HPLT2.0_cleaned", "ara_Arab"),
+    ("en", "en", "fineweb", "HuggingFaceFW/fineweb", "CC-MAIN-2024-10"),
+    # korpus kedua — untuk bahasa yang margin korpus pertamanya < 1,0x
+    ("ar", "ar", "fineweb2", "HuggingFaceFW/fineweb-2", "arb_Arab"),
+    ("ko", "ko", "fineweb2", "HuggingFaceFW/fineweb-2", "kor_Hang"),
+    ("ja", "ja", "fineweb2", "HuggingFaceFW/fineweb-2", "jpn_Jpan"),
+    ("id", "id", "fineweb2", "HuggingFaceFW/fineweb-2", "ind_Latn"),
+    ("en", "en", "fineweb2", "HuggingFaceFW/fineweb", "CC-MAIN-2023-50"),
+    # `zho_Hans` tidak ada di fineweb-2 (hanya `arb_Arab` yang berakhiran Arab),
+    # dan margin `zh` dari HPLT sudah 3,1x, jadi tidak perlu korpus kedua.
 )
 
 TEXT_FIELD = "text"
@@ -171,7 +183,7 @@ class Meter:
         return toks, raw
 
 
-def measure_config(meter: Meter, code: str, lang: str, dataset: str,
+def measure_config(meter: Meter, code: str, lang: str, label: str, dataset: str,
                    config: str, pages: int, sleep: float,
                    seed: int) -> dict | None:
     inf = corpus_info(dataset, config)
@@ -224,7 +236,8 @@ def measure_config(meter: Meter, code: str, lang: str, dataset: str,
     raw_supply = n_bytes / bpt if bpt else 0.0
     raw_supply_rows = bytes_per_row * n_rows / bpt if bpt else 0.0
     rec = {
-        "lang": lang, "code": code, "dataset": dataset, "config": config,
+        "lang": lang, "code": code, "label": label,
+        "dataset": dataset, "config": config,
         "num_rows_total": n_rows, "num_bytes": n_bytes,
         "sampled_pages": len(per_page), "sampled_rows": rows,
         "dropped_short": dropped_short,
@@ -254,31 +267,44 @@ GAP_M = {"en": 1176, "ar": 2254, "ko": 2232, "ja": 2278, "zh": 1193, "id": 1202}
 
 
 def emit(recs: list[dict]) -> str:
-    out = []
-    out.append("| Bahasa | Baris disampel | Lolos | Laju | Selang 95% | "
-               "B/token | Mentah | Keamanan | Kurang | Cukup? |")
-    out.append("| :--- | ---: | ---: | ---: | :--- | ---: | ---: | ---: | "
-               "---: | :--- |")
-    order = ["en", "ar", "ko", "ja", "zh", "id"]
-    by = {r["lang"]: r for r in recs}
-    for lang in order:
-        r = by.get(lang)
-        if not r:
-            out.append(f"| `{lang}` | — | — | — | — | — | — | — | "
-                       f"`{GAP_M[lang]:,}M` | **belum diukur** |")
-            continue
-        sec = r["security_supply_tokens"] / 1e9
-        sec_lo = r["security_supply_lo"] / 1e9
+    by_lang: dict[str, list[dict]] = {}
+    for r in recs:
+        by_lang.setdefault(r["lang"], []).append(r)
+
+    out = ["**Per korpus (detail)**", "",
+           "| Bahasa | Korpus | Baris | Lolos | Laju | Selang 95% | "
+           "B/tok | Mentah | Keamanan |",
+           "| :--- | :--- | ---: | ---: | ---: | :--- | ---: | ---: | ---: |"]
+    for lang in ["en", "ar", "ko", "ja", "zh", "id"]:
+        for r in by_lang.get(lang, []):
+            out.append(
+                f"| `{lang}` | `{r['label']}` | `{r['sampled_rows']:,}` | "
+                f"`{r['hits']}` | `{r['scan_rate']*100:.3f}%` | "
+                f"`{r['rate_lo']*100:.3f}–{r['rate_hi']*100:.3f}%` | "
+                f"`{r['bytes_per_token']:.2f}` | "
+                f"`{r['raw_supply_tokens_rows']/1e9:,.1f}B` | "
+                f"`{r['security_supply_tokens']/1e9:.2f}B` |")
+
+    out += ["", "**Per bahasa (jumlah semua korpus `P2`)**", "",
+            "| Bahasa | Korpus | Mentah | Keamanan (titik) | Keamanan (bawah) | "
+            "Wajib | Margin | Cukup? |",
+            "| :--- | ---: | ---: | ---: | ---: | ---: | ---: | :--- |"]
+    for lang in ["en", "ar", "ko", "ja", "zh", "id"]:
+        rs = by_lang.get(lang, [])
         need = GAP_M[lang] * 1.30 / 1000.0            # pool wajib, miliar
+        if not rs:
+            out.append(f"| `{lang}` | — | — | — | — | `{need:,.2f}B` | — | "
+                       f"**belum diukur** |")
+            continue
+        raw = sum(r["raw_supply_tokens_rows"] for r in rs) / 1e9
+        sec = sum(r["security_supply_tokens"] for r in rs) / 1e9
+        sec_lo = sum(r["security_supply_lo"] for r in rs) / 1e9
+        margin = sec / need
         verdict = ("✅" if sec_lo >= need else
                    "⚠️" if sec >= need else "❌")
         out.append(
-            f"| `{lang}` | `{r['sampled_rows']:,}` | `{r['hits']}` | "
-            f"`{r['scan_rate']*100:.3f}%` | "
-            f"`{r['rate_lo']*100:.3f}–{r['rate_hi']*100:.3f}%` | "
-            f"`{r['bytes_per_token']:.2f}` | "
-            f"`{r['raw_supply_tokens_rows']/1e9:,.1f}B` | "
-            f"`{sec:,.2f}B` | `{need:,.2f}B` | {verdict} |")
+            f"| `{lang}` | `{len(rs)}` | `{raw:,.1f}B` | `{sec:,.2f}B` | "
+            f"`{sec_lo:,.2f}B` | `{need:,.2f}B` | `{margin:.2f}×` | {verdict} |")
     return "\n".join(out)
 
 
@@ -329,13 +355,20 @@ def selftest() -> int:
     chk(bool(STRONG_KW.search("악성코드 분석")), "STRONG_KW cocok KO")
     chk(not STRONG_KW.search("레위기 6장 제사장"), "STRONG_KW menolak teks agama KO")
 
-    chk(len(CORPORA) == 6 and {c[0] for c in CORPORA} == set(GAP_M),
+    chk({c[0] for c in CORPORA} == set(GAP_M),
         "keenam bahasa punya config ukur")
+    chk(len({c[2] for c in CORPORA}) >= 2,
+        "ada >=2 korpus (korpus kedua wajib untuk bahasa bermargin <1,0x)")
     from fetch_hacking_offensive_security_2026 import REGISTRY
     have = {(s.url, s.options.get("config")) for s in REGISTRY}
-    chk(all((d, c) in have or (d, c) in {
-            ("HuggingFaceFW/fineweb", "CC-MAIN-2024-10")} for _k, _l, d, c in CORPORA),
-        "semua dataset/config terdaftar di registry")
+    unmapped = [(d, cfg) for _k, _l, _lab, d, cfg in CORPORA
+                if (d, cfg) not in have
+                and d != "HuggingFaceFW/fineweb"
+                and not (d == "HuggingFaceFW/fineweb-2")]
+    chk(not unmapped,
+        f"semua dataset/config terdaftar di registry ({unmapped[:2]})")
+    chk(len({(d, cfg) for _k, _l, _lab, d, cfg in CORPORA}) == len(CORPORA),
+        "tidak ada config ganda di tabel CORPORA")
 
     print(f"\n{ok}/{total} selftest lulus")
     return 0 if ok == total else 1
@@ -347,12 +380,16 @@ def main() -> int:
         description="Ukur laju filter domain & byte/token per config multi-bahasa.")
     ap.add_argument("--pages", type=int, default=20,
                     help="halaman 100 baris per config (default 20 = 2.000 baris)")
-    ap.add_argument("--configs", default=",".join(c[0] for c in CORPORA),
+    ap.add_argument("--configs", default=",".join(sorted({c[0] for c in CORPORA})),
                     help="kode bahasa dipisah koma (default semua)")
+    ap.add_argument("--corpora", default=",".join(sorted({c[2] for c in CORPORA})),
+                    help="label korpus dipisah koma (default semua)")
     ap.add_argument("--sleep", type=float, default=0.7,
                     help="jeda antar permintaan, detik (default 0,7)")
     ap.add_argument("--seed", type=int, default=20270101)
     ap.add_argument("--out", default=str(OUT_JSON))
+    ap.add_argument("--resume", action="store_true",
+                    help="pakai record yang sudah ada di --out, ukur hanya yang belum")
     ap.add_argument("--from-json", action="store_true",
                     help="cetak ulang tabel dari JSON yang sudah ada")
     ap.add_argument("--selftest", action="store_true")
@@ -362,23 +399,42 @@ def main() -> int:
         return selftest()
 
     out_p = Path(args.out)
-    if args.from_json:
+
+    def load_existing() -> list[dict]:
         if not out_p.exists():
+            return []
+        try:
+            recs = json.loads(out_p.read_text(encoding="utf-8"))["records"]
+        except Exception:
+            return []
+        for r in recs:
+            r.setdefault("label", "hplt2" if r["config"] != "CC-MAIN-2024-10"
+                         else "fineweb")
+        return recs
+
+    if args.from_json:
+        recs = load_existing()
+        if not recs:
             print(f"tidak ada {out_p}", file=sys.stderr)
             return 1
-        recs = json.loads(out_p.read_text(encoding="utf-8"))["records"]
         print(emit(recs))
         return 0
 
     wanted = {c.strip() for c in args.configs.split(",") if c.strip()}
+    labels = {c.strip() for c in args.corpora.split(",") if c.strip()}
+    done = {(r["dataset"], r["config"]): r for r in load_existing()} \
+        if args.resume else {}
+    recs: list[dict] = list(done.values())
     meter = Meter()
-    recs: list[dict] = []
     t0 = time.time()
-    for code, lang, dataset, config in CORPORA:
-        if code not in wanted:
+    for code, lang, label, dataset, config in CORPORA:
+        if code not in wanted or label not in labels:
             continue
-        print(f"\n=== {code} — {dataset} / {config}", flush=True)
-        r = measure_config(meter, code, lang, dataset, config,
+        if (dataset, config) in done:
+            print(f"\n=== {code}/{label} — sudah ada, dilewati", flush=True)
+            continue
+        print(f"\n=== {code}/{label} — {dataset} / {config}", flush=True)
+        r = measure_config(meter, code, lang, label, dataset, config,
                            args.pages, args.sleep, args.seed)
         if r:
             recs.append(r)
@@ -391,7 +447,7 @@ def main() -> int:
     if not recs:
         print("tidak ada hasil", file=sys.stderr)
         return 1
-    print(f"\n{len(recs)} config dalam {time.time()-t0:.0f}s -> {out_p}\n")
+    print(f"\n{len(recs)} record dalam {time.time()-t0:.0f}s -> {out_p}\n")
     print(emit(recs))
     return 0
 
