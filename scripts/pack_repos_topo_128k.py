@@ -180,14 +180,37 @@ MAX_FILE_CHARS = 120_000          # file lebih besar dipecah, bukan dibuang
 # jendela kelas itu (jadi porsinya dalam TOKEN, bukan jumlah dokumen).
 WINDOW_CLASSES = (
     #  nama     panjang maks   fase yang dilayani
-    ("w16k",    16_384,      ("p2_long_16k", "p6_anneal_16k")),
-    ("w32k",    32_768,      ("p3_long_32k",)),
-    ("w64k",    65_536,      ("p4_long_64k",)),
-    ("w128k",  131_072,      ("p5_long_128k", "p7_anneal_128k")),
+    #
+    # `w4k`/`w8k` ditambahkan di v3.3 (keputusan `D1 = Opsi B`). Sebelumnya
+    # `p0` (`9.200M` = 65% anggaran) dan `p1` (`1.290M`) TIDAK punya kelas
+    # jendela sama sekali: satu-satunya jalur ke sana adalah
+    # `tokenize_hacking_corpus.route_phase`, yang merutekan DOKUMEN ASLI
+    # menurut panjangnya. Karena hasil harvest rata-rata `8.138` token/dokumen
+    # (`HACKING_PLAN.md` §G.13.6), `p0` mentok di `0,00%` dan `p1` di `0,01%`
+    # — `10,44B` dari `13,04B` kekurangan terkunci di fase tanpa mesin pengisi.
+    #
+    # Dengan dua kelas ini dokumen panjang DIPOTONG menjadi jendela `4K`/`8K`
+    # dan tiap token masuk tepat satu jendela (jendela bergerak maju sepanjang
+    # dokumen), jadi tidak ada token yang dihitung dua kali. Yang berubah:
+    # `p0`/`p1` kini berarti "latih pada konteks 4K/8K", bukan "dokumen pendek".
+    ("w4k",      4_096,     ("p0_base_4k",)),
+    ("w8k",      8_192,     ("p1_mid_8k",)),
+    ("w16k",    16_384,     ("p2_long_16k", "p6_anneal_16k")),
+    ("w32k",    32_768,     ("p3_long_32k",)),
+    ("w64k",    65_536,     ("p4_long_64k",)),
+    ("w128k",  131_072,     ("p5_long_128k", "p7_anneal_128k")),
 )
-SCHEDULE_CYCLE = 100              # panjang siklus dokumen (resolusi 1%)
+# Resolusi siklus HARUS naik dari `100` ke `1000` setelah `w4k`/`w8k` masuk.
+# `w4k` menyumbang `88%` DOKUMEN karena jendelanya hanya `±3,4K` token, jadi
+# dengan siklus `100` kelas `w64k` (`0,35` dok/siklus) dan `w128k`
+# (`0,31` dok/siklus) terbulatkan ke `0` — `p4`/`p5`/`p7` mati, dan selftest
+# `set(counts) == semua kelas` gagal. Resolusi `0,1%` memperbaiki keduanya.
+SCHEDULE_CYCLE = 1000             # panjang siklus dokumen (resolusi 0,1%)
 _WINDOW_MAX = {name: mx for name, mx, _ in WINDOW_CLASSES}
 _WINDOW_PHASES = {name: ph for name, _, ph in WINDOW_CLASSES}
+# Batas atas bucket di bawah kelas ini (`route_phase` memakai `<=`).
+_PREV_MAX = {4_096: 2_048, 8_192: 4_096, 16_384: 8_192,
+             32_768: 16_384, 65_536: 32_768, 131_072: 65_536}
 
 
 def _class_params(name: str) -> dict:
@@ -200,9 +223,13 @@ def _class_params(name: str) -> dict:
     sehingga dokumen tidak pernah gagal masuk kelasnya sendiri.
     """
     mx = _WINDOW_MAX[name]
-    prev = {16_384: 8_192, 32_768: 16_384,
-            65_536: 32_768, 131_072: 65_536}[mx]
+    prev = _PREV_MAX[mx]
     piece = max(2_048, mx // 6)
+    if mx - piece <= prev + 1:
+        # Kelas pendek (`w4k`): `mx // 6` = 2.048 terlalu besar dibanding ruang
+        # `prev+1 .. mx` yang hanya 2.047 token, sehingga `target` jatuh di
+        # bawah `min` dan invarian `min < target < max` gagal.
+        piece = max(1, (mx - prev) // 3)
     return {"class": name, "min": prev + 1, "max": mx,
             "target": mx - piece, "piece": piece}
 
@@ -696,7 +723,7 @@ def cmd_hacking(args) -> int:
               f"({len(schedule)} dok/siklus)")
         for name, _mx, phases in WINDOW_CLASSES:
             p = _class_params(name)
-            print(f"      {name:6s} {counts[name]:3d}/100 dok "
+            print(f"      {name:6s} {counts[name]:4d}/{SCHEDULE_CYCLE} dok "
                   f"({100*share[name]/tot:5.1f}% token) | "
                   f"panjang {p['min']:,}-{p['max']:,} -> {'/'.join(phases)}")
     else:
@@ -828,7 +855,7 @@ def selftest_hacking() -> int:
         counts = collections.Counter(cycle)
         chk(len(cycle) == SCHEDULE_CYCLE and
             set(counts) == {n for n, _m, _p in WINDOW_CLASSES},
-            f"siklus {len(cycle)} dokumen memuat keempat kelas")
+            f"siklus {len(cycle)} dokumen memuat keenam kelas")
         sys.path.insert(0, str(Path(__file__).resolve().parent))
         import convert_hacking_raw_to_supported as conv
         import tokenize_hacking_corpus as tok
