@@ -263,7 +263,23 @@ def measure_config(meter: Meter, code: str, lang: str, label: str, dataset: str,
 # ---------------------------------------------------------------------------
 # Laporan
 # ---------------------------------------------------------------------------
-GAP_M = {"en": 1176, "ar": 2254, "ko": 2232, "ja": 2278, "zh": 1193, "id": 1202}
+def _live_gaps() -> dict[str, int]:
+    """Kekurangan per bahasa, diambil dari `rebalance_hacking_budget` (Tabel G).
+
+    Sengaja TIDAK disalin sebagai konstanta: pool bergerak setiap kali registry
+    atau cache hasil berubah (`measure_pool()` memakai `usable_tokens`), dan
+    salinan statis pernah membuat laporan memakai angka basi. Nilai cadangan di
+    bawah hanya dipakai bila modul itu gagal diimpor.
+    """
+    try:
+        import rebalance_hacking_budget as rb
+        return {l: int(v) for l, v in rb.build(demand=True)["supply_gap"].items()}
+    except Exception:
+        return {"en": 1158, "ar": 2251, "ko": 2227,
+                "ja": 2278, "zh": 1192, "id": 1199}
+
+
+GAP_M = _live_gaps()
 
 
 def emit(recs: list[dict]) -> str:
@@ -287,11 +303,14 @@ def emit(recs: list[dict]) -> str:
 
     out += ["", "**Per bahasa (jumlah semua korpus `P2`)**", "",
             "| Bahasa | Korpus | Mentah | Keamanan (titik) | Keamanan (bawah) | "
-            "Wajib | Margin | Cukup? |",
+            "Kekurangan | Margin | Cukup? |",
             "| :--- | ---: | ---: | ---: | ---: | ---: | ---: | :--- |"]
+    total_need = total_sec = total_lo = 0.0
     for lang in ["en", "ar", "ko", "ja", "zh", "id"]:
         rs = by_lang.get(lang, [])
-        need = GAP_M[lang] * 1.30 / 1000.0            # pool wajib, miliar
+        # `GAP_M` SUDAH merupakan kekurangan menuju pool `1,30 x target`
+        # (Tabel G kolom "Kurang"), jadi TIDAK boleh dikali `1,30` lagi.
+        need = GAP_M[lang] / 1000.0                   # kekurangan, miliar token
         if not rs:
             out.append(f"| `{lang}` | — | — | — | — | `{need:,.2f}B` | — | "
                        f"**belum diukur** |")
@@ -299,12 +318,20 @@ def emit(recs: list[dict]) -> str:
         raw = sum(r["raw_supply_tokens_rows"] for r in rs) / 1e9
         sec = sum(r["security_supply_tokens"] for r in rs) / 1e9
         sec_lo = sum(r["security_supply_lo"] for r in rs) / 1e9
+        total_need += need
+        total_sec += sec
+        total_lo += sec_lo
         margin = sec / need
         verdict = ("✅" if sec_lo >= need else
                    "⚠️" if sec >= need else "❌")
         out.append(
             f"| `{lang}` | `{len(rs)}` | `{raw:,.1f}B` | `{sec:,.2f}B` | "
             f"`{sec_lo:,.2f}B` | `{need:,.2f}B` | `{margin:.2f}×` | {verdict} |")
+    out.append(
+        f"| **TOTAL** | `{len(recs)}` | — | **`{total_sec:,.2f}B`** | "
+        f"**`{total_lo:,.2f}B`** | **`{total_need:,.2f}B`** | "
+        f"**`{total_sec/total_need:.2f}×`** | "
+        f"{'✅' if total_lo >= total_need else '⚠️' if total_sec >= total_need else '❌'} |")
     return "\n".join(out)
 
 
@@ -369,6 +396,15 @@ def selftest() -> int:
         f"semua dataset/config terdaftar di registry ({unmapped[:2]})")
     chk(len({(d, cfg) for _k, _l, _lab, d, cfg in CORPORA}) == len(CORPORA),
         "tidak ada config ganda di tabel CORPORA")
+
+    # `GAP_M` harus berasal dari Tabel G, bukan salinan statis.
+    import rebalance_hacking_budget as rb
+    B = rb.build(demand=True)
+    chk(GAP_M == {l: int(v) for l, v in B["supply_gap"].items()},
+        "GAP_M mengikuti rebalance hidup (Tabel G kolom Kurang)")
+    chk(set(GAP_M) == set(rb.LANGS), "GAP_M mencakup keenam bahasa")
+    chk(all(v > 0 for v in GAP_M.values()),
+        "semua bahasa masih kekurangan (kalau tidak, Tabel G usang)")
 
     print(f"\n{ok}/{total} selftest lulus")
     return 0 if ok == total else 1
