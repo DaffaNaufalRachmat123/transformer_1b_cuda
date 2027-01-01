@@ -108,9 +108,20 @@ POOL_HEADROOM = 1.30
 DEMAND_C = {"en": 2360, "ar": 3190, "ko": 2440, "ja": 2330, "zh": 2160, "id": 1720}
 # Tingkat lolos filter domain (STRONG_KW) yang TERUKUR, untuk menghitung berapa
 # token mentah yang harus dipindai demi menutup kekurangan pasokan.
-# Sumber: §G.8 audit, pengukuran HPLT/fineweb-2 (lihat HACKING_PLAN.md §G.11.3).
-SCAN_RATE = {"en": 0.00400, "ar": 0.02530, "ko": 0.02267,
-             "ja": 0.00200, "zh": 0.00133, "id": 0.01533}
+#
+# Sumber: `scripts/measure_hacking_scan_rate.py` (v3.3, `2027-01-01`),
+# 10.000 baris/config pada offset tersebar merata, dua korpus per bahasa
+# (`HPLT2.0_cleaned` + `fineweb-2`; `en` memakai dua snapshot `fineweb`).
+# Angka = laju tertimbang volume, bukan rata-rata dua laju, karena korpus yang
+# lebih besar menyumbang lebih banyak pasokan.
+#
+# Nilai v3.2 (sampel 1.500 baris) -> v3.3 (10.000 baris, selang Wilson 95%):
+#   en 0,400% -> 0,3008%   ar 2,530% -> 1,6143%   ko 2,267% -> 0,9509%
+#   ja 0,200% -> 0,3856%   zh 0,133% -> 0,1500%   id 1,533% -> 0,3181%
+# `ID` paling jauh meleset (4,8x terlalu optimistis), `JA` sebaliknya
+# (1,9x terlalu pesimistis).
+SCAN_RATE = {"en": 0.003008, "ar": 0.016143, "ko": 0.009509,
+             "ja": 0.003856, "zh": 0.001500, "id": 0.003181}
 TAG = "v3.2"
 JSON_PATH = SCRIPT_DIR.parent / "data" / "hacking_budget_v31.json"
 

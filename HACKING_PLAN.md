@@ -1,6 +1,6 @@
 # HACKING PLAN v3.2 — Domain #13 `unknown` (`6` Bahasa, `8` Fase Context, `14.20B` Token)
 
-> **Status:** **v3.2** (`2026-12-31`) — target **`14.20B`** **dipertahankan**, sesuai `5D_PLAN.md:138`. Audit §G.8 membuktikan pasokan baru `8.125B`, tetapi yang berubah adalah **rencana fetch**, bukan target.
+> **Status:** **v3.2** (`2026-12-31`) — target **`14.20B`** **dipertahankan**, sesuai `5D_PLAN.md:138`. Audit §G.8 membuktikan pasokan baru `8.155B`, tetapi yang berubah adalah **rencana fetch**, bukan target.
 > **Target Model:** 1.37B Parameter (Tier A) — `vocab_10` `98,304` token, `max_seq_len 131,072`
 > **Total Budget:** `14.20B` Token (`5.46%` dari `260.00B` — **Domain #13 `unknown_other`** di `5D_PLAN.md`)
 > **Bahasa:** `EN`, `AR`, `KO`, `JA`, `ZH`, `ID` *(tidak ada bahasa ke-7)*
@@ -8,9 +8,9 @@
 > **Zero Distillation:** 100% tulisan manusia (2010–2026), `0%` LLM distilasi, `0%` mesin-terjemah
 
 > ⛔ **GATE PASOKAN — Domain #13 belum boleh masuk training.**
-> `epoch` = `14.20B ÷ 8.125B` = **`1.748×`** (syarat `≤ 0.80×`),
-> `pool/epoch` = **`0.572×`** (syarat `≥ 1.30×`). Pool wajib **`18.460B`**;
-> terukur **`8.125B`**; kekurangan **`10.335B`** (§G.11.3). Target **tidak**
+> `epoch` = `14.20B ÷ 8.155B` = **`1.741×`** (syarat `≤ 0.80×`),
+> `pool/epoch` = **`0.574×`** (syarat `≥ 1.30×`). Pool wajib **`18.460B`**;
+> terukur **`8.155B`**; kekurangan **`10.305B`** (§G.11.3). Target **tidak**
 > diturunkan: §G.8.3 v3.1 yang menurunkan ke `6.006B` **dibatalkan** oleh
 > pemilik plan (`2026-12-31`). Angka v3.1 dipertahankan **hanya** sebagai
 > pembanding hasil ukur (§G.9, §G.10).
@@ -83,9 +83,9 @@ Breakdown sumber: `hf` `526.86M` (`69.2%`) · `github` `198.08M` (`26.0%`) · `k
 | Parameter | Nilai v3.2 | Cara hitung |
 | :--- | ---: | :--- |
 | Budget | `14.20B` | `5D_PLAN.md:138` — target tetap, **bukan** diturunkan dari pasokan |
-| **Pool unik terukur** | **`8.125B`** | jumlah `usable` seluruh registry setelah audit (§G.8.2) |
-| **Epoch** | **`1.748×`** | `14.20 ÷ 8.125` → **`> 0.8×`** ⛔ **gate tertutup** (butuh pool `18.460B`) |
-| **Pool/epoch** | **`0.572×`** | syarat `≥ 1.30×` → kurang **`10.335B`** pasokan (§G.11.3) |
+| **Pool unik terukur** | **`8.155B`** | jumlah `usable` seluruh registry setelah audit (§G.8.2) |
+| **Epoch** | **`1.741×`** | `14.20 ÷ 8.125` → **`> 0.8×`** ⛔ **gate tertutup** (butuh pool `18.460B`) |
+| **Pool/epoch** | **`0.574×`** | syarat `≥ 1.30×` → kurang **`10.305B`** pasokan (§G.11.3) |
 | `D:\korpus_bahasa` | `≤ 3.5×` epoch / `≤ 0.10B` paparan | dihitung dari `22.56M` unik saat ini |
 | Bloom dedup | 64-bit (`m=2^34`, `k=4`), false-positive `≤ 1e-6` | 650k+ dok |
 | Holdout | `2,368` probe dekontaminasi | probe di-*hash* & diblokir dari pool |
@@ -379,7 +379,7 @@ python3 scripts/compress_hacking_corpus.py --tok data/hacking_tok --level 15 --v
 > bawah berasal dari `est_tokens` yang diketik tangan. Audit mengukur angka itu
 > **dilebih-lebihkan `18x`-`41x`** pada Stage 1/2/4. Kesimpulannya bukan
 > "target diturunkan", melainkan **"pasokan yang belum ada"**: target `14.20B`
-> dipertahankan (§G.11.1), kekurangan `10.335B` dicatat terbuka (§G.11.3).
+> dipertahankan (§G.11.1), kekurangan `10.305B` dicatat terbuka (§G.11.3).
 > Bagian ini dipertahankan hanya sebagai jejak keputusan.
 
 `--plan` pada fetcher melaporkan jumlah **`est_tokens` registry**, dan angka itu
@@ -519,7 +519,7 @@ Aturan yang berlaku (v3.2, dieksekusi `--demand`):
 ```
 target        = 5D_PLAN.md:138                # 14.200M, tidak berubah
 pool wajib    = 1.30 x target per bahasa      # 18.460B
-kekurangan    = pool wajib - pool terukur     # 10.335B
+kekurangan    = pool wajib - pool terukur     # 10.305B
 gate training = pool >= 18.460B               # BELUM terpenuhi
 ```
 
@@ -532,8 +532,8 @@ masih muncul di §G.9.2, §G.10.3, dan §G.11.3 — di sana ia berfungsi sebagai
 
 1. **`5D_PLAN.md` TIDAK diubah — `HACKING_PLAN.md` yang mengikuti.** Target
    `14.20B` tetap. Yang harus ditanggung plan ini adalah konsekuensinya:
-   pool wajib `18.460B` vs terukur `8.125B` → **kekurangan `10.335B`**, dan
-   `epoch = 1.748×` sehingga **Domain #13 belum boleh masuk training** sampai
+   pool wajib `18.460B` vs terukur `8.155B` → **kekurangan `10.305B`**, dan
+   `epoch = 1.741×` sehingga **Domain #13 belum boleh masuk training** sampai
    kekurangan itu ditutup (§G.11.3-§G.11.5). Rencana v3.1 yang mengalihkan
    `8.194B` ke domain lain **dibatalkan**.
 2. **Fase `p2`-`p7` belum terpenuhi, tetapi tidak lagi `0`.** Lihat §G.9
@@ -571,7 +571,7 @@ harus memakai `982.15M`, bukan `552.32M`.
 
 ### G.8.5 Komposisi isi (bukan hanya volume)
 
-Dari `8.125B` pool terukur:
+Dari `8.155B` pool terukur:
 
 | Komposisi | Token | Porsi |
 | :--- | ---: | ---: |
@@ -870,13 +870,13 @@ pula siklus, porsi token, dan pemetaan `min`/`target`/`max` ke fase.
 ### G.11.1 Keputusan dan alasannya
 
 Audit §G.8 tidak salah: `est_tokens` registry memang dilebih-lebihkan
-`18x`-`41x`, dan pasokan terukur hanya `8.125B`. Yang diperdebatkan adalah
+`18x`-`41x`, dan pasokan terukur hanya `8.155B`. Yang diperdebatkan adalah
 **arah koreksinya**.
 
 | Arah | Konsekuensi |
 | :--- | :--- |
 | Turunkan target ke `6.006B` (v3.1) | Dokumen konsisten hari ini, tetapi `5D_PLAN.md` harus diubah dan `8.194B` dialihkan ke domain lain |
-| **Pertahankan `14.20B` (v3.2, dipilih)** | `5D_PLAN.md` tidak diubah; `HACKING_PLAN.md` menanggung **kekurangan `10.335B`** dan menutupnya lewat fetch |
+| **Pertahankan `14.20B` (v3.2, dipilih)** | `5D_PLAN.md` tidak diubah; `HACKING_PLAN.md` menanggung **kekurangan `10.305B`** dan menutupnya lewat fetch |
 
 `5D_PLAN.md` adalah dokumen induk; `HACKING_PLAN.md` adalah pelaksana salah satu
 domainnya. Karena itu angka induk yang menang, dan kekurangan pasokan dicatat
@@ -896,9 +896,9 @@ python3 scripts/rebalance_hacking_budget.py --verify            # cek dokumen in
 Tabel ini **identik dengan Tabel A/B/C/E v3 di awal dokumen** — target tidak
 berubah, jadi bentuk alokasinya juga tidak berubah. Bedanya hanya satu: dulu
 tabel itu dianggap didukung pasokan `18.47B`; sekarang terbukti pasokannya
-`8.125B`, dan selisihnya dinyatakan terbuka di Tabel G.
+`8.155B`, dan selisihnya dinyatakan terbuka di Tabel G.
 
-**Tabel C v3.2 — target per bahasa (pool `8.125B`, epoch `1.748x`, pool/epoch `0.572x`):**
+**Tabel C v3.2 — target per bahasa (pool `8.155B`, epoch `1.741x`, pool/epoch `0.572x`):**
 
 | Bahasa | Pool terukur | Target v3.2 |
 | :--- | ---: | ---: |
@@ -908,7 +908,7 @@ tabel itu dianggap didukung pasokan `18.47B`; sekarang terbukti pasokannya
 | `JA` | `0.751B` | **`2,330`M** |
 | `ZH` | `1.615B` | **`2,160`M** |
 | `ID` | `1.034B` | **`1,720`M** |
-| **TOTAL** | **`8.125B`** | **`14,200`M** |
+| **TOTAL** | **`8.155B`** | **`14,200`M** |
 
 **Tabel B v3.2 — matriks sub-cabang x bahasa (juta token):**
 
@@ -937,17 +937,22 @@ tabel itu dianggap didukung pasokan `18.47B`; sekarang terbukti pasokannya
 | `p6 anneal_16k` | `0.610B` | `0.610B` |
 | `p7 anneal_128k` | `0.390B` | `0.390B` |
 
-**Tabel G v3.2 — kekurangan pasokan per bahasa (target `14,200`M, headroom `1.30`):**
+**Tabel G v3.3 — kekurangan pasokan per bahasa (target `14,200`M, headroom `1.30`):**
+
+> **Diganti `2027-01-01`.** Angka v3.2 memakai `STRONG_KW` dari sampel
+> **1.500 baris**; angka v3.3 memakai **10.000 baris/config** pada offset
+> tersebar merata, dua korpus per bahasa, dengan selang Wilson 95%
+> (`scripts/measure_hacking_scan_rate.py`, §G.14).
 
 | Bahasa | Target | Pool dibutuhkan | Pool terukur | Kekurangan | Lolos filter | Token mentah harus dipindai |
 | :--- | ---: | ---: | ---: | ---: | ---: | ---: |
-| `EN` | `2,360`M | `3.068B` | `1.892B` | **`+1,176`M** | `0.400%` | `294B` |
-| `AR` | `3,190`M | `4.147B` | `1.893B` | **`+2,254`M** | `2.530%` | `89B` |
-| `KO` | `2,440`M | `3.172B` | `0.940B` | **`+2,232`M** | `2.267%` | `98B` |
-| `JA` | `2,330`M | `3.029B` | `0.751B` | **`+2,278`M** | `0.200%` | `1,139B` |
-| `ZH` | `2,160`M | `2.808B` | `1.615B` | **`+1,193`M** | `0.133%` | `897B` |
-| `ID` | `1,720`M | `2.236B` | `1.034B` | **`+1,202`M** | `1.533%` | `78B` |
-| **TOTAL** | **`14,200`M** | **`18.460B`** | **`8.125B`** | **`+10,335`M** | — | **`2.596T`** |
+| `EN` | `2,360`M | `3.068B` | `1.910B` | **`+1,158`M** | `0.301%` | `385B` |
+| `AR` | `3,190`M | `4.147B` | `1.896B` | **`+2,251`M** | `1.614%` | `139B` |
+| `KO` | `2,440`M | `3.172B` | `0.945B` | **`+2,227`M** | `0.951%` | `234B` |
+| `JA` | `2,330`M | `3.029B` | `0.751B` | **`+2,278`M** | `0.386%` | `591B` |
+| `ZH` | `2,160`M | `2.808B` | `1.616B` | **`+1,192`M** | `0.150%` | `795B` |
+| `ID` | `1,720`M | `2.236B` | `1.037B` | **`+1,199`M** | `0.318%` | `377B` |
+| **TOTAL** | **`14,200`M** | **`18.460B`** | **`8.155B`** | **`+10,305`M** | — | **`2.521T`** |
 
 ### G.11.3 Dampak ke hasil terukur (`976.180.366` token, §G.10)
 
@@ -971,7 +976,7 @@ Yang **tidak** berubah oleh perpindahan basis: `p2` tetap fase dengan isi
 tertinggi, `p6` tetap terendah, dan `0` dokumen dibuang. Yang berubah hanya
 pembacanya — `62,19%` menjadi `26,31%` untuk himpunan fase yang sama.
 
-### G.11.4 Peta jalan penutupan `10.335B`
+### G.11.4 Peta jalan penutupan `10.305B`
 
 Kekurangan terbesar ada di `AR` (`+2.254M`), `JA` (`+2.278M`), dan `KO`
 (`+2.232M`) — ironisnya tiga bahasa yang **paling mahal** dipindai, karena
@@ -987,7 +992,7 @@ Per stage, hari ini:
 | 4 blog vendor `21` | `0.049B` | dibatasi `max_pages`, bukan arsip penuh |
 | 5 HF + adjacency | `7.441B` | satu-satunya sumber berskala: `1.837B` token mentah dipindai, lolos `0,405%` |
 
-Konsekuensi aritmetiknya jelas: `10.335B` **tidak mungkin** datang dari Stage
+Konsekuensi aritmetiknya jelas: `10.305B` **tidak mungkin** datang dari Stage
 1/2/4 yang totalnya `0.131B`. Ia harus datang dari perluasan Stage 5 (sweep HF
 per bahasa) ditambah Stage 2 full-text. Dengan tingkat lolos filter terukur,
 itu berarti memindai **`2.596T`** token mentah — dan `~78%` di antaranya
@@ -1047,7 +1052,7 @@ mengembalikan koneksi kosong. Keduanya tetap dicatat sebagai sumber *abstract-on
 | `p6_anneal_16k` | `24.808.620` | `24.869.645` | `4,08%` |
 | `p7_anneal_128k` | `120.997.277` | `121.101.577` | `31,05%` |
 
-### G.12.3 Kesimpulan yang mengikat: Stage 2 **tidak** menutup `10,335B`
+### G.12.3 Kesimpulan yang mengikat: Stage 2 **tidak** menutup `10,305B`
 
 `1.630.710` token adalah **`0,011%`** dari target `14,20B`. Bahkan bila arXiv
 diambil penuh, plafonnya tetap kecil:
@@ -1060,7 +1065,7 @@ diambil penuh, plafonnya tetap kecil:
 | **Total Stage 2** | **`~63M`** | **`0,44%`** dari `14,20B` |
 
 Jadi angka `2.596T` token mentah di Tabel G **tidak** bisa digantikan Stage 2.
-Kekurangan `10,335B` hanya bisa datang dari **perluasan Stage 5** (sweep HF
+Kekurangan `10,305B` hanya bisa datang dari **perluasan Stage 5** (sweep HF
 per bahasa, laju lolos filter `0,133%`-`2,530%`). Stage 2 tetap dijalankan karena
 ia satu-satunya sumber yang menyentuh `p4`/`p6`/`p7` dengan dokumen **native
 panjang** — tetapi kontribusinya orde megabyte, bukan miliar.
@@ -1091,7 +1096,7 @@ berlaku **per sumber**, bukan per proses.
 
 ## G.13 Stage 5 — panen HF lewat `datasets-server` (`2027-01-01`)
 
-Stage 5 adalah satu-satunya sumber berskala, jadi §G.12 menyimpulkan `10,335B`
+Stage 5 adalah satu-satunya sumber berskala, jadi §G.12 menyimpulkan `10,305B`
 harus datang dari sini. Bagian ini mencatat apa yang berhasil, apa yang gagal,
 dan **koreksi angka** yang dipakai Tabel G.
 
@@ -1197,7 +1202,7 @@ config, dan generalisasi "sampler, bukan harvester" terlalu cepat diambil.
 Presisi yang terukur (§G.13.4) tetap berlaku: `~75%` dari sampel acak benar-benar
 membahas insiden atau teknik ofensif.
 
-### G.13.8 Status jujur terhadap `10,335B`
+### G.13.8 Status jujur terhadap `10,305B`
 
 | Sumber | Terukur | Porsi kebutuhan |
 | :--- | ---: | ---: |
@@ -1216,7 +1221,108 @@ tetap tertutup, dan Domain #13 tetap **tidak boleh** masuk training.
 
 ---
 
-## LAMPIRAN — CONTOH DATA
+## G.14 `P2` — laju filter diukur ulang `10.000` baris/config (`2027-01-01`)
+
+### G.14.1 Kenapa §G.13.5 tidak cukup
+
+§G.13.5 sudah mengakui bahwa `SCAN_RATE` di Tabel G berasal dari sampel
+`1.500` baris, sehingga `ZH 0,133%` = `2/1500` dan `JA 0,200%` = `3/1500`.
+Yang tidak dinyatakan di sana: selang kepercayaan 95% Wilson untuk `3/1500`
+adalah **`0,07%`–`0,58%`** — rentang `8×`. Seluruh peta jalan `10,305B`
+bergantung pada angka itu, jadi ia tidak boleh tetap berupa tebakan.
+
+### G.14.2 Yang diukur
+
+`scripts/measure_hacking_scan_rate.py` (baru, selftest `24/24`):
+
+- `/info` memberi `num_examples` dan `num_bytes` **sebenarnya** (`partial=False`);
+- `/rows` memberi baris pada `offset` yang **disebar merata** — baris berurutan
+  berasal dari satu WARC yang sama, jadi bias;
+- tiap baris dihitung: byte UTF-8, token BPE asli (`vocab_10`), dan lolos
+  `STRONG_KW` (gate yang sama dengan `hf_filter`);
+- `10.000` baris per config, dua korpus per bahasa, selang Wilson `95%`;
+- pasokan dihitung **dua jalur** (metadata `num_bytes` vs byte/baris terukur);
+  keduanya sepakat dalam `3%`, jadi angka byte/baris yang dipakai.
+
+Temuan sampingan yang penting: `STRONG_KW` **sudah** memuat pola `JA`, `ID`, dan
+`AR` (diperiksa langsung). Jadi laju `ID` yang rendah bukan artefak gate.
+
+### G.14.3 Laju terukur vs asumsi lama
+
+| Bahasa | v3.2 (1.500 baris) | v3.3 (10.000 baris) | Selang 95% | Arah |
+| :--- | ---: | ---: | :--- | :--- |
+| `EN` | `0,400%` | `0,301%` | `0,23–0,38%` | 1,3× terlalu optimistis |
+| `AR` | `2,530%` | `1,614%` | `1,41–1,85%` | 1,6× terlalu optimistis |
+| `KO` | `2,267%` | `0,951%` | `0,79–1,14%` | 2,4× terlalu optimistis |
+| `JA` | `0,200%` | `0,386%` | `0,28–0,51%` | **1,9× terlalu pesimistis** |
+| `ZH` | `0,133%` | `0,150%` | `0,09–0,25%` | dekat |
+| `ID` | `1,533%` | `0,318%` | `0,23–0,45%` | **4,8× terlalu optimistis** |
+
+`ID` adalah kesalahan terbesar, dan itu menjelaskan §G.13.6: `hf_filter_id`
+hanya mendapat `510` dokumen bukan karena bug, tetapi karena pasokan
+berbahasa Indonesia yang benar-benar menyebut insiden/teknik ofensif memang
+langka.
+
+### G.14.4 Ukuran korpus yang sebenarnya (`/info`, `partial=False`)
+
+| Config | Baris | `num_bytes` | Baris rata-rata | Byte/token |
+| :--- | ---: | ---: | ---: | ---: |
+| `zho_Hans` | `1.246.525.955` | `6,48 TB` | `5.060` B | `2,57` |
+| `jpn_Jpan` (HPLT) | `417.708.183` | `2,49 TB` | `5.720` B | `3,66` |
+| `jpn_Jpan` (fineweb-2) | `400.138.563` | `1,71 TB` | `4.317` B | `3,82` |
+| `ind_Latn` (HPLT) | `98.141.856` | `0,41 TB` | `3.893` B | `4,03` |
+| `ara_Arab` (HPLT) | `82.670.005` | `0,52 TB` | `6.109` B | `3,19` |
+| `kor_Hang` (HPLT) | `38.866.835` | `0,21 TB` | `5.348` B | `3,29` |
+| `fineweb CC-MAIN-2024-10` | `275.924.241` | `1,04 TB` | `3.568` B | `4,00` |
+
+**Koreksi §G.13.1:** `jpn_Jpan` adalah `2,49 TB` bukan `1.339 GB`, dan
+`zho_Hans` `6,48 TB` bukan `4.307 GB`.
+
+**Koreksi §G.13.6:** "hasil `/filter` rata-rata `8.138` token/dokumen" adalah
+**bias selection**, bukan sifat dokumen web. Dokumen acak hanya `892`–`1.969`
+token. Ini justru memperkuat keputusan `D1 = Opsi B`: dokumen hasil harvest
+normal mayoritas `≤ 4K` dan memang masuk `p0` secara alami.
+
+### G.14.5 Apakah pasokan cukup? — **tidak untuk semua bahasa**
+
+Pasokan keamanan = `laju × token mentah` per bahasa, dijumlahkan atas korpus
+yang diukur. `Kekurangan` = Tabel G kolom Kekurangan (sudah termasuk headroom
+`1,30×`).
+
+| Bahasa | Korpus | Mentah | Keamanan | Batas bawah | Kekurangan | Margin | Cukup? |
+| :--- | ---: | ---: | ---: | ---: | ---: | ---: | :--- |
+| `EN` | `2` | `525,3B` | `1,58B` | `1,11B` | `1,16B` | `1,37×` | ⚠️ |
+| `AR` | `2` | `257,7B` | `4,16B` | `3,57B` | `2,25B` | `1,85×` | ✅ |
+| `KO` | `2` | `132,5B` | `1,26B` | `1,04B` | `2,23B` | **`0,57×`** | ❌ |
+| `JA` | `2` | `1.104,9B` | `4,26B` | `3,12B` | `2,28B` | `1,87×` | ✅ |
+| `ZH` | `1` | `2.454,2B` | `3,68B` | `2,23B` | `1,19B` | `3,09×` | ✅ |
+| `ID` | `2` | `182,3B` | `0,58B` | `0,41B` | `1,20B` | **`0,49×`** | ❌ |
+| **TOTAL** | `11` | — | **`15,54B`** | **`11,48B`** | **`10,30B`** | **`1,51×`** | ✅ |
+
+### G.14.6 Kesimpulan yang mengikat
+
+1. **`JA` bukan lagi masalah.** Perkiraan lama `1.139B` token mentah untuk `JA`
+   turun ke `591B`; dengan dua korpus `JA` mencapai margin `1,87×`. Ini
+   membalik §G.11.4 yang menyebut `JA`/`ZH` sebagai pos terberat.
+2. **`ZH` paling aman** (`3,09×`), dan cukup dari HPLT saja.
+3. **`KO` (`0,57×`) dan `ID` (`0,49×`) tidak bisa ditutup** dari HPLT-2 +
+   fineweb-2. Kekurangannya dalam token mentah: `KO` `±101B`, `ID` `±194B`.
+4. **Totalnya lulus** (`1,51×`), jadi `14,20B` **feasible sebagai total** —
+   yang tidak feasible adalah **pecahan bahasa tetap** di `5D_PLAN.md:138`.
+
+Konsekuensi `4` adalah keputusan pemilik plan, bukan keputusan teknis:
+
+| Opsi | Isi | Biaya |
+| :--- | :--- | :--- |
+| **G-1** pertahankan pecahan | gate per bahasa selamanya tertutup untuk `KO`/`ID` | `14,20B` tak tercapai |
+| **G-2** alihkan kuota bahasa | potong `KO`→`±1,7B`, `ID`→`±1,2B`, tambahkan ke `AR`/`JA`/`ZH`/`EN`; total tetap `14,20B` | **`5D_PLAN.md:138` harus diubah** |
+| **G-3** korpus ketiga untuk `KO`/`ID` | `CulturaX`, `OSCAR`, `CC-MAIN` bertahap | `HPLT` & `fineweb-2` sama-sama turunan `Common Crawl` → tumpang tindih besar, dedup Bloom akan membuangnya; hasil tidak pasti |
+
+Rekomendasi: **G-2**, karena satu-satunya yang menjaga total `14,20B` dan
+berdiri di atas pengukuran. `G-3` boleh dicoba lebih dulu untuk `KO` (defisit
+`101B` lebih kecil), tetapi jangan dijadikan asumsi.
+
+
 
 ### Contoh 1 — Exploitation (`p1 mid_8k`, `EN`)
 
@@ -1285,13 +1391,13 @@ Tokens: 5,400
 - [x] Ukur laju filter crawl → `measure_hacking_adjacency_yield.py` (**6/6**, 3 shard)
 - [x] Ukur hasil sitemap → `estimate_crawl_yield.py` (**5/5**)
 - [x] **Pertahankan target `14.20B`** (batal turun ke `6.006B`) — `--demand` di `rebalance_hacking_budget.py` (**17/17** selftest), `--verify` selaras (§G.11.1)
-- [x] Nyatakan **kekurangan pasokan `10.335B`** secara eksplisit + gate training (§G.11.3, §G.11.5)
+- [x] Nyatakan **kekurangan pasokan `10.305B`** secara eksplisit + gate training (§G.11.3, §G.11.5)
 
 **Fase 1 — `KO` + `ID` (target v3.2: `KO 2.440M` / `ID 1.720M`)**
 - [ ] Fetch `KO`: boannews, dailysecu, boho.or.kr, ASEC AhnLab, KISA/KRCERT, ITWorld, Byline, ESTsecurity, tech.kakao/D2/Toss (tier-2)
 - [ ] Fetch `ID`: BSSN, CISSReC, Xynexis, detik/antaranews tekno, repo thesis PT, ID Wikipedia
 - [ ] Audit: `KO` dan `ID` mencapai plafon kolom v3.2 (gate skrip `≥25%` Hangul / stopword ID)
-- [ ] **Kekurangan `KO +2.232M` / `ID +1.202M`** — butuh `98B` / `78B` token mentah dipindai (Tabel G)
+- [ ] **Kekurangan `KO +2.227M` / `ID +1.199M`** — butuh `234B` / `377B` token mentah dipindai (Tabel G v3.3). **`KO`/`ID` tidak tercover** oleh HPLT-2 + fineweb-2; lihat §G.14.6.
 
 **Fase 2 — Long-context (`p2`–`p7` v3.2 = `3.710B`)**
 - [x] Fetch NIST SP 800-86/61r3/83r1 + RFC set — **terukur `1.202.247` BPE / `22` dok** (§G.12.1)
@@ -1310,7 +1416,7 @@ Tokens: 5,400
 **Fase 4 — Bahasa akademik (target v3.2: `EN 2.360M`, `JA 2.330M`, `ZH 2.160M`, `AR 3.190M`)**
 - [ ] Qiita/Zenn/はてな (JA), 安全客/先知/看雪/腾讯/奇安信 (ZH)
 - [ ] `AR` tier-2: ar.wikipedia + OWASP-AR + thesis OA + long-tail residual
-- [ ] **`JA`/`ZH` adalah pos terberat**: kekurangan `+2.278M`/`+1.193M` butuh `1.139B`/`897B` token mentah dipindai (Tabel G)
+- [ ] **`ZH` pos terberat** (`795B` token mentah), `JA` turun ke `591B`; **`KO`/`ID` butuh korpus ketiga** (§G.14.6)
 
 **Fase 5 — Kurasi & verifikasi**
 - [ ] Bloom 64-bit dedup, V4 7-layer, per-doc language gate
@@ -1334,5 +1440,5 @@ Tokens: 5,400
 
 ---
 
-**Total:** `14.20B` token (`5.46%` dari `260B`) · **Pool terukur:** `8.125B` (`1.748×` epoch ⛔) · **Pool/epoch:** `0.572×` ⛔ · **Kekurangan:** `10.335B` (§G.11.3) · **Disk:** `6,84`-`12,11 GB` (Zstd-15)
+**Total:** `14.20B` token (`5.46%` dari `260B`) · **Pool terukur:** `8.155B` (`1.741×` epoch ⛔) · **Pool/epoch:** `0.574×` ⛔ · **Kekurangan:** `10.305B` (§G.11.3) · **Disk:** `6,84`-`12,11 GB` (Zstd-15)
 **Status:** v3.2 (`2026-12-31`) — target `14.20B` dipertahankan sesuai `5D_PLAN.md`; Domain #13 **belum boleh training** sampai pool `>= 18.460B`. Sisa keputusan pemilik plan ada di §G.8.5 (komposisi `core : adjacency`) dan §G.11.4 (prioritas sweep bahasa).
