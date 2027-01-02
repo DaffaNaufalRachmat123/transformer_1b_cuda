@@ -577,13 +577,17 @@ class TestP1EvaluatorAcceptance(unittest.TestCase):
 
     def test_bug20_zero_transfer_and_partial_coverage_never_pass_gate(self):
         probes = [json.loads(ln) for ln in (ROOT / "eval_data/clkt/dev_probes.jsonl").read_text(encoding="utf-8").splitlines() if ln.strip()]
+        gold_stmts = {
+            f["fact_id"]: f["statements"]
+            for f in bch.load_jsonl_facts(ROOT / "eval_data/clkt/fixtures/manual_fictional_facts.jsonl")
+        }
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
             # Repro 1 (exact BUG-20): answer ONLY 1 EN fact in EN, all others wrong non-empty -> 5/30 dirs -> INCONCLUSIVE (exit 3)!
             en_probe = [p for p in probes if p["src_lang"] == "en"][0]
             def one_en_infer(prompt, lg, pr):
                 if pr["fact_id"] == en_probe["fact_id"] and lg == "en":
-                    return f"The answer is {pr['answers']['en'][0]} in English.", 0.01, "ok"
+                    return gold_stmts[pr["fact_id"]]["en"], 0.01, "ok"
                 return "The answer is completely incorrect in this language.", 0.01, "ok"
 
             p_one = ect.run_probe(probes, root / "one/predictions.jsonl", "ckpt.st", infer_fn=one_en_infer, resume=False)
@@ -594,18 +598,18 @@ class TestP1EvaluatorAcceptance(unittest.TestCase):
             self.assertEqual(rep_one["gate_exit_code"], 3)
 
             # Repro 2: all 6 source langs known (30/30 valid dirs), but 0% transfer -> FAILED_THRESHOLD (exit 4)!
-            lang_tpl = {
-                "en": "The answer is {} in English.",
-                "ja": "答えは{}です。これは日本語の文です。",
-                "id": "Jawabannya adalah {} dan ini dalam bahasa Indonesia.",
-                "ko": "정답은 {}이며 이것은 한국어 문장입니다.",
-                "zh": "答案是{}，这是一个完整的中文句子。",
-                "ar": "الإجابة هي {} وهذه جملة عربية كاملة.",
+            wrong_tpl = {
+                "en": "The answer is WRONG_VALUE_99999 in English.",
+                "ja": "答えはWRONG_VALUE_99999です。これは日本語の文です。",
+                "id": "Jawabannya adalah WRONG_VALUE_99999 dan ini dalam bahasa Indonesia.",
+                "ko": "정답은 WRONG_VALUE_99999이며 이것은 한국어 문장입니다.",
+                "zh": "答案是WRONG_VALUE_99999，这是一个完整的中文句子。",
+                "ar": "الإجابة هي WRONG_VALUE_99999 وهذه جملة عربية كاملة.",
             }
             def src_only_infer(prompt, lg, pr):
                 if lg == pr["src_lang"]:
-                    return lang_tpl[lg].format(pr["answers"][lg][0]), 0.01, "ok"
-                return lang_tpl[lg].format("WRONG_VALUE_99999"), 0.01, "ok"
+                    return gold_stmts[pr["fact_id"]][lg], 0.01, "ok"
+                return wrong_tpl[lg], 0.01, "ok"
 
             p_src = ect.run_probe(probes, root / "src/predictions.jsonl", "ckpt.st", infer_fn=src_only_infer, resume=False)
             rep_src = ect.write_report(root / "src", ect.collapse_predictions_to_fact_rows(p_src), predictions=p_src, n_boot=20)
@@ -617,7 +621,7 @@ class TestP1EvaluatorAcceptance(unittest.TestCase):
 
             # Repro 3: all 6 source langs known AND cross-lingual transfer with correct target language -> PASSED (exit 0)!
             def good_infer(prompt, lg, pr):
-                return lang_tpl[lg].format(pr["answers"][lg][0]), 0.01, "ok"
+                return gold_stmts[pr["fact_id"]][lg], 0.01, "ok"
 
             p_good = ect.run_probe(probes, root / "good/predictions.jsonl", "ckpt.st", infer_fn=good_infer, resume=False)
             rep_good = ect.write_report(

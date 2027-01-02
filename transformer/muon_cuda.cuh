@@ -218,6 +218,33 @@ __global__ void muon_norm_cast_kernel(
     }
 }
 
+// ─── Kernel 2b: Prepare B_init = A + (a/b)*I for fused quintic NS ─────────
+// Keeps every off-diagonal element of A bit-identical while folding the `a * X`
+// term into B = c * (A @ A) + b * (A + (a/b) * I) = a*I + b*A + c*A^2 inside
+// FP32 cuBLAS accumulation. Eliminates 100% of `cur_X -> next_X` D2D copies and
+// allows `X_next = B @ X` to run with `beta = 0.0f`.
+__global__ void muon_prep_B_with_diag_kernel(
+    const muon_ns_t* __restrict__ A,
+    muon_ns_t*       __restrict__ B,
+    int                           M,
+    int                           batch_cnt,
+    float                         diag_shift)
+{
+    const size_t mm     = (size_t)M * (size_t)M;
+    const size_t total  = (size_t)batch_cnt * mm;
+    const size_t stride = (size_t)gridDim.x * blockDim.x;
+    for (size_t idx = (size_t)blockIdx.x * blockDim.x + threadIdx.x; idx < total; idx += stride) {
+        const size_t rem = idx % mm;
+        const int r = (int)(rem / (size_t)M);
+        const int c = (int)(rem - (size_t)r * (size_t)M);
+        if (r == c) {
+            B[idx] = f32_to_muon_ns(muon_ns_to_f32(A[idx]) + diag_shift);
+        } else {
+            B[idx] = A[idx];
+        }
+    }
+}
+
 // ─── Kernel 3: Moonlight RMS-scaled weight decay + master/param update ─────
 // Applies decoupled weight decay even when `d_frob_sq == 0.0f` (valid zero grad),
 // while skipping entirely on NaN/Inf in global grad norm or Frobenius norm.
@@ -290,6 +317,7 @@ __global__ void muon_apply_update_kernel(
 class MultiTensorMuonAdamW {
 public:
     static constexpr uint32_t kChunkElems = 65536u;
+    static constexpr int      kMaxNsBatch = 32;
 
     struct MuonEntry {
         size_t tensor_idx;
@@ -302,6 +330,7 @@ public:
     std::vector<MultiTensorChunk>     h_all_chunks;
     std::vector<MultiTensorChunk>     h_adamw_chunks;
     std::vector<MuonEntry>            muon_entries;
+    std::vector<size_t>               muon_exec_order_; // indices into muon_entries grouped by (M, N)
 
     MultiTensorParamMeta* d_metas        = nullptr;
     MultiTensorChunk*     d_all_chunks   = nullptr;
@@ -310,13 +339,14 @@ public:
     unsigned int*         d_nan_inf      = nullptr; // [2] uint32: [0]=nan_cnt, [1]=inf_cnt
     cudaEvent_t           stats_event    = nullptr;
 
-    // Reusable Newton-Schulz scratch (sized to single largest 2D matrix)
+    // Reusable Newton-Schulz scratch (sized to single largest 2D matrix; smaller
+    // identical-(M, N) matrices pack K-wide inside the same buffer with 0 extra VRAM!)
     float*     d_U        = nullptr; // [max_numel] FP32
     muon_ns_t* d_X        = nullptr; // [max_numel] BF16 (sm_80+) or FP32 (FP16 builds)
     muon_ns_t* d_X_next   = nullptr; // [max_numel] BF16 or FP32
     muon_ns_t* d_A        = nullptr; // [max_M * max_M] BF16 or FP32
     muon_ns_t* d_B        = nullptr; // [max_M * max_M] BF16 or FP32
-    float*     d_frob_sq  = nullptr; // [1] FP32
+    float*     d_frob_sq  = nullptr; // [kMaxNsBatch] FP32
     size_t     max_numel_ = 0;
     int        max_M_     = 0;
 
@@ -368,6 +398,7 @@ public:
         h_all_chunks.clear();
         h_adamw_chunks.clear();
         muon_entries.clear();
+        muon_exec_order_.clear();
         max_numel_ = 0;
         max_M_ = 0;
         stats_staged_ = false;
@@ -455,6 +486,20 @@ public:
         if (!h_adamw_chunks.empty())
             MUON_CUDA_CHECK(cudaMemcpy(d_adamw_chunks, h_adamw_chunks.data(), h_adamw_chunks.size() * sizeof(MultiTensorChunk), cudaMemcpyHostToDevice));
 
+        // Group Muon execution order by (M=min(R,C), N=max(R,C)) so identical-shape
+        // matrices can run via cublasGemmStridedBatchedEx inside the existing workspace.
+        muon_exec_order_.resize(muon_entries.size());
+        for (size_t i = 0; i < muon_entries.size(); i++) muon_exec_order_[i] = i;
+        std::sort(muon_exec_order_.begin(), muon_exec_order_.end(), [&](size_t ia, size_t ib) {
+            const auto& a = muon_entries[ia];
+            const auto& b = muon_entries[ib];
+            const int ma = std::min(a.R, a.C), na = std::max(a.R, a.C);
+            const int mb = std::min(b.R, b.C), nb = std::max(b.R, b.C);
+            if (ma != mb) return ma < mb;
+            if (na != nb) return na < nb;
+            return a.tensor_idx < b.tensor_idx;
+        });
+
         // Allocate single reusable Newton-Schulz workspace
         if (max_numel_ > 0 && max_M_ > 0) {
             MUON_CUDA_CHECK(cudaMalloc(&d_U,       max_numel_ * sizeof(float)));
@@ -462,7 +507,7 @@ public:
             MUON_CUDA_CHECK(cudaMalloc(&d_X_next,  max_numel_ * sizeof(muon_ns_t)));
             MUON_CUDA_CHECK(cudaMalloc(&d_A,       (size_t)max_M_ * (size_t)max_M_ * sizeof(muon_ns_t)));
             MUON_CUDA_CHECK(cudaMalloc(&d_B,       (size_t)max_M_ * (size_t)max_M_ * sizeof(muon_ns_t)));
-            MUON_CUDA_CHECK(cudaMalloc(&d_frob_sq, sizeof(float)));
+            MUON_CUDA_CHECK(cudaMalloc(&d_frob_sq, (size_t)kMaxNsBatch * sizeof(float)));
         }
 
         const double ws_mb = (max_numel_ * (sizeof(float) + 2 * sizeof(muon_ns_t))
@@ -587,94 +632,168 @@ public:
             MUON_CUBLAS_CHECK(cublasSetStream(ctx.cublas_handle, stream));
         }
 
-        // 2. Muon group (all internal 2D hidden matrices)
+        // 2. Muon group (all internal 2D hidden matrices, grouped by (M, N))
         // Quintic Newton-Schulz coefficients (Keller Jordan / Moonlight)
         constexpr float kNS_a =  3.4445f;
         constexpr float kNS_b = -4.7750f;
         constexpr float kNS_c =  2.0315f;
+        constexpr float kNS_diag_shift = kNS_a / kNS_b; // -0.72136126f: b*(A + (a/b)*I) + c*A^2 = a*I + b*A + c*A^2
         const float one  = 1.0f;
         const float zero = 0.0f;
         const int   ns_iters = (muon_ns_steps > 0) ? muon_ns_steps : 5;
         const int   sm       = (ctx.sm_count > 0) ? ctx.sm_count : 80;
         const int   max_grid = std::min(1024, std::max(256, sm * 4));
+        const size_t cap_A_elems = (size_t)max_M_ * (size_t)max_M_;
 
-        for (const auto& e : muon_entries) {
-            const auto& meta = h_metas[e.tensor_idx];
-            const int   R    = e.R;
-            const int   C    = e.C;
-            const size_t numel = (size_t)R * (size_t)C;
-            const bool  transposed = (R > C);
-            const int   M    = transposed ? C : R; // always M <= N
-            const int   N    = transposed ? R : C;
-            const int   grid = (int)std::min<size_t>((size_t)max_grid, (numel + 255) / 256);
+        const size_t n_entries = muon_exec_order_.size();
+        size_t pos = 0;
+        while (pos < n_entries) {
+            const auto& first_e = muon_entries[muon_exec_order_[pos]];
+            const int M = std::min(first_e.R, first_e.C); // always M <= N
+            const int N = std::max(first_e.R, first_e.C);
+            const size_t mn = (size_t)M * (size_t)N;
+            const size_t mm = (size_t)M * (size_t)M;
 
-            // (a) Nesterov lookahead + Frobenius norm^2 (m_buf read-only until finiteness verified)
-            MUON_CUDA_CHECK(cudaMemsetAsync(d_frob_sq, 0, sizeof(float), stream));
-            muon_nesterov_norm_kernel<<<grid, 256, 0, stream>>>(
-                meta.grad, meta.m, d_U, d_frob_sq, numel,
-                muon_beta, inv_scale, max_grad_norm, d_norm_sq, d_nan_inf);
-
-            // (b) Commit m_buf (if finite) + Normalize U -> X_0 [M, N] (muon_ns_t), fused transpose if R > C
-            muon_ns_t* cur_X  = d_X;
-            muon_ns_t* next_X = d_X_next;
-            muon_norm_cast_kernel<<<grid, 256, 0, stream>>>(
-                meta.grad, meta.m, d_U, cur_X, d_frob_sq, R, C, transposed,
-                muon_beta, inv_scale, max_grad_norm, d_norm_sq, d_nan_inf);
-
-            // (c) 5-step quintic Newton-Schulz via cuBLAS (BF16 TensorOp on sm_80+, FP32 on FP16 builds):
-            //       A      = X @ X^T                   [M, M]
-            //       B      = b * A + c * (A @ A)       [M, M]
-            //       X_next = a * X + B @ X             [M, N]
-            const size_t mm_bytes = (size_t)M * (size_t)M * sizeof(muon_ns_t);
-            const size_t mn_bytes = numel * sizeof(muon_ns_t);
-            for (int it = 0; it < ns_iters; it++) {
-                // A = X @ X^T  (row-major [M,N] @ [N,M] -> [M,M])
-                MUON_CUBLAS_CHECK(cublasGemmEx(
-                    ctx.cublas_handle,
-                    CUBLAS_OP_T, CUBLAS_OP_N,
-                    M, M, N,
-                    &one,
-                    cur_X, kMuonNsCublasDType, N,
-                    cur_X, kMuonNsCublasDType, N,
-                    &zero,
-                    d_A, kMuonNsCublasDType, M,
-                    CUBLAS_COMPUTE_32F, kMuonNsGemmAlgo));
-
-                // B = c * (A @ A) + b * A
-                MUON_CUDA_CHECK(cudaMemcpyAsync(d_B, d_A, mm_bytes, cudaMemcpyDeviceToDevice, stream));
-                MUON_CUBLAS_CHECK(cublasGemmEx(
-                    ctx.cublas_handle,
-                    CUBLAS_OP_N, CUBLAS_OP_N,
-                    M, M, M,
-                    &kNS_c,
-                    d_A, kMuonNsCublasDType, M,
-                    d_A, kMuonNsCublasDType, M,
-                    &kNS_b,
-                    d_B, kMuonNsCublasDType, M,
-                    CUBLAS_COMPUTE_32F, kMuonNsGemmAlgo));
-
-                // X_next = 1.0 * (B @ X) + a * X
-                MUON_CUDA_CHECK(cudaMemcpyAsync(next_X, cur_X, mn_bytes, cudaMemcpyDeviceToDevice, stream));
-                MUON_CUBLAS_CHECK(cublasGemmEx(
-                    ctx.cublas_handle,
-                    CUBLAS_OP_N, CUBLAS_OP_N,
-                    N, M, M,
-                    &one,
-                    cur_X,  kMuonNsCublasDType, N,
-                    d_B,    kMuonNsCublasDType, M,
-                    &kNS_a,
-                    next_X, kMuonNsCublasDType, N,
-                    CUBLAS_COMPUTE_32F, kMuonNsGemmAlgo));
-
-                std::swap(cur_X, next_X);
+            // Find contiguous run sharing identical (M, N)
+            size_t run_end = pos + 1;
+            while (run_end < n_entries) {
+                const auto& ne = muon_entries[muon_exec_order_[run_end]];
+                if (std::min(ne.R, ne.C) != M || std::max(ne.R, ne.C) != N) break;
+                run_end++;
             }
 
-            // (d) Moonlight RMS scaling (0.2 * sqrt(max(R, C))) + decoupled weight decay update
-            const float rms_scale = 0.2f * std::sqrt((float)std::max(R, C));
-            muon_apply_update_kernel<<<grid, 256, 0, stream>>>(
-                meta.param, meta.master_param, cur_X, d_frob_sq,
-                R, C, transposed, lr_muon, wd * e.wd_mult, rms_scale,
-                d_norm_sq, d_nan_inf);
+            // Pack up to `max_b` matrices simultaneously inside the already-allocated workspace (0 extra VRAM)
+            const size_t cap_x = (mn > 0) ? (max_numel_ / mn) : 1;
+            const size_t cap_a = (mm > 0) ? (cap_A_elems / mm) : 1;
+            const int    max_b = (int)std::max<size_t>(
+                1, std::min<size_t>((size_t)kMaxNsBatch, std::min(cap_x, cap_a)));
+            const int    grid  = (int)std::min<size_t>((size_t)max_grid, (mn + 255) / 256);
+
+            for (size_t chunk_beg = pos; chunk_beg < run_end; chunk_beg += (size_t)max_b) {
+                const int K = (int)std::min<size_t>((size_t)max_b, run_end - chunk_beg);
+
+                // (a) Nesterov lookahead + Frobenius norm^2 for all K matrices in this batch
+                MUON_CUDA_CHECK(cudaMemsetAsync(d_frob_sq, 0, (size_t)K * sizeof(float), stream));
+                for (int k = 0; k < K; k++) {
+                    const auto& e    = muon_entries[muon_exec_order_[chunk_beg + (size_t)k]];
+                    const auto& meta = h_metas[e.tensor_idx];
+                    muon_nesterov_norm_kernel<<<grid, 256, 0, stream>>>(
+                        meta.grad, meta.m, d_U + (size_t)k * mn, d_frob_sq + k, mn,
+                        muon_beta, inv_scale, max_grad_norm, d_norm_sq, d_nan_inf);
+                }
+
+                // (b) Commit m_buf (if finite) + Normalize U -> X_0 [M, N] (fused transpose if R > C)
+                muon_ns_t* cur_X  = d_X;
+                muon_ns_t* next_X = d_X_next;
+                for (int k = 0; k < K; k++) {
+                    const auto& e    = muon_entries[muon_exec_order_[chunk_beg + (size_t)k]];
+                    const auto& meta = h_metas[e.tensor_idx];
+                    const bool transposed = (e.R > e.C);
+                    muon_norm_cast_kernel<<<grid, 256, 0, stream>>>(
+                        meta.grad, meta.m, d_U + (size_t)k * mn, cur_X + (size_t)k * mn,
+                        d_frob_sq + k, e.R, e.C, transposed,
+                        muon_beta, inv_scale, max_grad_norm, d_norm_sq, d_nan_inf);
+                }
+
+                // (c) 5-step quintic Newton-Schulz via cuBLAS (fused a*I + b*A + c*A^2, zero next_X D2D copy):
+                //       A      = X @ X^T                        [M, M]
+                //       B_init = A + (a/b) * I                  [M, M]
+                //       B      = c * (A @ A) + b * B_init       [M, M]  (== a*I + b*A + c*A^2)
+                //       X_next = B @ X                          [M, N]  (beta = 0.0f!)
+                const size_t total_mm = (size_t)K * mm;
+                const int    b_grid   = (int)std::min<size_t>((size_t)max_grid, (total_mm + 255) / 256);
+                for (int it = 0; it < ns_iters; it++) {
+                    if (K == 1) {
+                        MUON_CUBLAS_CHECK(cublasGemmEx(
+                            ctx.cublas_handle,
+                            CUBLAS_OP_T, CUBLAS_OP_N,
+                            M, M, N,
+                            &one,
+                            cur_X, kMuonNsCublasDType, N,
+                            cur_X, kMuonNsCublasDType, N,
+                            &zero,
+                            d_A, kMuonNsCublasDType, M,
+                            CUBLAS_COMPUTE_32F, kMuonNsGemmAlgo));
+
+                        muon_prep_B_with_diag_kernel<<<b_grid, 256, 0, stream>>>(
+                            d_A, d_B, M, 1, kNS_diag_shift);
+
+                        MUON_CUBLAS_CHECK(cublasGemmEx(
+                            ctx.cublas_handle,
+                            CUBLAS_OP_N, CUBLAS_OP_N,
+                            M, M, M,
+                            &kNS_c,
+                            d_A, kMuonNsCublasDType, M,
+                            d_A, kMuonNsCublasDType, M,
+                            &kNS_b,
+                            d_B, kMuonNsCublasDType, M,
+                            CUBLAS_COMPUTE_32F, kMuonNsGemmAlgo));
+
+                        MUON_CUBLAS_CHECK(cublasGemmEx(
+                            ctx.cublas_handle,
+                            CUBLAS_OP_N, CUBLAS_OP_N,
+                            N, M, M,
+                            &one,
+                            cur_X,  kMuonNsCublasDType, N,
+                            d_B,    kMuonNsCublasDType, M,
+                            &zero,
+                            next_X, kMuonNsCublasDType, N,
+                            CUBLAS_COMPUTE_32F, kMuonNsGemmAlgo));
+                    } else {
+                        MUON_CUBLAS_CHECK(cublasGemmStridedBatchedEx(
+                            ctx.cublas_handle,
+                            CUBLAS_OP_T, CUBLAS_OP_N,
+                            M, M, N,
+                            &one,
+                            cur_X, kMuonNsCublasDType, N, (long long)mn,
+                            cur_X, kMuonNsCublasDType, N, (long long)mn,
+                            &zero,
+                            d_A, kMuonNsCublasDType, M, (long long)mm,
+                            K, CUBLAS_COMPUTE_32F, kMuonNsGemmAlgo));
+
+                        muon_prep_B_with_diag_kernel<<<b_grid, 256, 0, stream>>>(
+                            d_A, d_B, M, K, kNS_diag_shift);
+
+                        MUON_CUBLAS_CHECK(cublasGemmStridedBatchedEx(
+                            ctx.cublas_handle,
+                            CUBLAS_OP_N, CUBLAS_OP_N,
+                            M, M, M,
+                            &kNS_c,
+                            d_A, kMuonNsCublasDType, M, (long long)mm,
+                            d_A, kMuonNsCublasDType, M, (long long)mm,
+                            &kNS_b,
+                            d_B, kMuonNsCublasDType, M, (long long)mm,
+                            K, CUBLAS_COMPUTE_32F, kMuonNsGemmAlgo));
+
+                        MUON_CUBLAS_CHECK(cublasGemmStridedBatchedEx(
+                            ctx.cublas_handle,
+                            CUBLAS_OP_N, CUBLAS_OP_N,
+                            N, M, M,
+                            &one,
+                            cur_X,  kMuonNsCublasDType, N, (long long)mn,
+                            d_B,    kMuonNsCublasDType, M, (long long)mm,
+                            &zero,
+                            next_X, kMuonNsCublasDType, N, (long long)mn,
+                            K, CUBLAS_COMPUTE_32F, kMuonNsGemmAlgo));
+                    }
+
+                    std::swap(cur_X, next_X);
+                }
+
+                // (d) Moonlight RMS scaling (0.2 * sqrt(max(R, C))) + decoupled weight decay update
+                const float rms_scale = 0.2f * std::sqrt((float)N);
+                for (int k = 0; k < K; k++) {
+                    const auto& e    = muon_entries[muon_exec_order_[chunk_beg + (size_t)k]];
+                    const auto& meta = h_metas[e.tensor_idx];
+                    const bool transposed = (e.R > e.C);
+                    muon_apply_update_kernel<<<grid, 256, 0, stream>>>(
+                        meta.param, meta.master_param, cur_X + (size_t)k * mn, d_frob_sq + k,
+                        e.R, e.C, transposed, lr_muon, wd * e.wd_mult, rms_scale,
+                        d_norm_sq, d_nan_inf);
+                }
+            }
+
+            pos = run_end;
         }
 
         if (prev_cublas_stream != stream) {

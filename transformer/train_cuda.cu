@@ -40,6 +40,8 @@
 #include "transformer/model_config.h"
 #include "transformer/arch_runtime.h"
 #include "transformer/pretrain_dataset.h"
+#include "transformer/curriculum.h"
+#include "transformer/grad_ckpt_plan.h"
 #include "transformer/safetensors.h"
 #include "transformer/train_step.cuh"
 #include "transformer/adamw_cuda.cuh"
@@ -52,6 +54,16 @@
 
 namespace fs = std::filesystem;
 using Clock = std::chrono::high_resolution_clock;
+using SteadyClock = std::chrono::steady_clock;
+
+#define BENCH_CUDA_CHECK(call) do {                                              \
+    cudaError_t _be = (call);                                                    \
+    if (_be != cudaSuccess) {                                                    \
+        fprintf(stderr, "[FATAL][BENCH] %s failed: %s\n",                        \
+                #call, cudaGetErrorString(_be));                                 \
+        std::abort();                                                            \
+    }                                                                            \
+} while (0)
 
 // ─── Architecture (runtime-configurable via --arch_config) ────────────────
 // Defaults = Tier A 1.37B 6-lang (D=2048, L=26, GQA 32Q:8KV, FFN=5632, V=98304).
@@ -114,6 +126,7 @@ static bool g_max_tokens_explicit   = false;
 static uint64_t g_extension_anchor = 0;
 static int g_batch_size             = 8;   // T4 16GB fits 8 easily for 100M
 static int g_max_seq                = 2048;  // constant 2048 (no curriculum)
+static bool g_seq_explicit          = false;
 static int g_grad_accum             = 1;     // micro-batches per optimizer step (overridden if g_global_batch_tokens > 0)
 static uint64_t g_global_batch_tokens = 0;   // 0 = use --grad_accum; >0 = auto-compute grad_accum to hold global batch constant
 static int g_ce_chunk_size          = 2048;  // chunk size for LM-head + fused CE (0 = unchunked)
@@ -151,16 +164,302 @@ static inline uint64_t clkt_mix64(uint64_t z) {
 }
 static bool g_use_fp8               = false; // enable FP8 cuBLASLt GEMM on the 7 hidden linear projections/layer (sm_89+)
 static bool g_fp8_fast_accum        = false; // optional CUBLASLT_MATMUL_DESC_FAST_ACCUM (false = full FP32 accum)
-enum class GradCkptMode { Off, On, Auto };
 static GradCkptMode g_grad_ckpt     = GradCkptMode::Auto;
-static const char* grad_ckpt_mode_name(GradCkptMode m) {
-    if (m == GradCkptMode::On)  return "on";
-    if (m == GradCkptMode::Off) return "off";
-    return "auto";
-}
 static bool g_resume                = false;
+static std::string g_init_from      = "";   // weights-only warm-start safetensors (cold optimizer, step=0, fresh sampler)
 static bool g_use_ddp               = false;
 static int  g_num_gpus              = 0;    // 0 = auto-detect
+
+// ─── PLAN_05 Package A: measurement & host-buffer reuse switches (default OFF) ─
+static bool        g_reuse_host_buffers  = false; // hoist & reuse per-micro host vectors
+static bool        g_strict_global_batch = false; // reject global_batch_tokens % (world*B*S) != 0
+static std::string g_bench_jsonl         = "";    // per-rank attempt + window_summary JSONL
+static std::string g_bench_replay_sig    = "";    // separate replay-signature JSONL
+static int         g_bench_warmup        = 20;    // accepted updates before starting timed window
+static int         g_bench_steps         = 0;     // 0=run to max_tokens; >0=stop after N measured accepted updates
+static bool        g_bench_events        = false; // opt-in per-stage CUDA event timing (off for official wall-clock)
+
+// ─── PLAN_05 Package B: H2D staging & token cache switches (all default OFF) ─
+static bool        g_h2d_split_oversize  = false; // split copies > slot_bytes across pinned ring
+static int         g_h2d_slot_kb         = 256;   // pinned H2D ring slot size in KiB [256]
+static int         g_h2d_slots           = 8;     // pinned H2D ring slot count [8, max 32]
+static bool        g_h2d_stats           = false; // print H2D diagnostic counters at run end
+static bool        g_enable_token_cache  = false; // opt-in producer-local bounded token cache in PretrainDataset
+
+// ─── PLAN_05 Package D: DDP stream-event handoff (default OFF) ──────────────
+static bool        g_ddp_event_handoff   = false; // use cuda::ddp::reduce_then_wait instead of host syncs
+
+static inline void fnv1a_update(uint64_t& h, const void* data, size_t nbytes) {
+    const auto* p = static_cast<const unsigned char*>(data);
+    for (size_t i = 0; i < nbytes; ++i) {
+        h ^= (uint64_t)p[i];
+        h *= 1099511628211ULL;
+    }
+}
+
+static std::string rank_scoped_path(const std::string& base, int rank, int world) {
+    if (base.empty() || world <= 1) return base;
+    auto pos = base.find("{rank}");
+    if (pos != std::string::npos) {
+        std::string out = base;
+        out.replace(pos, 6, std::to_string(rank));
+        return out;
+    }
+    fs::path p(base);
+    std::string ext = p.extension().string();
+    std::string stem = p.stem().string();
+    fs::path parent = p.parent_path();
+    std::string fname = stem + ".rank" + std::to_string(rank) + ext;
+    return parent.empty() ? fname : (parent / fname).string();
+}
+
+static std::string bench_json_escape(const std::string& s) {
+    std::string out;
+    out.reserve(s.size() + 8);
+    for (unsigned char c : s) {
+        if (c == '"')       out += "\\\"";
+        else if (c == '\\') out += "\\\\";
+        else if (c == '\n') out += "\\n";
+        else if (c == '\r') out += "\\r";
+        else if (c == '\t') out += "\\t";
+        else if (c >= 0x20) out.push_back((char)c);
+    }
+    return out;
+}
+
+static std::string bench_hex64(uint64_t v) {
+    char buf[24];
+    std::snprintf(buf, sizeof(buf), "%016llx", (unsigned long long)v);
+    return std::string(buf);
+}
+
+static std::string bench_read_cmd_line(const char* cmd) {
+    std::string out;
+#ifdef _WIN32
+    FILE* p = _popen(cmd, "r");
+#else
+    FILE* p = popen(cmd, "r");
+#endif
+    if (!p) return out;
+    char buf[256];
+    if (std::fgets(buf, sizeof(buf), p)) out = buf;
+#ifdef _WIN32
+    _pclose(p);
+#else
+    pclose(p);
+#endif
+    while (!out.empty() && (out.back() == '\n' || out.back() == '\r' || out.back() == ' ' || out.back() == '\t'))
+        out.pop_back();
+    size_t lead = 0;
+    while (lead < out.size() && (out[lead] == ' ' || out[lead] == '\t')) ++lead;
+    if (lead > 0) out.erase(0, lead);
+    return out;
+}
+
+static std::string bench_fnv1a_file_hex(const std::string& path) {
+    std::ifstream f(path, std::ios::binary);
+    if (!f) return "missing";
+    uint64_t h = 14695981039346656037ULL;
+    char buf[8192];
+    while (f.read(buf, sizeof(buf)) || f.gcount() > 0) {
+        fnv1a_update(h, buf, (size_t)f.gcount());
+    }
+    return bench_hex64(h);
+}
+
+static std::string bench_corpus_hash_hex(const std::string& clkt_manifest, const std::string& data_dir) {
+    if (!clkt_manifest.empty()) return bench_fnv1a_file_hex(clkt_manifest);
+    std::error_code ec;
+    if (data_dir.empty() || !fs::exists(data_dir, ec)) return "missing";
+    if (fs::is_regular_file(data_dir, ec)) return bench_fnv1a_file_hex(data_dir);
+    std::vector<std::pair<std::string, fs::path>> entries;
+    for (const auto& de : fs::recursive_directory_iterator(data_dir, ec)) {
+        if (ec) break;
+        if (!de.is_regular_file(ec)) continue;
+        std::string rel = fs::relative(de.path(), data_dir, ec).generic_string();
+        entries.emplace_back(std::move(rel), de.path());
+    }
+    std::sort(entries.begin(), entries.end(),
+              [](const auto& a, const auto& b) { return a.first < b.first; });
+    uint64_t h = 14695981039346656037ULL;
+    constexpr size_t kSampleBytes = 65536;
+    std::vector<char> buf(kSampleBytes);
+    for (const auto& e : entries) {
+        uint64_t sz = (uint64_t)fs::file_size(e.second, ec);
+        std::string hdr = e.first + ":" + std::to_string(sz) + "\n";
+        fnv1a_update(h, hdr.data(), hdr.size());
+        std::ifstream f(e.second, std::ios::binary);
+        if (f) {
+            f.read(buf.data(), (std::streamsize)std::min<uint64_t>(sz, kSampleBytes));
+            if (f.gcount() > 0) fnv1a_update(h, buf.data(), (size_t)f.gcount());
+            if (sz > kSampleBytes) {
+                uint64_t tail_off = sz - std::min<uint64_t>(sz - kSampleBytes, kSampleBytes);
+                f.clear();
+                f.seekg((std::streamoff)tail_off, std::ios::beg);
+                f.read(buf.data(), (std::streamsize)(sz - tail_off));
+                if (f.gcount() > 0) fnv1a_update(h, buf.data(), (size_t)f.gcount());
+            }
+        }
+    }
+    return bench_hex64(h);
+}
+
+static std::string bench_compiler_string() {
+    std::string s;
+#ifdef __CUDACC__
+    s += "nvcc-" + std::to_string(__CUDACC_VER_MAJOR__) + "." + std::to_string(__CUDACC_VER_MINOR__);
+#endif
+#if defined(__clang__)
+    if (!s.empty()) s += "+";
+    s += "clang-" + std::to_string(__clang_major__) + "." + std::to_string(__clang_minor__);
+#elif defined(__GNUC__)
+    if (!s.empty()) s += "+";
+    s += "gcc-" + std::to_string(__GNUC__) + "." + std::to_string(__GNUC_MINOR__);
+#elif defined(_MSC_VER)
+    if (!s.empty()) s += "+";
+    s += "msvc-" + std::to_string(_MSC_VER);
+#endif
+    return s.empty() ? "unknown" : s;
+}
+
+static std::string shell_quote(const std::string& s);
+
+static std::string bench_nvidia_smi_target(int dev_idx) {
+    char pci_id[64] = {};
+    if (cudaDeviceGetPCIBusId(pci_id, sizeof(pci_id), dev_idx) == cudaSuccess && pci_id[0] != '\0') {
+        return std::string(pci_id);
+    }
+    return std::to_string(dev_idx);
+}
+
+static std::string bench_driver_string(int dev_idx) {
+    std::string target = bench_nvidia_smi_target(dev_idx);
+    std::string cmd = "nvidia-smi --query-gpu=driver_version --format=csv,noheader -i "
+                    + shell_quote(target) + " 2>/dev/null";
+    std::string drv = bench_read_cmd_line(cmd.c_str());
+    if (!drv.empty()) return drv;
+    int drv_ver = 0;
+    if (cudaDriverGetVersion(&drv_ver) == cudaSuccess && drv_ver > 0) {
+        return "cuda-drv-" + std::to_string(drv_ver / 1000) + "." + std::to_string((drv_ver % 1000) / 10);
+    }
+    return "unknown";
+}
+
+static std::string bench_power_cap_string(int dev_idx) {
+    std::string target = bench_nvidia_smi_target(dev_idx);
+    std::string cmd = "nvidia-smi --query-gpu=power.limit --format=csv,noheader,nounits -i "
+                    + shell_quote(target) + " 2>/dev/null";
+    std::string cap = bench_read_cmd_line(cmd.c_str());
+    return cap.empty() ? "unknown" : cap;
+}
+
+static std::string bench_git_hash_string() {
+    std::string sha = bench_read_cmd_line("git rev-parse HEAD 2>/dev/null");
+    if (sha.empty()) return "unknown";
+    std::string dirty = bench_read_cmd_line("git status --porcelain 2>/dev/null");
+    if (!dirty.empty()) sha += "-dirty";
+    return sha;
+}
+
+// Benchmark-only CUDA event pool (created before timing, destroyed on exit).
+struct BenchEventPool {
+    struct MicroEvents {
+        cudaEvent_t pre_h2d  = nullptr;
+        cudaEvent_t post_h2d = nullptr;
+        cudaEvent_t post_fwd = nullptr;
+        cudaEvent_t post_ce  = nullptr;
+        cudaEvent_t post_bwd = nullptr;
+    };
+    std::vector<MicroEvents> micros;
+    cudaEvent_t pre_embed_cast  = nullptr;
+    cudaEvent_t post_embed_cast = nullptr;
+    cudaEvent_t pre_comm  = nullptr;
+    cudaEvent_t post_comm = nullptr;
+    cudaEvent_t pre_opt   = nullptr;
+    cudaEvent_t post_opt  = nullptr;
+    bool step_events_ready = false;
+
+    void ensure_capacity(int n_micros) {
+        if (!step_events_ready) {
+            BENCH_CUDA_CHECK(cudaEventCreate(&pre_embed_cast));
+            BENCH_CUDA_CHECK(cudaEventCreate(&post_embed_cast));
+            BENCH_CUDA_CHECK(cudaEventCreate(&pre_comm));
+            BENCH_CUDA_CHECK(cudaEventCreate(&post_comm));
+            BENCH_CUDA_CHECK(cudaEventCreate(&pre_opt));
+            BENCH_CUDA_CHECK(cudaEventCreate(&post_opt));
+            step_events_ready = true;
+        }
+        while ((int)micros.size() < n_micros) {
+            MicroEvents me{};
+            BENCH_CUDA_CHECK(cudaEventCreate(&me.pre_h2d));
+            BENCH_CUDA_CHECK(cudaEventCreate(&me.post_h2d));
+            BENCH_CUDA_CHECK(cudaEventCreate(&me.post_fwd));
+            BENCH_CUDA_CHECK(cudaEventCreate(&me.post_ce));
+            BENCH_CUDA_CHECK(cudaEventCreate(&me.post_bwd));
+            micros.push_back(me);
+        }
+    }
+
+    void destroy() {
+        const bool driver_ok = (cudaPeekAtLastError() != cudaErrorCudartUnloading);
+        auto drop = [driver_ok](cudaEvent_t& ev) {
+            if (ev) {
+                if (driver_ok) cudaEventDestroy(ev);
+                ev = nullptr;
+            }
+        };
+        for (auto& me : micros) {
+            drop(me.pre_h2d);
+            drop(me.post_h2d);
+            drop(me.post_fwd);
+            drop(me.post_ce);
+            drop(me.post_bwd);
+        }
+        micros.clear();
+        drop(pre_embed_cast);
+        drop(post_embed_cast);
+        drop(pre_comm);
+        drop(post_comm);
+        drop(pre_opt);
+        drop(post_opt);
+        step_events_ready = false;
+    }
+
+    ~BenchEventPool() { destroy(); }
+};
+
+// PLAN_03 §3: Finalize every optimizer step's fact reservations exactly once.
+// Successful commit disarms the guard; skipped/overflow/abandoned/early-exit steps
+// release outstanding reservations from their step metadata exactly once.
+struct ClktStepGuard {
+    PretrainDataset* ds = nullptr;
+    ClktBatchMeta* meta = nullptr;
+    uint64_t* exposed = nullptr;
+    bool active = false;
+
+    ClktStepGuard(PretrainDataset& d, ClktBatchMeta& m, uint64_t& e, bool on)
+        : ds(&d), meta(&m), exposed(&e), active(on) {}
+    ClktStepGuard(const ClktStepGuard&) = delete;
+    ClktStepGuard& operator=(const ClktStepGuard&) = delete;
+    ~ClktStepGuard() {
+        if (active && ds && meta) {
+            ds->discard_batch(*meta);
+            active = false;
+        }
+    }
+    void commit() {
+        if (active && ds && meta) {
+            ds->reconcile_committed_batch(*meta, *exposed);
+            active = false;
+        }
+    }
+    void discard() {
+        if (active && ds && meta) {
+            ds->discard_batch(*meta);
+            active = false;
+        }
+    }
+};
 
 // ─── AdamW hyperparams ─────────────────────────────────────────────────────
 // LR lowered from 3e-4 -> 2e-4 -> 1.5e-4: at seq_len=512+ the model showed
@@ -228,6 +527,13 @@ static uint64_t g_next_eval_tokens  = 0;       // next milestone for eval
 static volatile bool g_stop_requested = false;
 static uint64_t g_tokens_processed = 0;
 static int g_current_phase = 0;
+static int g_last_update_phase = -1;
+static uint64_t g_prev_budget_progress = 0;
+static std::string g_schedule_digest;
+static int g_ref_batch_size = 0;
+static int g_ref_seq_len = 0;
+static int g_ref_world_size = 1;
+static int g_ref_seq_switch_batch = 0;
 static float gnorm_ema           = 0.0f;
 static float lr_adaptive_factor  = 1.0f;
 
@@ -316,7 +622,10 @@ static int run_clkt_eval(const std::string& ckpt_dir,
     if (g_clkt_eval_probes.empty()) return 0;
     const std::string gate_path = ckpt_dir + "/clkt_gate_" + phase_tag + ".txt";
     const std::string gate_tmp  = gate_path + ".tmp";
-    auto write_gate = [&](const std::string& status, int rc) {
+    std::string out_dir = g_clkt_eval_out.empty()
+        ? (ckpt_dir + "/clkt_eval_" + phase_tag)
+        : (g_clkt_eval_out + "/" + phase_tag);
+    auto write_gate = [&](const std::string& status, int rc, const std::string& ckpt_sha = "") {
         std::ofstream gf(gate_tmp, std::ios::binary | std::ios::trunc);
         if (gf) {
             gf << "status=" << status << "\n"
@@ -326,7 +635,11 @@ static int run_clkt_eval(const std::string& ckpt_dir,
                << "step=" << step << "\n"
                << "tokens=" << progress_tokens << "\n"
                << "model=" << model_path << "\n"
-               << "rc=" << rc << "\n";
+               << "out_dir=" << out_dir << "\n";
+            if (!ckpt_sha.empty()) {
+                gf << "checkpoint_sha256=" << ckpt_sha << "\n";
+            }
+            gf << "rc=" << rc << "\n";
             gf.flush();
             gf.close();
             std::error_code ec;
@@ -334,9 +647,6 @@ static int run_clkt_eval(const std::string& ckpt_dir,
         }
     };
     write_gate("pending", -1);
-    std::string out_dir = g_clkt_eval_out.empty()
-        ? (ckpt_dir + "/clkt_eval_" + phase_tag)
-        : (g_clkt_eval_out + "/" + phase_tag);
     if (!fs::exists(g_eval_infer_bin)) {
         fprintf(stderr, "[CLKT-GATE] INCOMPLETE: infer binary missing: %s\n", g_eval_infer_bin.c_str());
         write_gate("incomplete", 127);
@@ -347,6 +657,19 @@ static int run_clkt_eval(const std::string& ckpt_dir,
     std::string env_prefix = (!gpu_vram_free && infer_bin_is_python(g_eval_infer_bin))
         ? "CUDA_VISIBLE_DEVICES='' "
         : "";
+    // Only pass --score_mc when the configured probes file actually carries mc_candidates
+    // (legacy 12-fact manual dev_probes.jsonl has no MC candidates; v2/CrossIC-PT suites do).
+    bool probes_have_mc = false;
+    {
+        std::ifstream pf(g_clkt_eval_probes);
+        std::string pline;
+        while (std::getline(pf, pline)) {
+            if (pline.find("\"mc_candidates\"") != std::string::npos) {
+                probes_have_mc = true;
+                break;
+            }
+        }
+    }
     std::string cmd = env_prefix + "python3 scripts/eval_crosslingual_transfer.py"
         " --checkpoint " + shell_quote(model_path)
         + " --probes " + shell_quote(g_clkt_eval_probes)
@@ -355,59 +678,127 @@ static int run_clkt_eval(const std::string& ckpt_dir,
         + " --infer_bin " + shell_quote(g_eval_infer_bin)
         + " --config " + shell_quote(cfg_path)
         + " --vocab " + shell_quote(g_vocab_dir)
-        + " --persistent_infer --score_mc --infer_ctx 256"
+        + " --persistent_infer"
+        + (probes_have_mc ? " --score_mc" : "")
+        + " --infer_ctx 256"
         + " --strict_gate";
     printf("[CLKT-GATE] Running CLKT dev eval for %s (seq=%d, step=%d)...\n",
            phase_tag.c_str(), phase_seq, step);
     fflush(stdout);
     int raw_rc = system(cmd.c_str());
     int rc = raw_rc;
+    bool killed_or_exec_err = (raw_rc == -1);
 #ifndef _WIN32
-    if (raw_rc != -1 && WIFEXITED(raw_rc)) rc = WEXITSTATUS(raw_rc);
+    if (raw_rc != -1) {
+        if (WIFEXITED(raw_rc)) {
+            rc = WEXITSTATUS(raw_rc);
+        } else {
+            // Signal-terminated or abnormal subprocess exit -> incomplete (2), NOT failed (1) (P3-M6)
+            killed_or_exec_err = true;
+            rc = 2;
+        }
+    }
 #endif
+    if (killed_or_exec_err) {
+        write_gate("incomplete", 2);
+        fprintf(stderr, "[CLKT-GATE] INCOMPLETE (%s, subprocess killed/exec-failed raw_rc=%d) — blocking promotion\n",
+                phase_tag.c_str(), raw_rc);
+        fflush(stderr);
+        return 2;
+    }
     // BUG-02: Verify summary.json explicitly certifies gate_status == "passed" (never trust rc==0 blindly)
     std::string sum_path = out_dir + "/summary.json";
     bool summary_passed = false;
-    if (rc == 0 && fs::exists(sum_path)) {
+    std::string ckpt_sha;
+    if (fs::exists(sum_path)) {
         std::ifstream sf(sum_path);
         std::string sraw((std::istreambuf_iterator<char>(sf)), std::istreambuf_iterator<char>());
-        if (sraw.find("\"gate_status\":\"passed\"") != std::string::npos ||
-            sraw.find("\"gate_status\": \"passed\"") != std::string::npos) {
+        if (rc == 0 &&
+            (sraw.find("\"gate_status\":\"passed\"") != std::string::npos ||
+             sraw.find("\"gate_status\": \"passed\"") != std::string::npos)) {
             summary_passed = true;
+        }
+        size_t sp = sraw.find("\"checkpoint_sha256\"");
+        if (sp != std::string::npos) {
+            size_t col = sraw.find(':', sp + 19);
+            size_t q1 = (col != std::string::npos) ? sraw.find('"', col + 1) : std::string::npos;
+            size_t q2 = (q1 != std::string::npos) ? sraw.find('"', q1 + 1) : std::string::npos;
+            if (q1 != std::string::npos && q2 != std::string::npos && (q2 - q1 - 1) == 64) {
+                ckpt_sha = sraw.substr(q1 + 1, 64);
+            }
         }
     }
     if (rc == 0 && summary_passed) {
-        write_gate("passed", 0);
+        write_gate("passed", 0, ckpt_sha);
         printf("[CLKT-GATE] PASSED (%s)\n", phase_tag.c_str());
         fflush(stdout);
         return 0;
     }
     if (rc == 2 || (rc == 0 && !summary_passed)) {
-        write_gate("incomplete", rc == 0 ? 2 : rc);
+        write_gate("incomplete", rc == 0 ? 2 : rc, ckpt_sha);
         fprintf(stderr, "[CLKT-GATE] INCOMPLETE (%s, rc=%d) — blocking promotion\n",
                 phase_tag.c_str(), rc);
         fflush(stderr);
         return 2;
     }
     if (rc == 3) {
-        write_gate("inconclusive", 3);
+        write_gate("inconclusive", 3, ckpt_sha);
         fprintf(stderr, "[CLKT-GATE] INCONCLUSIVE (%s, rc=3) — insufficient coverage/denominators\n",
                 phase_tag.c_str());
         fflush(stderr);
         return 3;
     }
     if (rc == 4) {
-        write_gate("failed_threshold", 4);
+        write_gate("failed_threshold", 4, ckpt_sha);
         fprintf(stderr, "[CLKT-GATE] FAILED_THRESHOLD (%s, rc=4) — transfer or source acc below promotion threshold\n",
                 phase_tag.c_str());
         fflush(stderr);
         return 4;
     }
-    write_gate("failed", rc);
+    write_gate("failed", rc, ckpt_sha);
     fprintf(stderr, "[CLKT-GATE] FAILED (%s, rc=%d) — blocking promotion to next phase\n",
             phase_tag.c_str(), rc);
     fflush(stderr);
     return 1;
+}
+
+// PLAN_03 §3.5: Phase delivery report + quota gap gate across all ranks.
+static bool check_clkt_quotas_phase(PretrainDataset& dataset, int effective_world,
+                                    uint64_t tolerance_tokens, const std::string& tag) {
+    auto committed = dataset.clkt_group_committed_nonpad();
+#ifdef USE_DDP
+    if (g_use_ddp && effective_world > 1) {
+        // Derive collective key order solely from manifest-declared group targets (identical on every rank)
+        // so rank-local dynamic insertions into clkt_bucket_progress_ can never deadlock NCCL.
+        const auto targets = dataset.clkt_group_targets();
+        std::vector<std::string> sorted_keys;
+        sorted_keys.reserve(targets.size());
+        for (const auto& kv : targets) sorted_keys.push_back(kv.first);
+        std::sort(sorted_keys.begin(), sorted_keys.end());
+        for (const auto& k : sorted_keys) {
+            uint64_t local_val = 0ULL;
+            auto cit = committed.find(k);
+            if (cit != committed.end()) local_val = cit->second;
+            committed[k] = cuda::ddp::allreduce_u64_sum(local_val);
+        }
+    }
+#else
+    (void)effective_world;
+#endif
+    std::string reason;
+    bool ok = dataset.clkt_quota_gap_ok(committed, tolerance_tokens, &reason);
+    bool is_main = true;
+#ifdef USE_DDP
+    if (g_use_ddp) is_main = cuda::ddp::is_main();
+#endif
+    if (is_main) {
+        dataset.report_clkt_quotas(std::cout, &committed);
+        if (!ok) {
+            fprintf(stderr, "[CLKT-QUOTA] FAIL delivery at %s: %s\n", tag.c_str(), reason.c_str());
+            fflush(stderr);
+        }
+    }
+    return ok;
 }
 
 // Pure-OS GPU count detection SAFE to call BEFORE fork() (never touches CUDA runtime!).
@@ -457,19 +848,32 @@ static std::string make_upload_snapshot(const std::string& ckpt_dir, int step) {
     ec.clear();
     fs::create_directories(snap_dir, ec);
     if (ec) return ckpt_dir;
-    const char* files[] = {"ckpt_pretrain.safetensors", "ckpt_optim.safetensors", "train_state.txt"};
+    const char* files[] = {
+        "ckpt_pretrain.safetensors", "ckpt_optim.safetensors", "train_state.txt",
+        "curriculum_run_meta.json", "sampler_commit.txt"
+    };
     bool linked_any = false;
-    for (const char* fn : files) {
-        fs::path src = fs::path(ckpt_dir) / fn;
-        fs::path dst = fs::path(snap_dir) / fn;
+    auto link_or_copy = [&](const fs::path& src, const fs::path& dst) {
         ec.clear();
-        if (!fs::exists(src, ec) || ec) continue;
+        if (!fs::exists(src, ec) || ec) return;
         fs::create_hard_link(src, dst, ec);
         if (ec) {
             ec.clear();
             fs::copy_file(src, dst, fs::copy_options::overwrite_existing, ec);
         }
         if (!ec) linked_any = true;
+    };
+    for (const char* fn : files) {
+        link_or_copy(fs::path(ckpt_dir) / fn, fs::path(snap_dir) / fn);
+    }
+    ec.clear();
+    for (const auto& entry : fs::directory_iterator(ckpt_dir, ec)) {
+        if (ec) break;
+        std::string fn = entry.path().filename().string();
+        if (fn.rfind("sampler_rank", 0) == 0 && fn.size() > 6 &&
+            fn.compare(fn.size() - 6, 6, ".state") == 0) {
+            link_or_copy(entry.path(), fs::path(snap_dir) / fn);
+        }
     }
     return linked_any ? snap_dir : ckpt_dir;
 }
@@ -551,177 +955,14 @@ static std::string fmt_bar(double frac, int width = 20) {
     return b;
 }
 
-// ─── Parse human-readable token counts (e.g. 100B, 1.5B, 250M, 500K) ───────
-static uint64_t parse_token_count(const std::string& raw) {
-    if (raw.empty()) return 0;
-    std::string s = raw;
-    double mult = 1.0;
-    char last = s.back();
-    if (last == 'k' || last == 'K')      { mult = 1e3;  s.pop_back(); }
-    else if (last == 'm' || last == 'M') { mult = 1e6;  s.pop_back(); }
-    else if (last == 'b' || last == 'B') { mult = 1e9;  s.pop_back(); }
-    else if (last == 't' || last == 'T') { mult = 1e12; s.pop_back(); }
-    double val = std::stod(s);
-    if (val <= 0.0) return 0;
-    return (uint64_t)(val * mult + 0.5);
-}
-
-// ─── Phase configuration (curriculum learning) ─────────────────────────────
-struct PhaseConfig {
-    int seq_len;
-    uint64_t tokens;
-    float rope_theta_global = 0.0f; // 0 = keep current ROPE_THETA_GLOBAL
-    std::string label;
-};
+// ─── Parse human-readable token counts & curriculum schedule (shared CPU header) ──
+using curriculum::parse_token_count;
+using curriculum::PhaseConfig;
+using curriculum::get_phase_for_tokens;
+using curriculum::get_seq_len_for_tokens;
+using curriculum::get_phase_idx_for_tokens;
 
 static std::vector<PhaseConfig> compute_phases(uint64_t total_tokens) {
-    if (!g_curriculum_spec.empty()) {
-        std::vector<PhaseConfig> out;
-        if (g_curriculum_spec == "100b" || g_curriculum_spec == "100B") {
-            // Approved 100B Muon+WSD curriculum (quality equiv ~150B AdamW):
-            //   72B@4K -> 10B@8K -> 6B@16K -> 4B@32K (theta->1M) -> 6B@4K anneal -> 2B@32K anneal
-            out = {
-                { 4096, 72'000'000'000ULL,  500000.0f, "base_4k"   },
-                { 8192, 10'000'000'000ULL,  500000.0f, "mid_8k"    },
-                {16384,  6'000'000'000ULL,  750000.0f, "long_16k"  },
-                {32768,  4'000'000'000ULL, 1000000.0f, "long_32k"  },
-                { 4096,  6'000'000'000ULL, 1000000.0f, "anneal_4k" },
-                {32768,  2'000'000'000ULL, 1000000.0f, "anneal_32k"},
-            };
-        } else if (g_curriculum_spec == "180b_128k" || g_curriculum_spec == "180B_128K") {
-            // Tier A 1.37B 6-language 180B progressive curriculum up to 128K context.
-            // At each context escalation (4K->8K->16K->32K->64K->128K), the trainer
-            // saves & synchronously uploads a checkpoint, then probes GPU VRAM for the
-            // next context size — continuing if it fits, or stopping cleanly if OOM.
-            out = {
-                {  4096, 120'000'000'000ULL,  500000.0f, "base_4k"   },
-                {  8192,  20'000'000'000ULL,  500000.0f, "mid_8k"    },
-                { 16384,  12'000'000'000ULL,  750000.0f, "long_16k"  },
-                { 32768,  10'000'000'000ULL, 1000000.0f, "long_32k"  },
-                { 65536,   9'000'000'000ULL, 2500000.0f, "long_64k"  },
-                {131072,   9'000'000'000ULL, 5000000.0f, "long_128k" },
-            };
-        } else if (g_curriculum_spec == "220b_128k" || g_curriculum_spec == "220B_128K") {
-            // Tier A 1.37B 6-language Plan v3.1 8-phase progressive curriculum (4K->128K + WSD Annealing).
-            // Places full 128K native RoPE (theta=5.0M) adaptation at FULL peak LR (p5: 188B->200B)
-            // BEFORE the 20B WSD decay annealing (p6: 12B@16K + p7: 8B@128K, keeping theta=5.0M constant),
-            // paired with 3-stage Domain & Language Shifting inside PretrainDataset (p0 -> p1..p5 -> p6..p7).
-            out = {
-                {  4096, 130'000'000'000ULL,  500000.0f, "base_4k"     },
-                {  8192,  22'000'000'000ULL,  500000.0f, "mid_8k"      },
-                { 16384,  14'000'000'000ULL,  750000.0f, "long_16k"    },
-                { 32768,  12'000'000'000ULL, 1000000.0f, "long_32k"    },
-                { 65536,  10'000'000'000ULL, 2500000.0f, "long_64k"    },
-                {131072,  12'000'000'000ULL, 5000000.0f, "long_128k"   },
-                { 16384,  12'000'000'000ULL, 5000000.0f, "anneal_16k"  },
-                {131072,   8'000'000'000ULL, 5000000.0f, "anneal_128k" },
-            };
-        } else if (g_curriculum_spec == "225b_128k" || g_curriculum_spec == "225B_128K") {
-            // Tier A 1.37B 6-language Plan v3.2 8-phase progressive curriculum (225B exact):
-            // Keeps ALL 12 industry domains 100% untouched (215.60B) + adds Domain #13 unknown (9.40B)
-            // on top (S0: 133.0B, S1: 71.5B, S2 WSD Annealing: 20.5B @ theta=5.0M constant).
-            out = {
-                {  4096, 133'000'000'000ULL,  500000.0f, "base_4k"     },
-                {  8192,  23'000'000'000ULL,  500000.0f, "mid_8k"      },
-                { 16384,  14'500'000'000ULL,  750000.0f, "long_16k"    },
-                { 32768,  12'000'000'000ULL, 1000000.0f, "long_32k"    },
-                { 65536,  10'000'000'000ULL, 2500000.0f, "long_64k"    },
-                {131072,  12'000'000'000ULL, 5000000.0f, "long_128k"   },
-                { 16384,  12'500'000'000ULL, 5000000.0f, "anneal_16k"  },
-                {131072,   8'000'000'000ULL, 5000000.0f, "anneal_128k" },
-            };
-        } else if (g_curriculum_spec == "235b_128k" || g_curriculum_spec == "235B_128K") {
-            // Tier A 1.37B 6-language Plan v3.3 8-phase progressive curriculum (235B exact):
-            // Keeps all 11 other industry domains 100% untouched (212.30B) + boosts cybersec_standards
-            // (3.30B -> 8.50B, 3.62%) + unknown (9.40B -> 14.20B, 6.04%) = 235.00B exact
-            // (S0: 139.0B, S1: 74.5B w/ 128K@Peak LR, S2 WSD Annealing: 21.5B @ theta=5.0M constant).
-            out = {
-                {  4096, 139'000'000'000ULL,  500000.0f, "base_4k"     },
-                {  8192,  24'000'000'000ULL,  500000.0f, "mid_8k"      },
-                { 16384,  15'000'000'000ULL,  750000.0f, "long_16k"    },
-                { 32768,  13'000'000'000ULL, 1000000.0f, "long_32k"    },
-                { 65536,  10'500'000'000ULL, 2500000.0f, "long_64k"    },
-                {131072,  12'000'000'000ULL, 5000000.0f, "long_128k"   },
-                { 16384,  13'000'000'000ULL, 5000000.0f, "anneal_16k"  },
-                {131072,   8'500'000'000ULL, 5000000.0f, "anneal_128k" },
-            };
-        } else if (g_curriculum_spec == "240b_128k" || g_curriculum_spec == "240B_128K") {
-            // Tier A 1.37B 6-language Plan v3.4 8-phase progressive curriculum (240B exact):
-            // Keeps all 11 other industry domains 100% untouched (212.30B) + unknown (14.20B, 5.92%)
-            // + flagship specialty cybersec_standards (8.50B -> 13.50B, 5.62% / 6.36% in Stage 2)
-            // = 240.00B exact (S0: 142.0B, S1: 76.0B w/ 128K@Peak LR, S2 WSD Annealing: 22.0B @ theta=5.0M constant).
-            out = {
-                {  4096, 142'000'000'000ULL,  500000.0f, "base_4k"     },
-                {  8192,  24'500'000'000ULL,  500000.0f, "mid_8k"      },
-                { 16384,  15'500'000'000ULL,  750000.0f, "long_16k"    },
-                { 32768,  13'000'000'000ULL, 1000000.0f, "long_32k"    },
-                { 65536,  11'000'000'000ULL, 2500000.0f, "long_64k"    },
-                {131072,  12'000'000'000ULL, 5000000.0f, "long_128k"   },
-                { 16384,  13'500'000'000ULL, 5000000.0f, "anneal_16k"  },
-                {131072,   8'500'000'000ULL, 5000000.0f, "anneal_128k" },
-            };
-        } else if (g_curriculum_spec == "260b_128k" || g_curriculum_spec == "260B_128K") {
-            // Tier A 1.37B 6-language Plan v3.5 8-phase progressive curriculum (260B exact):
-            // 5-Domain Precision Patch (0 tokens reduced from any other domain):
-            //   code_docs 34.50B (S2 20.0%), math_reasoning 24.20B (S2 14.4%),
-            //   parallel_bridges 11.70B (4.50%, front-loaded S0 4.80% CrossIC-PT + Anchors),
-            //   books_literature 16.15B (64K-128K non-EN Wikisource + DOAB),
-            //   natural_sciences 15.05B / medicine 12.00B / law 11.70B, cybersec 13.50B, unknown 14.20B.
-            //   (S0: 152.0B, S1: 83.0B w/ 13B@128K Peak LR, S2 WSD Annealing: 25.0B @ theta=5.0M constant).
-            out = {
-                {  4096, 152'000'000'000ULL,  500000.0f, "base_4k"     },
-                {  8192,  26'500'000'000ULL,  500000.0f, "mid_8k"      },
-                { 16384,  17'000'000'000ULL,  750000.0f, "long_16k"    },
-                { 32768,  14'500'000'000ULL, 1000000.0f, "long_32k"    },
-                { 65536,  12'000'000'000ULL, 2500000.0f, "long_64k"    },
-                {131072,  13'000'000'000ULL, 5000000.0f, "long_128k"   },
-                { 16384,  15'500'000'000ULL, 5000000.0f, "anneal_16k"  },
-                {131072,   9'500'000'000ULL, 5000000.0f, "anneal_128k" },
-            };
-        } else {
-            // Parse comma-separated "seq:tokens[@theta]" entries
-            size_t start = 0;
-            int idx = 0;
-            while (start < g_curriculum_spec.size()) {
-                size_t comma = g_curriculum_spec.find(',', start);
-                std::string tok = (comma == std::string::npos)
-                                ? g_curriculum_spec.substr(start)
-                                : g_curriculum_spec.substr(start, comma - start);
-                start = (comma == std::string::npos) ? g_curriculum_spec.size() : (comma + 1);
-                if (tok.empty()) continue;
-                size_t colon = tok.find(':');
-                if (colon == std::string::npos) {
-                    fprintf(stderr, "[ERR] Invalid --curriculum entry '%s' (expected seq:tokens[@theta])\n",
-                            tok.c_str());
-                    std::exit(1);
-                }
-                int seq_val = std::stoi(tok.substr(0, colon));
-                std::string rest = tok.substr(colon + 1);
-                float theta_val = 0.0f;
-                size_t at_pos = rest.find('@');
-                if (at_pos != std::string::npos) {
-                    theta_val = std::stof(rest.substr(at_pos + 1));
-                    rest = rest.substr(0, at_pos);
-                }
-                uint64_t tok_val = parse_token_count(rest);
-                if (seq_val <= 0 || tok_val == 0) {
-                    fprintf(stderr, "[ERR] Invalid --curriculum values in '%s'\n", tok.c_str());
-                    std::exit(1);
-                }
-                out.push_back({seq_val, tok_val, theta_val, "p" + std::to_string(++idx)});
-            }
-        }
-        for (auto& p : out) {
-            if (p.seq_len > MAX_SEQ_LEN) {
-                fprintf(stderr, "[ERR] Curriculum seq_len=%d exceeds max_seq_len=%d in arch config\n",
-                        p.seq_len, MAX_SEQ_LEN);
-                std::exit(1);
-            }
-        }
-        if (!out.empty()) return out;
-    }
-
-    // Automatic long-context extension trigger (legacy fallback when --curriculum is not set):
     uint64_t switch_tokens = 9'000'000'000ULL;
     if (const char* env_tok = std::getenv("TW_SEQ_SWITCH_TOKENS"); env_tok && *env_tok) {
         switch_tokens = std::strtoull(env_tok, nullptr, 10);
@@ -730,39 +971,70 @@ static std::vector<PhaseConfig> compute_phases(uint64_t total_tokens) {
     if (const char* env_seq = std::getenv("TW_SEQ_SWITCH_LEN"); env_seq && *env_seq) {
         switch_seq = std::atoi(env_seq);
     }
-    if (switch_seq > MAX_SEQ_LEN) switch_seq = MAX_SEQ_LEN;
-
-    if (switch_tokens > 0 && total_tokens > switch_tokens && g_max_seq < switch_seq) {
-        return {
-            {g_max_seq, switch_tokens, 0.0f, "p1"},
-            {switch_seq, total_tokens - switch_tokens, 0.0f, "p2"}
-        };
+    try {
+        return curriculum::compute_phases(
+            g_curriculum_spec, total_tokens, g_max_seq, MAX_SEQ_LEN, switch_tokens, switch_seq);
+    } catch (const std::exception& e) {
+        fprintf(stderr, "[ERR] %s\n", e.what());
+        std::exit(1);
     }
-    return {{g_max_seq, total_tokens, 0.0f, "p1"}};
 }
 
-const PhaseConfig& get_phase_for_tokens(uint64_t processed, const std::vector<PhaseConfig>& phases) {
-    uint64_t cum = 0;
-    for (const auto& p : phases) {
-        cum += p.tokens;
-        if (processed < cum) return p;
+static bool write_curriculum_run_meta(const std::string& ckpt_dir,
+                                      const std::vector<PhaseConfig>& phases,
+                                      const std::vector<float>& phase_thetas,
+                                      size_t active_phase) {
+    auto json_esc = [](const std::string& s) {
+        std::string out;
+        out.reserve(s.size() + 4);
+        for (char c : s) {
+            if (c == '\\' || c == '"') { out.push_back('\\'); out.push_back(c); }
+            else if (c == '\n') out += "\\n";
+            else if (c == '\r') out += "\\r";
+            else if (c == '\t') out += "\\t";
+            else out.push_back(c);
+        }
+        return out;
+    };
+    std::error_code ec;
+    fs::create_directories(ckpt_dir, ec);
+    const std::string mpath = ckpt_dir + "/curriculum_run_meta.json";
+    const std::string mtmp  = mpath + ".tmp";
+    std::ofstream mf(mtmp, std::ios::binary | std::ios::trunc);
+    if (!mf) return false;
+    mf << "{\n"
+       << "  \"curriculum_spec\": \"" << json_esc(g_curriculum_spec) << "\",\n"
+       << "  \"schedule_digest\": \"" << json_esc(g_schedule_digest) << "\",\n"
+       << "  \"max_tokens\": " << g_max_tokens << ",\n"
+       << "  \"arch_max_seq_len\": " << MAX_SEQ_LEN << ",\n"
+       << "  \"ref_batch_size\": " << g_ref_batch_size << ",\n"
+       << "  \"ref_seq_len\": " << g_ref_seq_len << ",\n"
+       << "  \"effective_batch_size\": " << g_batch_size << ",\n"
+       << "  \"global_batch_tokens\": " << g_global_batch_tokens << ",\n"
+       << "  \"grad_accum\": " << g_grad_accum << ",\n"
+       << "  \"world_size\": " << g_ref_world_size << ",\n"
+       << "  \"seq_switch_batch\": " << g_ref_seq_switch_batch << ",\n"
+       << "  \"active_phase\": " << active_phase << ",\n"
+       << "  \"phases\": [\n";
+    for (size_t i = 0; i < phases.size(); ++i) {
+        const auto& p = phases[i];
+        const float eff_theta = (i < phase_thetas.size())
+            ? phase_thetas[i]
+            : (p.rope_theta_global > 0.0f ? p.rope_theta_global : ROPE_THETA_GLOBAL);
+        mf << "    {\"index\": " << i
+           << ", \"seq_len\": " << p.seq_len
+           << ", \"tokens\": " << p.tokens
+           << ", \"theta\": " << eff_theta
+           << ", \"label\": \"" << json_esc(p.label) << "\"}"
+           << (i + 1 < phases.size() ? "," : "") << "\n";
     }
-    return phases.back();
-}
-
-uint64_t get_seq_len_for_tokens(uint64_t processed, const std::vector<PhaseConfig>& phases) {
-    if (phases.empty()) return 256;
-    return (uint64_t)get_phase_for_tokens(processed, phases).seq_len;
-}
-
-size_t get_phase_idx_for_tokens(uint64_t processed, const std::vector<PhaseConfig>& phases) {
-    if (phases.empty()) return 0;
-    uint64_t cum = 0;
-    for (size_t i = 0; i < phases.size(); i++) {
-        cum += phases[i].tokens;
-        if (processed < cum) return i;
-    }
-    return phases.size() - 1;
+    mf << "  ]\n}\n";
+    mf.flush();
+    bool ok = mf.good();
+    mf.close();
+    if (!ok) return false;
+    fs::rename(mtmp, mpath, ec);
+    return !ec;
 }
 
 // ─── WSD (Warmup-Stable-Decay) LR schedule (TOKEN-based, hardware-invariant) ─
@@ -1171,6 +1443,15 @@ bool save_checkpoint(const std::string& dir,
         ss << "extension_anchor=" << g_extension_anchor << "\n";
         ss << "step=" << step << "\n";
         ss << "phase=" << g_current_phase << "\n";
+        ss << "last_update_phase=" << (g_last_update_phase >= 0 ? g_last_update_phase : g_current_phase) << "\n";
+        ss << "prev_budget_progress=" << g_prev_budget_progress << "\n";
+        if (!g_schedule_digest.empty()) ss << "schedule_digest=" << g_schedule_digest << "\n";
+        if (g_ref_batch_size > 0) ss << "ref_batch_size=" << g_ref_batch_size << "\n";
+        if (g_ref_seq_len > 0) ss << "ref_seq_len=" << g_ref_seq_len << "\n";
+        ss << "ref_global_batch_tokens=" << g_global_batch_tokens << "\n";
+        ss << "ref_grad_accum=" << g_grad_accum << "\n";
+        ss << "ref_world_size=" << g_ref_world_size << "\n";
+        ss << "ref_seq_switch_batch=" << g_ref_seq_switch_batch << "\n";
         ss << "ema_loss=" << ema_loss_val << "\n";
         ss << "ema_local_min=" << ema_local_min_val << "\n";
         ss << "lr_decay_factor=" << lr_decay_val << "\n";
@@ -1395,7 +1676,10 @@ int main(int argc, char** argv) {
         else if (arg == "--min_lr" && i+1 < argc)        g_min_lr_override = std::max(0.0f, std::stof(argv[++i]));
         else if (arg == "--curriculum" && i+1 < argc)    g_curriculum_spec = argv[++i];
         else if (arg == "--batch_size" && i+1 < argc) g_batch_size = std::stoi(argv[++i]);
-        else if ((arg == "--seq" || arg == "--max_seq") && i+1 < argc) g_max_seq = std::stoi(argv[++i]);
+        else if ((arg == "--seq" || arg == "--max_seq") && i+1 < argc) {
+            g_max_seq = std::stoi(argv[++i]);
+            g_seq_explicit = true;
+        }
         else if (arg == "--grad_accum" && i+1 < argc) g_grad_accum = std::max(1, std::stoi(argv[++i]));
         else if (arg == "--global_batch_tokens" && i+1 < argc) g_global_batch_tokens = std::stoull(argv[++i]);
         else if (arg == "--ce_chunk_size" && i+1 < argc) g_ce_chunk_size = std::max(0, std::stoi(argv[++i]));
@@ -1407,10 +1691,10 @@ int main(int argc, char** argv) {
         else if (arg == "--fp8_fast_accum")           g_fp8_fast_accum = true;
         else if (arg == "--grad_ckpt" && i+1 < argc) {
             std::string cm = argv[++i];
-            if (cm == "off")       g_grad_ckpt = GradCkptMode::Off;
-            else if (cm == "on")   g_grad_ckpt = GradCkptMode::On;
-            else if (cm == "auto") g_grad_ckpt = GradCkptMode::Auto;
-            else { fprintf(stderr, "[ERR] --grad_ckpt must be 'off', 'on', or 'auto'\n"); return 1; }
+            if (!parse_grad_ckpt_mode(cm, g_grad_ckpt)) {
+                fprintf(stderr, "[ERR] --grad_ckpt must be 'off', 'on', 'auto', 'selective', 'swa' (or 'global_keep'), or 'every2'\n");
+                return 1;
+            }
         }
         else if (arg == "--lr" && i+1 < argc)         g_lr = std::stof(argv[++i]);
         else if (arg == "--grad_clip" && i+1 < argc) g_grad_clip = std::stof(argv[++i]);
@@ -1446,7 +1730,22 @@ int main(int argc, char** argv) {
         else if (arg == "--eval_retention_baseline" && i+1 < argc) g_eval_retention_baseline = argv[++i];
         else if (arg == "--eval_6lang_out" && i+1 < argc)   g_eval_6lang_out = argv[++i];
         else if (arg == "--seed" && i+1 < argc)             g_seed = std::stoull(argv[++i]);
+        else if (arg == "--reuse_host_buffers")             g_reuse_host_buffers = true;
+        else if (arg == "--no_reuse_host_buffers")          g_reuse_host_buffers = false;
+        else if (arg == "--strict_global_batch")            g_strict_global_batch = true;
+        else if (arg == "--bench_jsonl" && i+1 < argc)      g_bench_jsonl = argv[++i];
+        else if (arg == "--bench_replay_sig" && i+1 < argc) g_bench_replay_sig = argv[++i];
+        else if (arg == "--bench_warmup" && i+1 < argc)     g_bench_warmup = std::stoi(argv[++i]);
+        else if (arg == "--bench_steps" && i+1 < argc)      g_bench_steps = std::stoi(argv[++i]);
+        else if (arg == "--bench_events")                   g_bench_events = true;
+        else if (arg == "--h2d_split_oversize")             g_h2d_split_oversize = true;
+        else if (arg == "--h2d_slot_kb" && i+1 < argc)      g_h2d_slot_kb = std::stoi(argv[++i]);
+        else if (arg == "--h2d_slots" && i+1 < argc)        g_h2d_slots = std::stoi(argv[++i]);
+        else if (arg == "--h2d_stats")                      g_h2d_stats = true;
+        else if (arg == "--enable_token_cache")             g_enable_token_cache = true;
+        else if (arg == "--ddp_event_handoff")              g_ddp_event_handoff = true;
         else if (arg == "--resume")                   g_resume = true;
+        else if (arg == "--init_from" && i+1 < argc)  g_init_from = argv[++i];
         else if (arg == "--ddp")                      g_use_ddp = true;
         else if (arg == "--num_gpus" && i+1 < argc)   g_num_gpus = std::stoi(argv[++i]);
         else if (arg == "--help") {
@@ -1484,7 +1783,7 @@ int main(int argc, char** argv) {
             printf("  --seq <N>                 Sequence length (single-phase) [2048]\n");
             printf("  --grad_accum <N>          Gradient accumulation micro-steps [1]\n");
             printf("  --global_batch_tokens <N> Target tokens/global step (auto-sets grad_accum) [0=off]\n");
-            printf("  --grad_ckpt <mode>        Activation checkpointing: 'auto', 'on', 'off' [auto]\n");
+            printf("  --grad_ckpt <mode>        Activation checkpointing: 'auto', 'on', 'off', 'selective', 'swa', 'every2' [auto]\n");
             printf("  --ce_chunk_size <N>       Chunked LM-head/CE token block size (0=unchunked) [2048]\n");
             printf("  --z_loss <float>          Fused Z-loss coefficient (0=off) [1e-4]\n");
             printf("  --no_doc_mask             Disable intra-document attention mask & RoPE pos reset\n");
@@ -1502,8 +1801,22 @@ int main(int argc, char** argv) {
             printf("  --eval_infer_bin <PATH>   Path to infer binary [./build_infer/infer]\n");
             printf("  --log_every <N>           Log every N steps [10]\n");
             printf("  --resume                  Resume from checkpoint\n");
+            printf("  --init_from <path>        Load model weights only from .safetensors (cold optimizer, step=0, fresh sampler)\n");
             printf("  --ddp                     Enable multi-GPU DDP (NCCL)\n");
             printf("  --num_gpus <N>            Number of GPUs for DDP [0=auto]\n");
+            printf("  --reuse_host_buffers      Opt-in: hoist & reuse per-micro host batch vectors [off]\n");
+            printf("  --strict_global_batch     Opt-in: reject global_batch_tokens %% (world*B*S) != 0 [off]\n");
+            printf("  --bench_jsonl <path>      Opt-in: write per-rank attempt & window summary JSONL [off]\n");
+            printf("  --bench_replay_sig <path> Opt-in: write separate per-step replay signature JSONL [off]\n");
+            printf("  --bench_warmup <N>        Accepted warmup updates before timed window [20]\n");
+            printf("  --bench_steps <N>         Stop after N measured accepted updates (0=budget) [0]\n");
+            printf("  --bench_events            Opt-in: record per-stage CUDA event timings [off]\n");
+            printf("  --h2d_split_oversize      Opt-in: split H2D copies > slot_bytes on compute_stream [off]\n");
+            printf("  --h2d_slot_kb <N>         Pinned H2D ring slot size in KiB [256]\n");
+            printf("  --h2d_slots <N>           Pinned H2D ring slot count (1..32) [8]\n");
+            printf("  --h2d_stats               Opt-in: print H2D upload counters at exit [off]\n");
+            printf("  --enable_token_cache      Opt-in: producer-local bounded token cache [off]\n");
+            printf("  --ddp_event_handoff       Opt-in: event-ordered compute<->NCCL handoff [off]\n");
             return 0;
         }
         else {
@@ -1515,13 +1828,29 @@ int main(int argc, char** argv) {
     // Validate positive CLI numeric parameters before any GPU initialization
     if (g_batch_size <= 0 || g_max_seq <= 1 || g_grad_accum <= 0 ||
         g_save_every <= 0 || g_log_every <= 0 || g_max_tokens == 0 ||
+        g_bench_warmup < 0 || g_bench_steps < 0 ||
+        g_h2d_slot_kb <= 0 || g_h2d_slots < 1 || g_h2d_slots > cuda::CudaContext::kMaxH2DSlots ||
         !std::isfinite(g_lr) || g_lr <= 0.0f ||
         !std::isfinite(g_loss_scale) || g_loss_scale < 1.0f ||
         !std::isfinite(g_grad_clip) || g_grad_clip < 0.0f) {
         fprintf(stderr, "[ERR] Invalid CLI parameters: batch_size=%d seq=%d grad_accum=%d "
-                        "save_every=%d log_every=%d max_tokens=%llu lr=%g loss_scale=%g grad_clip=%g\n",
+                        "save_every=%d log_every=%d max_tokens=%llu lr=%g loss_scale=%g grad_clip=%g "
+                        "bench_warmup=%d bench_steps=%d h2d_slot_kb=%d h2d_slots=%d\n",
                 g_batch_size, g_max_seq, g_grad_accum, g_save_every, g_log_every,
-                (unsigned long long)g_max_tokens, g_lr, g_loss_scale, g_grad_clip);
+                (unsigned long long)g_max_tokens, g_lr, g_loss_scale, g_grad_clip,
+                g_bench_warmup, g_bench_steps, g_h2d_slot_kb, g_h2d_slots);
+        return 1;
+    }
+    if (g_bench_events && g_bench_jsonl.empty()) {
+        fprintf(stderr, "[ERR][BENCH] --bench_events requires --bench_jsonl\n");
+        return 1;
+    }
+    if (g_resume && !g_init_from.empty()) {
+        fprintf(stderr, "[ERR] --resume and --init_from are mutually exclusive\n");
+        return 1;
+    }
+    if (!g_init_from.empty() && !fs::is_regular_file(g_init_from)) {
+        fprintf(stderr, "[ERR] --init_from checkpoint not found: %s\n", g_init_from.c_str());
         return 1;
     }
     if (g_debug_steps > 0) ts::g_debug_fwd_count = g_debug_steps;
@@ -1530,6 +1859,7 @@ int main(int argc, char** argv) {
     // Architecture must be resolved before any tensor is sized.
     if (!g_arch_config.empty() && !arch::load(g_arch_config, g_arch)) return 1;
     sync_arch();
+    const float arch_initial_rope_theta = g_arch.rope_theta_global;
 
     // RoPE tables are cut to MAX_SEQ_LEN; a longer --seq would index past them.
     if (g_max_seq > MAX_SEQ_LEN) {
@@ -1557,6 +1887,9 @@ int main(int argc, char** argv) {
 #endif
     }
     if (!g_use_ddp) g_num_gpus = 1;
+
+    // Configure H2D ring before cuda::ctx.init() (all default to baseline: split=off, 256 KiB x 8)
+    cuda::ctx.configure_h2d(g_h2d_split_oversize, (size_t)g_h2d_slot_kb * 1024ULL, g_h2d_slots);
 
     // For DDP we MUST fork BEFORE any CUDA call (CUDA context does not survive
     // fork). So: fork first -> ctx.init(local device) -> create NCCL comm.
@@ -1719,6 +2052,18 @@ int main(int argc, char** argv) {
     // ─── Cross-platform resume: detect LR/clip changes, trigger warmup ────
     float saved_lr = g_lr;           // default: same as current
     uint64_t saved_tok_fingerprint = 0;
+    std::string saved_schedule_digest;
+    int saved_ref_batch_size = 0;
+    int saved_ref_seq_len = 0;
+    bool seen_saved_global_batch = false;
+    uint64_t saved_global_batch_tokens = 0;
+    bool seen_saved_grad_accum = false;
+    int saved_grad_accum = 0;
+    bool seen_saved_world_size = false;
+    int saved_world_size = 0;
+    bool seen_saved_seq_switch_batch = false;
+    int saved_seq_switch_batch = 0;
+    bool seen_saved_rope_theta = false;
     float saved_grad_clip = g_grad_clip;
     bool lr_changed = false;
     bool clip_changed = false;
@@ -1755,55 +2100,80 @@ int main(int argc, char** argv) {
     static constexpr int   kRecoveryStableSteps  = 100;
     int phase_switch_step = 0;    // set after resume block
 
-    // ─── Resume checkpoint ─────────────────────────────────────────────────
+    // ─── Resume checkpoint OR weights-only --init_from ─────────────────────
     int start_step = 0;
+    bool resumed_from_ckpt = false;
+    auto load_model_weights_from = [&](const std::string& weights_path, const char* tag) -> bool {
+        printf("[%s] Loading weights: %s\n", tag, weights_path.c_str());
+        try {
+            SafeTensorsLoader loader(weights_path);
+
+            auto verify_and_load_param = [&](cuda::CudaTensor& t, const std::string& name) {
+                const TensorDesc& td = loader.tensor(name);
+                if (td.numel() != t.numel()) {
+                    throw std::runtime_error("Shape/numel mismatch on '" + name +
+                                             "': ckpt=" + std::to_string(td.numel()) +
+                                             " vs model=" + std::to_string(t.numel()));
+                }
+                std::vector<act_t> pbuf(t.numel());
+                loader.read_into_act(name, pbuf.data(), t.numel());
+                cudaMemcpy(t.data, pbuf.data(), t.nbytes, cudaMemcpyHostToDevice);
+            };
+
+            verify_and_load_param(params[0], "embed.weight");
+
+            const char* layer_names[ts::kLayerParams] = {
+                "wq","wk","wv","wo","w1","w2","w3","rms_attn","rms_ffn","q_norm","k_norm"
+            };
+            for (int l = 0; l < N_LAYERS; l++) {
+                int base = ts::layer_base(l);
+                for (int n = 0; n < ts::kLayerParams; n++) {
+                    std::string tname = "layer." + std::to_string(l) + "." + layer_names[n] + ".weight";
+                    if (n >= 9 && !loader.has_tensor(tname)) {
+                        // Backward-compatible with pre-QK-Norm checkpoints: keep ones init
+                        continue;
+                    }
+                    verify_and_load_param(params[base + n], tname);
+                }
+            }
+
+            verify_and_load_param(params[ts::final_rms_index(N_LAYERS)], "final_rms.weight");
+
+            // Rebuild FP32 master weights from loaded BF16/FP16 params
+            for (size_t i = 0; i < params.size(); i++) {
+                master_params[i] = cuda::astype(params[i], cuda::DType::F32);
+            }
+            return true;
+        } catch (const std::exception& e) {
+            fprintf(stderr, "[ERR][%s] Failed to load weights (%s): %s\n",
+                    tag, weights_path.c_str(), e.what());
+            return false;
+        }
+    };
+
+    if (!g_init_from.empty()) {
+        if (!load_model_weights_from(g_init_from, "INIT-FROM")) return 1;
+        printf("[INIT-FROM] Loaded warm-start weights only (cold optimizer, step=0, fresh dataset/sampler)\n");
+    }
+
     if (g_resume) {
         std::string ckpt_path = g_checkpoint_dir + "/ckpt_pretrain.safetensors";
         std::string state_path = g_checkpoint_dir + "/train_state.txt";
-        if (fs::exists(ckpt_path)) {
-            printf("[RESUME] Loading: %s\n", ckpt_path.c_str());
+        const bool has_ckpt = fs::exists(ckpt_path);
+        const bool has_state = fs::exists(state_path);
+        if (has_ckpt != has_state) {
+            fprintf(stderr, "[ERR][RESUME] Incomplete checkpoint pair in %s (ckpt_pretrain.safetensors=%s, train_state.txt=%s); "
+                            "refusing ambiguous partial resume\n",
+                    g_checkpoint_dir.c_str(), has_ckpt ? "present" : "missing", has_state ? "present" : "missing");
+            return 1;
+        }
+        if (has_ckpt) {
+            resumed_from_ckpt = true;
+            if (!load_model_weights_from(ckpt_path, "RESUME")) return 1;
             try {
-                SafeTensorsLoader loader(ckpt_path);
-
-                auto verify_and_load_param = [&](cuda::CudaTensor& t, const std::string& name) {
-                    const TensorDesc& td = loader.tensor(name);
-                    if (td.numel() != t.numel()) {
-                        throw std::runtime_error("Shape/numel mismatch on '" + name +
-                                                 "': ckpt=" + std::to_string(td.numel()) +
-                                                 " vs model=" + std::to_string(t.numel()));
-                    }
-                    std::vector<act_t> pbuf(t.numel());
-                    loader.read_into_act(name, pbuf.data(), t.numel());
-                    cudaMemcpy(t.data, pbuf.data(), t.nbytes, cudaMemcpyHostToDevice);
-                };
-
-                // Load embedding
-                verify_and_load_param(params[0], "embed.weight");
-
-                // Load layers
                 const char* layer_names[ts::kLayerParams] = {
                     "wq","wk","wv","wo","w1","w2","w3","rms_attn","rms_ffn","q_norm","k_norm"
                 };
-                for (int l = 0; l < N_LAYERS; l++) {
-                    int base = ts::layer_base(l);
-                    for (int n = 0; n < ts::kLayerParams; n++) {
-                        std::string tname = "layer." + std::to_string(l) + "." + layer_names[n] + ".weight";
-                        if (n >= 9 && !loader.has_tensor(tname)) {
-                            // Backward-compatible with pre-QK-Norm checkpoints: keep ones init
-                            continue;
-                        }
-                        verify_and_load_param(params[base + n], tname);
-                    }
-                }
-
-                // Load final RMS
-                verify_and_load_param(params[ts::final_rms_index(N_LAYERS)], "final_rms.weight");
-
-                // Default FP32 master weights from loaded BF16/FP16 params (overridden below
-                // if ckpt_optim.safetensors contains full-precision FP32 master.* tensors)
-                for (size_t i = 0; i < params.size(); i++) {
-                    master_params[i] = cuda::astype(params[i], cuda::DType::F32);
-                }
 
                 // ─── Load optimizer states + FP32 master weights if available ───
                 std::string optim_path = g_checkpoint_dir + "/ckpt_optim.safetensors";
@@ -1855,7 +2225,9 @@ int main(int argc, char** argv) {
             }
 
             // Restore training state
+            bool seen_step_line = false;
             if (fs::exists(state_path)) {
+                try {
                 std::ifstream sf(state_path);
                 std::string line;
                 while (std::getline(sf, line)) {
@@ -1915,10 +2287,42 @@ int main(int argc, char** argv) {
                     }
                     else if (line.find("extension_anchor=") == 0)
                         g_extension_anchor = parse_ull("extension_anchor", 17);
-                    else if (line.find("step=") == 0)
+                    else if (line.find("step=") == 0) {
                         start_step = parse_int("step", 5);
+                        seen_step_line = true;
+                    }
                     else if (line.find("phase=") == 0)
                         g_current_phase = parse_int("phase", 6);
+                    else if (line.find("last_update_phase=") == 0)
+                        g_last_update_phase = parse_int("last_update_phase", 18);
+                    else if (line.find("prev_budget_progress=") == 0)
+                        g_prev_budget_progress = parse_ull("prev_budget_progress", 21);
+                    else if (line.find("schedule_digest=") == 0) {
+                        saved_schedule_digest = line.substr(16);
+                        while (!saved_schedule_digest.empty() &&
+                               (saved_schedule_digest.back() == '\r' || saved_schedule_digest.back() == '\n'))
+                            saved_schedule_digest.pop_back();
+                    }
+                    else if (line.find("ref_batch_size=") == 0)
+                        saved_ref_batch_size = parse_int("ref_batch_size", 15);
+                    else if (line.find("ref_seq_len=") == 0)
+                        saved_ref_seq_len = parse_int("ref_seq_len", 12);
+                    else if (line.find("ref_global_batch_tokens=") == 0) {
+                        saved_global_batch_tokens = parse_ull("ref_global_batch_tokens", 24);
+                        seen_saved_global_batch = true;
+                    }
+                    else if (line.find("ref_grad_accum=") == 0) {
+                        saved_grad_accum = parse_int("ref_grad_accum", 15);
+                        seen_saved_grad_accum = true;
+                    }
+                    else if (line.find("ref_world_size=") == 0) {
+                        saved_world_size = parse_int("ref_world_size", 15);
+                        seen_saved_world_size = true;
+                    }
+                    else if (line.find("ref_seq_switch_batch=") == 0) {
+                        saved_seq_switch_batch = parse_int("ref_seq_switch_batch", 21);
+                        seen_saved_seq_switch_batch = true;
+                    }
                     else if (line.find("lr_decay_factor=") == 0) {
                         lr_decay_factor = parse_flt("lr_decay_factor", 16);
                         if (!std::isfinite(lr_decay_factor))
@@ -1979,9 +2383,20 @@ int main(int argc, char** argv) {
                             ROPE_THETA = rt;
                             g_arch.rope_theta_global = rt;
                             g_arch.rope_theta = rt;
+                            seen_saved_rope_theta = true;
                         }
                     }
                 }
+                } catch (const std::exception& e) {
+                    fprintf(stderr, "[ERR][RESUME] Malformed train_state.txt (%s): %s\n",
+                            state_path.c_str(), e.what());
+                    return 1;
+                }
+            }
+            if (!seen_step_line) {
+                fprintf(stderr, "[ERR][RESUME] Corrupted or truncated %s (missing required 'step=' field)\n",
+                        state_path.c_str());
+                return 1;
             }
             if (saved_tok_fingerprint != 0 &&
                 saved_tok_fingerprint != g_tok_fingerprint) {
@@ -2077,32 +2492,152 @@ int main(int argc, char** argv) {
         for (const auto& p : tmp_phases) sum_tok += p.tokens;
         if (!g_max_tokens_explicit && sum_tok > 0) {
             g_max_tokens = sum_tok;
-        } else if (g_max_tokens_explicit && sum_tok > 0 && g_max_tokens < sum_tok) {
-            printf("[WARN][CURRICULUM] --max_tokens (%s) < sum of curriculum phases (%s); later phases will be truncated!\n",
-                   fmt_tok(g_max_tokens).c_str(), fmt_tok(sum_tok).c_str());
+        } else if (g_max_tokens_explicit && sum_tok > 0 && g_max_tokens != sum_tok) {
+            if (curriculum::to_lower_ascii(g_curriculum_spec) == "260b_128k") {
+                fprintf(stderr, "[ERR][CURRICULUM] full 260b_128k requires --max_tokens %llu (got %llu); "
+                                "use a custom --curriculum schedule for truncated/smoke tests\n",
+                        (unsigned long long)sum_tok, (unsigned long long)g_max_tokens);
+                return 1;
+            }
+            if (g_max_tokens < sum_tok) {
+                printf("[WARN][CURRICULUM] --max_tokens (%s) < sum of curriculum phases (%s); later phases will be truncated!\n",
+                       fmt_tok(g_max_tokens).c_str(), fmt_tok(sum_tok).c_str());
+            }
         }
     }
     auto phases = compute_phases(g_max_tokens);
-    {
-        const auto& init_phase = get_phase_for_tokens(budget_progress(), phases);
-        if (!g_curriculum_spec.empty()) {
-            g_max_seq = init_phase.seq_len;
-            g_current_phase = (int)get_phase_idx_for_tokens(budget_progress(), phases);
+    if (phases.empty()) {
+        fprintf(stderr, "[ERR][CURRICULUM] empty schedule\n");
+        return 1;
+    }
+    if (!g_curriculum_spec.empty() && g_seq_explicit && g_max_seq != phases.front().seq_len) {
+        if (curriculum::to_lower_ascii(g_curriculum_spec) == "260b_128k") {
+            fprintf(stderr, "[ERR][CURRICULUM] full 260b_128k requires initial --seq %d (got %d)\n",
+                    phases.front().seq_len, g_max_seq);
+            return 1;
         }
-        if (init_phase.rope_theta_global > 0.0f) {
-            ROPE_THETA_GLOBAL = init_phase.rope_theta_global;
+        printf("[WARN][CURRICULUM] --seq (%d) differs from initial phase seq_len (%d) of --curriculum '%s'; "
+               "basing microbatch reference on phase 0 (%d)\n",
+               g_max_seq, phases.front().seq_len, g_curriculum_spec.c_str(), phases.front().seq_len);
+    }
+    const int cli_batch_size = g_batch_size;
+    const int cli_seq        = phases.front().seq_len;
+    const size_t active      = get_phase_idx_for_tokens(budget_progress(), phases);
+    const auto& row          = phases.at(active);
+    if (row.seq_len <= 0 || row.seq_len > MAX_SEQ_LEN) {
+        fprintf(stderr, "[ERR][CURRICULUM] active phase seq_len=%d exceeds arch max_seq_len=%d\n",
+                row.seq_len, MAX_SEQ_LEN);
+        return 1;
+    }
+    int seq_switch_batch_env = 0;
+    if (const char* b = std::getenv("TW_SEQ_SWITCH_BATCH"); b && *b) {
+        seq_switch_batch_env = std::max(1, std::atoi(b));
+    }
+    int effective_world = 1;
+#ifdef USE_DDP
+    if (g_use_ddp) effective_world = g_num_gpus;
+#endif
+    g_current_phase = static_cast<int>(active);
+    g_max_seq       = row.seq_len;
+    // Apply batch override/scaling only on a length change; inherit preceding effective batch on repeat.
+    auto batch_for = [&](size_t i) {
+        return curriculum::batch_for_phase(phases, i, cli_batch_size, seq_switch_batch_env);
+    };
+    const float effective_init_theta =
+        (resumed_from_ckpt && g_curriculum_spec.empty() && seen_saved_rope_theta && ROPE_THETA_GLOBAL > 0.0f)
+            ? ROPE_THETA_GLOBAL
+            : arch_initial_rope_theta;
+    const auto phase_thetas = curriculum::resolve_effective_thetas(phases, effective_init_theta);
+    g_batch_size           = batch_for(active);
+    g_ref_batch_size       = cli_batch_size;
+    g_ref_seq_len          = cli_seq;
+    g_ref_world_size       = effective_world;
+    g_ref_seq_switch_batch = seq_switch_batch_env;
+    g_schedule_digest      = curriculum::schedule_digest(phases, arch_initial_rope_theta);
+
+    if (g_strict_global_batch && g_global_batch_tokens > 0) {
+        for (size_t pi = 0; pi < phases.size(); ++pi) {
+            const int pb = batch_for(pi);
+            const int ps = phases[pi].seq_len;
+            const uint64_t pmicro = (uint64_t)effective_world * (uint64_t)pb * (uint64_t)ps;
+            if (pmicro == 0 || (g_global_batch_tokens % pmicro) != 0) {
+                fprintf(stderr, "[ERR][BATCH] --strict_global_batch rejected rounding at phase %zu (%s): "
+                                "global_batch_tokens=%llu is not divisible by world*B*S=%d*%d*%d=%llu\n",
+                        pi, phases[pi].label.c_str(), (unsigned long long)g_global_batch_tokens,
+                        effective_world, pb, ps, (unsigned long long)pmicro);
+                return 1;
+            }
+        }
+    }
+
+    if (resumed_from_ckpt) {
+        // Strict resume policy (P1-M3): unconditionally reject legacy/incomplete train_state.txt
+        // missing schedule_digest or ref_* microbatch/world geometry fields.
+        if (saved_schedule_digest.empty() || saved_ref_batch_size <= 0 || saved_ref_seq_len <= 0 ||
+            !seen_saved_global_batch || !seen_saved_world_size) {
+            fprintf(stderr, "[ERR][RESUME] Refusing legacy/incomplete train_state.txt missing mandatory "
+                            "schedule_digest or ref_* geometry fields (saved_digest='%s' ref_batch=%d "
+                            "ref_seq=%d seen_gb=%d seen_world=%d)\n",
+                    saved_schedule_digest.c_str(), saved_ref_batch_size, saved_ref_seq_len,
+                    seen_saved_global_batch ? 1 : 0, seen_saved_world_size ? 1 : 0);
+            return 1;
+        }
+        if (saved_schedule_digest != g_schedule_digest) {
+            fprintf(stderr, "[ERR][RESUME] Curriculum schedule_digest mismatch (saved=%s vs current=%s)\n",
+                    saved_schedule_digest.c_str(), g_schedule_digest.c_str());
+            return 1;
+        }
+        if (saved_ref_batch_size > 0 && saved_ref_seq_len > 0 &&
+            (saved_ref_batch_size != cli_batch_size || saved_ref_seq_len != cli_seq)) {
+            fprintf(stderr, "[ERR][RESUME] Reference microbatch geometry mismatch "
+                            "(saved ref_batch=%d ref_seq=%d vs current ref_batch=%d ref_seq=%d)\n",
+                    saved_ref_batch_size, saved_ref_seq_len, cli_batch_size, cli_seq);
+            return 1;
+        }
+        if (seen_saved_global_batch && saved_global_batch_tokens != g_global_batch_tokens) {
+            fprintf(stderr, "[ERR][RESUME] global_batch_tokens mismatch (saved=%llu vs current=%llu); "
+                            "refusing to silently change gradient accumulation\n",
+                    (unsigned long long)saved_global_batch_tokens, (unsigned long long)g_global_batch_tokens);
+            return 1;
+        }
+        if (seen_saved_grad_accum && g_global_batch_tokens == 0 && saved_grad_accum != g_grad_accum) {
+            fprintf(stderr, "[ERR][RESUME] grad_accum mismatch (saved=%d vs current=%d); "
+                            "refusing to silently change gradient accumulation\n",
+                    saved_grad_accum, g_grad_accum);
+            return 1;
+        }
+        if (seen_saved_world_size && saved_world_size != effective_world) {
+            fprintf(stderr, "[ERR][RESUME] world_size mismatch (saved=%d vs current=%d); "
+                            "refusing to silently change global batch geometry/accumulation\n",
+                    saved_world_size, effective_world);
+            return 1;
+        }
+        if (seen_saved_seq_switch_batch && saved_seq_switch_batch != seq_switch_batch_env) {
+            fprintf(stderr, "[ERR][RESUME] TW_SEQ_SWITCH_BATCH mismatch (saved=%d vs current=%d); "
+                            "refusing to silently change microbatch geometry\n",
+                    saved_seq_switch_batch, seq_switch_batch_env);
+            return 1;
+        }
+    }
+
+    if (!g_curriculum_spec.empty() || row.rope_theta_global > 0.0f || !seen_saved_rope_theta) {
+        const float eff_active_theta = phase_thetas.at(active);
+        if (eff_active_theta > 0.0f) {
+            ROPE_THETA_GLOBAL = eff_active_theta;
             ROPE_THETA = ROPE_THETA_GLOBAL;
             g_arch.rope_theta_global = ROPE_THETA_GLOBAL;
             g_arch.rope_theta = ROPE_THETA_GLOBAL;
         }
     }
     if (phases.size() > 1 || !g_curriculum_spec.empty()) {
-        printf("[CURRICULUM] %zu phases (total=%s tokens):\n", phases.size(), fmt_tok(g_max_tokens).c_str());
+        printf("[CURRICULUM] %zu phases (total=%s tokens, digest=%s, active=p%zu seq=%d batch=%d):\n",
+               phases.size(), fmt_tok(g_max_tokens).c_str(), g_schedule_digest.c_str(),
+               active, g_max_seq, g_batch_size);
         for (size_t pi = 0; pi < phases.size(); pi++) {
             printf("  Phase %zu (%-10s): seq=%-5d tokens=%-8s rope_theta_global=%.0f\n",
                    pi + 1, phases[pi].label.c_str(), phases[pi].seq_len,
                    fmt_tok(phases[pi].tokens).c_str(),
-                   phases[pi].rope_theta_global > 0.0f ? phases[pi].rope_theta_global : ROPE_THETA_GLOBAL);
+                   phase_thetas[pi]);
         }
     }
 
@@ -2125,6 +2660,15 @@ int main(int argc, char** argv) {
     ds_cfg.bos_id = (uint32_t)tok_bos;
     ds_cfg.eos_id = (uint32_t)tok_eos;
     ds_cfg.pad_id = (uint32_t)tok_pad;
+    try {
+        ds_cfg.curriculum = curriculum::project_to_dataset_curriculum(phases, MAX_SEQ_LEN);
+    } catch (const std::exception& e) {
+        fprintf(stderr, "[ERR][CURRICULUM] %s\n", e.what());
+        return 1;
+    }
+    ds_cfg.initial_stage = static_cast<uint32_t>(active);
+    ds_cfg.defer_prefetch = resumed_from_ckpt && !g_clkt_manifest.empty();
+    ds_cfg.enable_token_cache = g_enable_token_cache;
     // BUG-09: Separated deterministic data stream seed (different from weight_seed, per rank)
     const uint64_t data_base_seed = (g_seed == 42ULL)
         ? 42ULL
@@ -2148,38 +2692,152 @@ int main(int argc, char** argv) {
         fprintf(stderr, "[ERR] Failed to init dataset from %s\n", g_data_dir.c_str());
         return 1;
     }
-    // P4.08 / BUG-10: Restore per-rank CLKT sampler state matching start_step, world_size AND manifest SHA-256!
-    if (g_resume && !g_clkt_manifest.empty()) {
-        int my_rank = 0, my_world = 1;
+    // PLAN_03 §3: capped per-record fact repeats are single-rank only until a global assignment exists.
+    {
+        const int clkt_world = g_use_ddp ? g_num_gpus : 1;
+        if (dataset.clkt_fact_max_repeats() > 0 && clkt_world > 1) {
+            fprintf(stderr, "[ERR][CLKT] fact_max_repeats=%u requires world_size=1, got %d\n",
+                    dataset.clkt_fact_max_repeats(), clkt_world);
+            return 1;
+        }
+    }
+    // P4.08 / BUG-10: Restore per-rank CLKT sampler state matching start_step, ckpt_gen, rank/world, schedule & manifest SHA-256!
+    int pending_gate_phase_idx = -1;
+    if (resumed_from_ckpt && !g_clkt_manifest.empty()) {
+        int my_rank = 0, my_world = effective_world;
 #ifdef USE_DDP
-        if (g_use_ddp) { my_rank = cuda::ddp::rank(); my_world = g_num_gpus; }
+        if (g_use_ddp) { my_rank = cuda::ddp::rank(); }
 #endif
         std::string commit_marker = g_checkpoint_dir + "/sampler_commit.txt";
         std::string rank_state = g_checkpoint_dir + "/sampler_rank" + std::to_string(my_rank) + ".state";
-        if (fs::exists(commit_marker) && fs::exists(rank_state)) {
-            std::ifstream cmf(commit_marker);
-            std::string cln, cm_hash;
-            int cm_step = -1, cm_world = -1;
-            while (std::getline(cmf, cln)) {
-                if (cln.rfind("step=", 0) == 0) cm_step = std::stoi(cln.substr(5));
-                else if (cln.rfind("world_size=", 0) == 0) cm_world = std::stoi(cln.substr(11));
-                else if (cln.rfind("manifest_sha256=", 0) == 0) cm_hash = cln.substr(16);
-            }
-            if (cm_step != start_step || cm_world != my_world ||
-                (!dataset.clkt_manifest_sha256().empty() && cm_hash != dataset.clkt_manifest_sha256())) {
-                fprintf(stderr, "[ERR][CLKT] sampler_commit.txt mismatch (commit step=%d/world=%d vs model step=%d/world=%d or hash mismatch)\n",
-                        cm_step, cm_world, start_step, my_world);
-                return 1;
-            }
-            if (!dataset.load_sampler_state(rank_state, my_world, start_step)) {
-                fprintf(stderr, "[ERR][CLKT] Failed restoring sampler state %s\n", rank_state.c_str());
-                return 1;
-            }
-            // Re-sync distribution & flush any prefetched shards generated before load_sampler_state
-            dataset.transition_phase((uint32_t)g_current_phase, (uint32_t)g_max_seq);
-            printf("[RESUME][CLKT] Restored rank %d sampler state at step=%d (hash=%.12s)\n",
-                   my_rank, start_step, dataset.clkt_manifest_sha256().c_str());
+        bool local_restore_ok = true;
+        if (!fs::exists(commit_marker) || !fs::exists(rank_state)) {
+            fprintf(stderr, "[ERR][CLKT] Exact CLKT resume requires both %s and %s (missing sampler state)\n",
+                    commit_marker.c_str(), rank_state.c_str());
+            local_restore_ok = false;
         }
+        if (local_restore_ok) {
+            std::ifstream cmf(commit_marker);
+            std::string cln, cm_hash, cm_sched;
+            int cm_step = -1, cm_world = -1;
+            uint64_t cm_ckpt_gen = 0;
+            bool seen_cm_gen = false;
+            while (std::getline(cmf, cln)) {
+                while (!cln.empty() && (cln.back() == '\r' || cln.back() == '\n')) cln.pop_back();
+                try {
+                    if (cln.rfind("step=", 0) == 0) cm_step = std::stoi(cln.substr(5));
+                    else if (cln.rfind("world_size=", 0) == 0) cm_world = std::stoi(cln.substr(11));
+                    else if (cln.rfind("ckpt_gen=", 0) == 0) { cm_ckpt_gen = std::stoull(cln.substr(9)); seen_cm_gen = true; }
+                    else if (cln.rfind("manifest_sha256=", 0) == 0) cm_hash = cln.substr(16);
+                    else if (cln.rfind("schedule_digest=", 0) == 0) cm_sched = cln.substr(16);
+                } catch (const std::exception& e) {
+                    fprintf(stderr, "[ERR][CLKT] Malformed sampler_commit.txt line '%s': %s\n", cln.c_str(), e.what());
+                    local_restore_ok = false;
+                    break;
+                }
+            }
+            if (local_restore_ok && (
+                cm_step != start_step || cm_world != my_world ||
+                (g_ckpt_generation > 0 && (!seen_cm_gen || cm_ckpt_gen != g_ckpt_generation)) ||
+                (!dataset.clkt_manifest_sha256().empty() && cm_hash != dataset.clkt_manifest_sha256()) ||
+                cm_sched != g_schedule_digest)) {
+                fprintf(stderr, "[ERR][CLKT] sampler_commit.txt mismatch (commit step=%d/gen=%llu/world=%d vs model step=%d/gen=%llu/world=%d or hash/schedule mismatch)\n",
+                        cm_step, (unsigned long long)cm_ckpt_gen, cm_world,
+                        start_step, (unsigned long long)g_ckpt_generation, my_world);
+                local_restore_ok = false;
+            }
+        }
+        if (local_restore_ok && !dataset.load_sampler_state(rank_state, my_world, start_step, my_rank, g_ckpt_generation)) {
+            fprintf(stderr, "[ERR][CLKT] Failed restoring sampler state %s\n", rank_state.c_str());
+            local_restore_ok = false;
+        }
+        bool all_restore_ok = local_restore_ok;
+#ifdef USE_DDP
+        if (g_use_ddp) {
+            all_restore_ok = (cuda::ddp::allreduce_scalar_max(local_restore_ok ? 0.0f : 1.0f) < 0.5f);
+        }
+#endif
+        if (!all_restore_ok) return 1;
+
+        // Only accept a previous-stage snapshot if saved before/after progress proves an exact boundary crossing.
+        const bool local_crossed_boundary = curriculum::is_valid_boundary_crossing(
+            dataset.stage_index(), g_current_phase, g_last_update_phase,
+            g_prev_budget_progress, budget_progress(), phases);
+        bool crossed_boundary = local_crossed_boundary;
+#ifdef USE_DDP
+        if (g_use_ddp && my_world > 1) {
+            const uint64_t sum_crossed = cuda::ddp::allreduce_u64_sum(local_crossed_boundary ? 1ULL : 0ULL);
+            if (sum_crossed != 0ULL && sum_crossed != static_cast<uint64_t>(my_world)) {
+                fprintf(stderr, "[ERR][CLKT] DDP rank divergence on boundary-crossing resume "
+                                "(%llu/%d ranks crossed; rank %d local=%d stage=p%u)\n",
+                        (unsigned long long)sum_crossed, my_world, my_rank,
+                        local_crossed_boundary ? 1 : 0, dataset.stage_index());
+                return 1;
+            }
+            crossed_boundary = (sum_crossed == static_cast<uint64_t>(my_world));
+        }
+#endif
+        if (crossed_boundary) {
+            const uint32_t old_stage = dataset.stage_index();
+            const uint32_t old_seq   = dataset.current_seq_len();
+            const std::string old_ptag = "p" + std::to_string(old_stage) + "_seq" + std::to_string(old_seq);
+            const uint64_t old_micro_toks =
+                (uint64_t)batch_for(old_stage) * (uint64_t)old_seq * (uint64_t)my_world;
+            const uint64_t old_step_toks = (g_global_batch_tokens > 0 && old_micro_toks > 0)
+                ? (std::max<uint64_t>(1ULL, (g_global_batch_tokens + old_micro_toks / 2) / old_micro_toks) * old_micro_toks)
+                : (old_micro_toks * (uint64_t)g_grad_accum);
+            const uint64_t resume_quota_tol = std::max<uint64_t>(
+                1ULL, std::max(g_global_batch_tokens, old_step_toks));
+            // Reconcile and verify the completed old phase BEFORE transition_phase() resets phase bucket counters.
+            bool local_quota_ok = check_clkt_quotas_phase(dataset, my_world, resume_quota_tol, old_ptag + "_resume");
+            bool all_quota_ok = local_quota_ok;
+#ifdef USE_DDP
+            if (g_use_ddp) {
+                all_quota_ok = (cuda::ddp::allreduce_scalar_max(local_quota_ok ? 0.0f : 1.0f) < 0.5f);
+            }
+#endif
+            if (!all_quota_ok) {
+                fprintf(stderr, "[ERR][CLKT] Boundary-crossing resume failed old-phase quota reconciliation (%s)\n",
+                        old_ptag.c_str());
+                return 1;
+            }
+            // If crash occurred after a periodic boundary-crossing save before [PHASE-GATE] wrote
+            // pending_gate_tag, enforce the completed phase's eval gate right below before advancing.
+            if (!g_clkt_eval_probes.empty() && g_pending_gate_tag.empty()) {
+                const std::string old_gate = g_checkpoint_dir + "/clkt_gate_" + old_ptag + ".txt";
+                if (!gate_file_passed_for_gen(old_gate, g_ckpt_generation)) {
+                    g_pending_gate_tag   = old_ptag;
+                    g_pending_gate_gen   = g_ckpt_generation;
+                    g_pending_gate_seq   = static_cast<int>(old_seq);
+                    g_pending_gate_step  = start_step;
+                    g_pending_gate_model = g_checkpoint_dir + "/ckpt_pretrain.safetensors";
+                    pending_gate_phase_idx = static_cast<int>(old_stage);
+                }
+            }
+            printf("[RESUME][CLKT] Checkpoint crossed boundary p%u -> p%d (prev=%llu -> cur=%llu); running single phase transition\n",
+                   old_stage, g_current_phase,
+                   (unsigned long long)g_prev_budget_progress,
+                   (unsigned long long)budget_progress());
+            dataset.transition_phase(static_cast<uint32_t>(g_current_phase), static_cast<uint32_t>(g_max_seq));
+        }
+        bool local_stage_ok =
+            (dataset.stage_index() == static_cast<uint32_t>(g_current_phase) &&
+             dataset.current_seq_len() == static_cast<uint32_t>(g_max_seq));
+        if (!local_stage_ok) {
+            fprintf(stderr, "[ERR][CLKT] Restored sampler stage/seq mismatch (sampler p%u/seq=%u vs trainer p%d/seq=%d)\n",
+                    dataset.stage_index(), dataset.current_seq_len(), g_current_phase, g_max_seq);
+        }
+        bool all_stage_ok = local_stage_ok;
+#ifdef USE_DDP
+        if (g_use_ddp) {
+            all_stage_ok = (cuda::ddp::allreduce_scalar_max(local_stage_ok ? 0.0f : 1.0f) < 0.5f);
+        }
+#endif
+        if (!all_stage_ok) return 1;
+        dataset.start_prefetch(); // only deferred restore path, after validation
+        printf("[RESUME][CLKT] Restored rank %d sampler state at step=%d p%u seq=%u (counter-consistent, hash=%.12s)\n",
+               my_rank, start_step, dataset.stage_index(), dataset.current_seq_len(),
+               dataset.clkt_manifest_sha256().c_str());
     }
     // P5.02 / BUG-26: On resume, verify BOTH persisted pending gate obligations (even when crash
     // occurred right after save_checkpoint and before NTP/CLKT created clkt_gate_<tag>.txt!) AND
@@ -2212,7 +2870,26 @@ int main(int argc, char** argv) {
                         : g_pending_gate_model;
                     if (!fs::exists(model_p)) model_p = g_checkpoint_dir + "/ckpt_pretrain.safetensors";
                     std::string cfg_p = g_checkpoint_dir + "/config_phase_" + g_pending_gate_tag + ".json";
-                    if (!fs::exists(cfg_p)) g_arch.save(cfg_p);
+                    if (!fs::exists(cfg_p)) {
+                        ModelConfig gate_arch = g_arch;
+                        int gate_pidx = pending_gate_phase_idx;
+                        if (gate_pidx < 0 && g_pending_gate_tag.size() > 1 && g_pending_gate_tag[0] == 'p') {
+                            size_t us = g_pending_gate_tag.find('_');
+                            if (us != std::string::npos && us > 1) {
+                                try {
+                                    gate_pidx = std::stoi(g_pending_gate_tag.substr(1, us - 1));
+                                } catch (...) {
+                                    gate_pidx = -1;
+                                }
+                            }
+                        }
+                        if (gate_pidx >= 0 && static_cast<size_t>(gate_pidx) < phase_thetas.size() &&
+                            phase_thetas[static_cast<size_t>(gate_pidx)] > 0.0f) {
+                            gate_arch.rope_theta_global = phase_thetas[static_cast<size_t>(gate_pidx)];
+                            gate_arch.rope_theta        = gate_arch.rope_theta_global;
+                        }
+                        gate_arch.save(cfg_p);
+                    }
                     int pseq = g_pending_gate_seq > 0 ? g_pending_gate_seq : g_max_seq;
                     int pstep = g_pending_gate_step > 0 ? g_pending_gate_step : start_step;
                     printf("[CLKT-GATE] Resume detected unfulfilled gate obligation '%s' (gen=%llu) — re-evaluating...\n",
@@ -2287,17 +2964,23 @@ int main(int argc, char** argv) {
     // next_batch() strides by the dataset's own seq_len while the batch buffer
     // below is sized B*g_max_seq. If they ever diverge the tail of every
     // sequence stays zero-filled and the model trains on runs of token 0.
-    if ((int)dataset.current_seq_len() != g_max_seq) {
-        fprintf(stderr, "[ERR] dataset seq_len=%u != --seq %d\n",
-                dataset.current_seq_len(), g_max_seq);
+    if ((int)dataset.current_seq_len() != g_max_seq || (int)dataset.stage_index() != g_current_phase) {
+        fprintf(stderr, "[ERR] dataset stage/seq_len (p%u/seq=%u) != trainer (p%d/seq=%d)\n",
+                dataset.stage_index(), dataset.current_seq_len(), g_current_phase, g_max_seq);
         return 1;
     }
     dataset.print_info();
+    printf("[PHASE-INIT] Phase %d (%s): seq_len=%d batch=%d rope_theta_global=%.0f | "
+           "eff_w(code=%.3f math=%.3f mixed=%.3f)\n",
+           g_current_phase + 1, phases[g_current_phase].label.c_str(),
+           g_max_seq, g_batch_size, ROPE_THETA_GLOBAL,
+           dataset.effective_lang_weight(Language::Code),
+           dataset.effective_lang_weight(Language::Math),
+           dataset.effective_lang_weight(Language::Mixed));
     printf("[DATA] Streaming loader ready: %s\n", g_data_dir.c_str());
 
     // ─── LR schedule (token-based, hardware-invariant) ─────────────────────
-    const int cli_batch_size = g_batch_size;  // remember original for VRAM auto-scaling
-    const int cli_seq        = g_max_seq;     // remember original seq_len for proportional batch scaling
+    // (cli_batch_size & cli_seq captured before schedule resolution above)
     // Progress is measured in tokens, so world size / batch size / the
     // curriculum's VRAM auto-scaler cannot reshape the curve. A run is 38%
     // done at 763M/2B tokens on 1 GPU or 8, which means a checkpoint moved
@@ -2357,6 +3040,11 @@ int main(int argc, char** argv) {
            (unsigned long long)(g_global_batch_tokens > 0
                                 ? g_global_batch_tokens
                                 : init_micro_toks * (uint64_t)init_accum));
+    if (use_muon && init_accum == 1 && g_global_batch_tokens == 0 && init_micro_toks < 262144ULL) {
+        printf("[MUON][TIP] grad_accum=1 with micro_batch=%llu tok (<262144): pass --global_batch_tokens 262144 "
+               "(or --grad_accum > 1) in production to amortize Newton-Schulz opt_ms across micro-batches.\n",
+               (unsigned long long)init_micro_toks);
+    }
 
     // ─── Training loop ──────────────────────────────────────────────────────
     auto t_start = Clock::now();
@@ -2451,23 +3139,39 @@ int main(int argc, char** argv) {
 
     int clean_steps = 0;
 
-    auto decide_grad_ckpt = [&](int B_cur, int S_cur) -> bool {
-        if (g_grad_ckpt == GradCkptMode::Off) return false;
-        if (g_grad_ckpt == GradCkptMode::On)  return true;
-        if (S_cur >= 8192) return true;
-        // Estimate full-cache activation footprint per token per layer (FP16/FP32)
-        const size_t kv = (size_t)N_KV_HEADS * (size_t)D_HEAD;
-        const size_t per_tok_layer = (size_t)12 * (size_t)D_MODEL + 6 * kv + 8 * (size_t)FFN_DIM
-                                   + 8 * (size_t)N_Q_HEADS + 4 * (size_t)N_KV_HEADS + 8;
-        const size_t est_act_bytes = (size_t)B_cur * (size_t)S_cur * (size_t)N_LAYERS * per_tok_layer;
-        return (cuda::arena.capacity_ > 0 && est_act_bytes > (cuda::arena.capacity_ * 55ULL) / 100ULL);
+    auto decide_grad_ckpt_mask = [&](int B_cur, int S_cur) -> std::vector<uint8_t> {
+        GradCkptGeometry geom;
+        geom.B = B_cur;
+        geom.S = S_cur;
+        geom.L = N_LAYERS;
+        geom.D = D_MODEL;
+        geom.HQ = N_Q_HEADS;
+        geom.HKV = N_KV_HEADS;
+        geom.DH = D_HEAD;
+        geom.FFN = FFN_DIM;
+        geom.V = MODEL_VOCAB;
+        geom.ce_chunk_size = g_ce_chunk_size;
+        geom.swa_window = SWA_WINDOW;
+        geom.global_attn_every = GLOBAL_ATTN_EVERY;
+        geom.qk_norm = QK_NORM;
+        geom.act_bytes = sizeof(act_t);
+        geom.arena_capacity = cuda::arena.capacity_;
+        return build_grad_ckpt_mask(g_grad_ckpt, geom);
+    };
+
+    auto format_ckpt_summary = [&](const std::vector<uint8_t>& mask) -> std::string {
+        const int n_ckpt = count_ckpt_layers(mask);
+        if (n_ckpt == 0) return "off";
+        if (n_ckpt == N_LAYERS) return "on";
+        return std::string(grad_ckpt_mode_name(g_grad_ckpt)) + "(" +
+               std::to_string(n_ckpt) + "/" + std::to_string(N_LAYERS) + ")";
     };
 
     // Live GPU VRAM feasibility probe before escalating to a longer context size
     // (e.g., 32K -> 64K or 64K -> 128K). Combines exact analytical activation +
     // backward scratch + workspace budgeting with a real cudaMalloc overflow probe
     // so OOM triggers a clean graceful stop AFTER the previous phase checkpoint is uploaded.
-    auto probe_vram_for_context = [&](int next_B, int next_S, bool next_grad_ckpt) -> bool {
+    auto probe_vram_for_context = [&](int next_B, int next_S, const std::vector<uint8_t>& next_ckpt_mask) -> bool {
         cuda::arena.reset();
         cuda::sync_compute();
 
@@ -2480,38 +3184,45 @@ int main(int argc, char** argv) {
             return false;
         }
 
-        const size_t kv_dim = (size_t)N_KV_HEADS * (size_t)D_HEAD;
-        const size_t bs = (size_t)next_B * (size_t)next_S;
-        const size_t ce_chunk = (g_ce_chunk_size > 0)
-            ? std::min<size_t>(bs, (size_t)g_ce_chunk_size)
-            : bs;
-        // Chunked LM-head logits + d_logits + dx_final + token/target/mask/doc/pos buffers
-        const size_t ce_bytes = 2ULL * ce_chunk * (size_t)MODEL_VOCAB * sizeof(act_t)
-                              + bs * (size_t)D_MODEL * sizeof(act_t)
-                              + bs * 5ULL * sizeof(int);
-        // One layer forward activations + LSE (FP32) + FlashAttn bwd d_D (FP32) + FP32 rsqrt stats
-        const size_t one_layer_bytes = bs * (
-            (12ULL * (size_t)D_MODEL + 6ULL * kv_dim + 8ULL * (size_t)FFN_DIM) * sizeof(act_t)
-            + (2ULL * (size_t)N_Q_HEADS + (size_t)N_KV_HEADS + 4ULL) * sizeof(float)
-        );
-        // Reusable per-layer backward scratch (d_ff, d_gate, d_up, dn_buf, dQ/dK/dV, dQ_pre/dK_pre, dx)
-        const size_t bwd_scratch_bytes = bs * (
-            3ULL * (size_t)FFN_DIM + 2ULL * (size_t)D_MODEL
-            + 2ULL * (size_t)D_MODEL + 3ULL * kv_dim
-        ) * sizeof(act_t);
-        const size_t ckpt_saved_bytes = next_grad_ckpt
-            ? ((size_t)N_LAYERS * bs * (size_t)D_MODEL * sizeof(act_t))
-            : ((size_t)N_LAYERS * one_layer_bytes);
+        GradCkptGeometry geom;
+        geom.B = next_B;
+        geom.S = next_S;
+        geom.L = N_LAYERS;
+        geom.D = D_MODEL;
+        geom.HQ = N_Q_HEADS;
+        geom.HKV = N_KV_HEADS;
+        geom.DH = D_HEAD;
+        geom.FFN = FFN_DIM;
+        geom.V = MODEL_VOCAB;
+        geom.ce_chunk_size = g_ce_chunk_size;
+        geom.swa_window = SWA_WINDOW;
+        geom.global_attn_every = GLOBAL_ATTN_EVERY;
+        geom.qk_norm = QK_NORM;
+        geom.act_bytes = sizeof(act_t);
+        geom.arena_capacity = cuda::arena.capacity_;
+
+        const size_t ce_bytes          = estimate_ce_stage_bytes(geom);
+        const size_t one_layer_bytes   = estimate_cached_layer_arena_bytes(geom);
+        const size_t one_input_bytes   = estimate_ckpt_input_bytes(geom);
+        const size_t bwd_scratch_bytes = estimate_bwd_scratch_bytes(geom);
+        const int n_ckpt   = count_ckpt_layers(next_ckpt_mask);
+        const int n_cached = std::max(0, N_LAYERS - n_ckpt);
+        const bool any_ckpt = (n_ckpt > 0);
+        const size_t ckpt_saved_bytes =
+            (size_t)n_ckpt * one_input_bytes
+          + (size_t)n_cached * one_layer_bytes;
         const size_t workspace_margin = 512ULL << 20; // 512 MiB cuBLAS/FlashAttn/arena-alignment margin
+        const size_t transient_peak   = any_ckpt ? std::max(one_layer_bytes, ce_bytes) : ce_bytes;
         const size_t est_needed = ckpt_saved_bytes + bwd_scratch_bytes
-                                + std::max(one_layer_bytes, ce_bytes) + workspace_margin;
+                                + transient_peak + workspace_margin;
         const size_t arena_cap  = cuda::arena.capacity_;
         const size_t avail_bytes = arena_cap + free_bytes;
 
         const double gib = 1024.0 * 1024.0 * 1024.0;
+        const std::string ckpt_lbl = format_ckpt_summary(next_ckpt_mask);
         printf("[VRAM-PROBE] Checking seq=%d batch=%d grad_ckpt=%s | est_needed=%.2f GiB | "
                "avail=%.2f GiB (arena=%.2f + free=%.2f / total=%.2f GiB)\n",
-               next_S, next_B, next_grad_ckpt ? "on" : "off",
+               next_S, next_B, ckpt_lbl.c_str(),
                (double)est_needed / gib, (double)avail_bytes / gib,
                (double)arena_cap / gib, (double)free_bytes / gib, (double)total_bytes / gib);
         fflush(stdout);
@@ -2550,9 +3261,174 @@ int main(int argc, char** argv) {
         return true;
     };
 
-    bool uploaded_at_phase_stop = false;
+    if (resumed_from_ckpt) {
+        const auto cur_gc_mask = decide_grad_ckpt_mask(g_batch_size, g_max_seq);
+        bool local_fit = probe_vram_for_context(g_batch_size, g_max_seq, cur_gc_mask);
+        if (local_fit && cli_batch_size > g_batch_size) {
+            const auto ref_gc_mask = decide_grad_ckpt_mask(cli_batch_size, cli_seq);
+            local_fit = probe_vram_for_context(cli_batch_size, cli_seq, ref_gc_mask);
+        }
+        bool all_fit = local_fit;
+#ifdef USE_DDP
+        if (g_use_ddp) {
+            float oom_any = cuda::ddp::allreduce_scalar_max(local_fit ? 0.0f : 1.0f);
+            all_fit = (oom_any < 0.5f);
+        }
+#endif
+        if (!all_fit) {
+            fprintf(stderr, "[ERR][RESUME] Active resumed geometry (phase=p%d, seq=%d, batch=%d, ref=%dx%d) "
+                            "does not fit current GPU VRAM.\n",
+                    g_current_phase, g_max_seq, g_batch_size, cli_batch_size, cli_seq);
+            return 1;
+        }
+    }
+
+    // Write native curriculum metadata only AFTER all resume/sampler/VRAM validations pass
+#ifdef USE_DDP
+    if (!g_use_ddp || cuda::ddp::is_main())
+#endif
+    {
+        if (!write_curriculum_run_meta(g_checkpoint_dir, phases, phase_thetas, active)) {
+            printf("[WARN][CURRICULUM] Could not write %s/curriculum_run_meta.json\n",
+                   g_checkpoint_dir.c_str());
+        }
+    }
+
+    bool uploaded_at_phase_stop   = false;
+    bool phase_vram_stopped       = false;
+    bool phase_gate_already_saved = false;
+    bool bench_steps_stopped      = false;
+    int  phase_abort_rc           = 0;
+    uint64_t last_global_nonpad = 0;
+
+    // ─── PLAN_05 Package A: benchmark window, event pool & replay signatures ──
+    BenchEventPool bench_event_pool;
+    int bench_my_rank = 0;
+#ifdef USE_DDP
+    if (g_use_ddp) bench_my_rank = cuda::ddp::rank();
+#endif
+    std::ofstream bench_jsonl_out;
+    std::ofstream bench_sig_out;
+    if (!g_bench_jsonl.empty()) {
+        std::string bpath = rank_scoped_path(g_bench_jsonl, bench_my_rank, effective_world);
+        fs::path bp(bpath);
+        if (bp.has_parent_path()) {
+            std::error_code ec;
+            fs::create_directories(bp.parent_path(), ec);
+        }
+        bench_jsonl_out.open(bpath, std::ios::out | std::ios::trunc);
+        if (!bench_jsonl_out) {
+            fprintf(stderr, "[ERR][BENCH] Cannot open --bench_jsonl output: %s\n", bpath.c_str());
+            return 1;
+        }
+        int cur_dev_idx = 0;
+        (void)cudaGetDevice(&cur_dev_idx);
+        const uint64_t bench_init_micro_toks = (uint64_t)g_batch_size * (uint64_t)g_max_seq * (uint64_t)effective_world;
+        const int init_eff_accum = (g_global_batch_tokens > 0 && bench_init_micro_toks > 0)
+            ? (int)std::max<uint64_t>(1, (g_global_batch_tokens + bench_init_micro_toks / 2) / bench_init_micro_toks)
+            : g_grad_accum;
+        std::string cfg_hash;
+        if (!g_arch_config.empty()) {
+            cfg_hash = bench_fnv1a_file_hex(g_arch_config);
+        } else {
+            uint64_t ch = 14695981039346656037ULL;
+            int arch_vals[9] = {D_MODEL, N_LAYERS, N_Q_HEADS, N_KV_HEADS, D_HEAD,
+                                FFN_DIM, MODEL_VOCAB, MAX_SEQ_LEN, SWA_WINDOW};
+            fnv1a_update(ch, arch_vals, sizeof(arch_vals));
+            cfg_hash = "builtin-" + bench_hex64(ch);
+        }
+        const std::string drv_str    = bench_driver_string(cur_dev_idx);
+        const std::string comp_str   = bench_compiler_string();
+        const std::string git_str    = bench_git_hash_string();
+        const std::string tok_hash   = bench_hex64(g_tok_fingerprint);
+        const std::string corp_hash  = bench_corpus_hash_hex(g_clkt_manifest, g_data_dir);
+        const std::string pcap_str   = bench_power_cap_string(cur_dev_idx);
+        const std::string ckpt_id_hash = resumed_from_ckpt
+            ? bench_fnv1a_file_hex(g_checkpoint_dir + "/train_state.txt")
+            : (!g_init_from.empty() ? bench_fnv1a_file_hex(g_init_from) : "fresh");
+        bench_jsonl_out << "{\"type\":\"metadata\",\"rank\":" << bench_my_rank
+                        << ",\"world_size\":" << effective_world
+                        << ",\"device\":\"" << bench_json_escape(cuda::ctx.device_name) << "\""
+                        << ",\"driver\":\"" << bench_json_escape(drv_str) << "\""
+                        << ",\"sm\":\"sm_" << cuda::ctx.compute_cap_major << cuda::ctx.compute_cap_minor << "\""
+                        << ",\"compiler\":\"" << bench_json_escape(comp_str) << "\""
+                        << ",\"dtype\":\"" << ACT_DTYPE_NAME << "\""
+                        << ",\"git_hash\":\"" << bench_json_escape(git_str) << "\""
+                        << ",\"tokenizer_hash\":\"" << tok_hash << "\""
+                        << ",\"config_hash\":\"" << bench_json_escape(cfg_hash) << "\""
+                        << ",\"corpus_hash\":\"" << bench_json_escape(corp_hash) << "\""
+                        << ",\"ckpt_identity\":\"" << bench_json_escape(ckpt_id_hash) << "\""
+                        << ",\"resumed_from_ckpt\":" << (resumed_from_ckpt ? "true" : "false")
+                        << ",\"seed\":" << g_seed
+                        << ",\"optimizer\":\"" << bench_json_escape(g_optimizer) << "\""
+                        << ",\"grad_ckpt\":\"" << grad_ckpt_mode_name(g_grad_ckpt) << "\""
+                        << ",\"effective_B\":" << g_batch_size
+                        << ",\"effective_S\":" << g_max_seq
+                        << ",\"effective_accum\":" << init_eff_accum
+                        << ",\"ce_chunk_size\":" << g_ce_chunk_size
+                        << ",\"global_batch_tokens\":" << g_global_batch_tokens
+                        << ",\"strict_global_batch\":" << (g_strict_global_batch ? "true" : "false")
+                        << ",\"power_cap_w\":\"" << bench_json_escape(pcap_str) << "\""
+                        << ",\"reuse_host_buffers\":" << (g_reuse_host_buffers ? "true" : "false")
+                        << ",\"h2d_split_oversize\":" << (g_h2d_split_oversize ? "true" : "false")
+                        << ",\"h2d_slot_kb\":" << g_h2d_slot_kb
+                        << ",\"h2d_slots\":" << g_h2d_slots
+                        << ",\"enable_token_cache\":" << (g_enable_token_cache ? "true" : "false")
+                        << ",\"ddp_event_handoff\":" << (g_ddp_event_handoff ? "true" : "false")
+                        << ",\"bench_events\":" << (g_bench_events ? "true" : "false")
+                        << ",\"warmup\":" << g_bench_warmup
+                        << ",\"target_steps\":" << g_bench_steps << "}\n";
+        bench_jsonl_out.flush();
+    }
+    if (!g_bench_replay_sig.empty()) {
+        std::string spath = rank_scoped_path(g_bench_replay_sig, bench_my_rank, effective_world);
+        fs::path sp(spath);
+        if (sp.has_parent_path()) {
+            std::error_code ec;
+            fs::create_directories(sp.parent_path(), ec);
+        }
+        bench_sig_out.open(spath, std::ios::out | std::ios::trunc);
+        if (!bench_sig_out) {
+            fprintf(stderr, "[ERR][BENCH] Cannot open --bench_replay_sig output: %s\n", spath.c_str());
+            return 1;
+        }
+    }
+    bool bench_window_started = false;
+    bool bench_window_closed  = false;
+    int  bench_warmup_accepted   = 0;
+    int  bench_measured_accepted = 0;
+    int  bench_measured_failed   = 0;
+    SteadyClock::time_point bench_window_t0{};
+    size_t bench_peak_alloc    = 0;
+    size_t bench_peak_reserved = 0;
+
+    auto close_bench_window = [&]() {
+        if (!bench_jsonl_out.is_open() || !bench_window_started || bench_window_closed) return;
+        cuda::sync_compute();
+#ifdef USE_DDP
+        if (g_use_ddp) (void)cuda::ddp::allreduce_scalar_max(0.0f);
+#endif
+        const double elapsed_s = std::chrono::duration<double>(SteadyClock::now() - bench_window_t0).count();
+        size_t free_b = 0, total_b = 0;
+        if (cudaMemGetInfo(&free_b, &total_b) == cudaSuccess && total_b >= free_b) {
+            bench_peak_reserved = std::max(bench_peak_reserved, total_b - free_b);
+        }
+        bench_peak_alloc = std::max(bench_peak_alloc, cuda::arena.peak_used());
+        bench_peak_reserved = std::max(bench_peak_reserved, cuda::arena.capacity_);
+        bench_jsonl_out << "{\"type\":\"window_summary\",\"rank\":" << bench_my_rank
+                        << ",\"world_size\":" << effective_world
+                        << ",\"elapsed_s\":" << elapsed_s
+                        << ",\"accepted_updates\":" << bench_measured_accepted
+                        << ",\"failed_attempts\":" << bench_measured_failed
+                        << ",\"peak_alloc_bytes\":" << bench_peak_alloc
+                        << ",\"peak_reserved_bytes\":" << bench_peak_reserved << "}\n";
+        bench_jsonl_out.flush();
+        bench_window_closed = true;
+    };
 
     while (true) {
+        const auto step_wall_t0 = SteadyClock::now();
+        double step_save_eval_ms = 0.0;
         // BUG-27: Synchronize loop stop/budget/signal decision unanimously across ALL DDP ranks
         // BEFORE branching into phase gates, collectives, or exiting the loop!
         {
@@ -2573,8 +3449,9 @@ int main(int argc, char** argv) {
         const size_t new_phase_idx = get_phase_idx_for_tokens(budget_progress(), phases);
         const auto&  cur_phase_cfg = phases[new_phase_idx];
         const int    cur_seq       = cur_phase_cfg.seq_len;
-        const bool   theta_changed = (cur_phase_cfg.rope_theta_global > 0.0f &&
-                                      std::fabs(cur_phase_cfg.rope_theta_global - ROPE_THETA_GLOBAL) > 1.0f);
+        const float  target_theta  = phase_thetas.at(new_phase_idx);
+        const bool   theta_changed = (target_theta > 0.0f &&
+                                      std::fabs(target_theta - ROPE_THETA_GLOBAL) > 1.0f);
         if (cur_seq != g_max_seq || (int)new_phase_idx != g_current_phase || theta_changed) {
             const int  prev_seq    = g_max_seq;
             const int  prev_phase  = g_current_phase;
@@ -2584,6 +3461,7 @@ int main(int argc, char** argv) {
             const bool phase_boundary = (step > start_step && (phase_changed || (seq_changed && cur_seq > prev_seq)));
 
             if (phase_boundary) {
+                const auto t_pg0 = SteadyClock::now();
                 cuda::sync_compute();
                 const std::string ptag = "p" + std::to_string(prev_phase) + "_seq" + std::to_string(prev_seq);
                 const std::string tag  = "_" + ptag;
@@ -2621,6 +3499,69 @@ int main(int argc, char** argv) {
                                                          g_tokens_processed, step,
                                                          ema_loss, ema_local_min, lr_decay_factor);
                     }
+#ifdef USE_DDP
+                }
+#endif
+                bool all_phase_model_ok = local_phase_ok;
+#ifdef USE_DDP
+                if (g_use_ddp) {
+                    all_phase_model_ok = (cuda::ddp::allreduce_scalar_max(local_phase_ok ? 0.0f : 1.0f) < 0.5f);
+                }
+#endif
+                bool all_phase_sampler_ok = all_phase_model_ok;
+                if (all_phase_model_ok && !g_clkt_manifest.empty()) {
+                    int my_rank = 0;
+#ifdef USE_DDP
+                    if (g_use_ddp) my_rank = cuda::ddp::rank();
+#endif
+                    std::string rank_state = g_checkpoint_dir + "/sampler_rank" + std::to_string(my_rank) + ".state";
+                    bool local_s_ok = dataset.save_sampler_state(
+                        rank_state, step, effective_world, g_ckpt_generation, my_rank);
+                    all_phase_sampler_ok = local_s_ok;
+#ifdef USE_DDP
+                    if (g_use_ddp) {
+                        all_phase_sampler_ok = (cuda::ddp::allreduce_scalar_max(local_s_ok ? 0.0f : 1.0f) < 0.5f);
+                    }
+#endif
+                    if (all_phase_sampler_ok && my_rank == 0) {
+                        std::string tmp_m = g_checkpoint_dir + "/sampler_commit.txt.tmp";
+                        std::ofstream mf(tmp_m, std::ios::binary | std::ios::trunc);
+                        bool ok_m = false;
+                        if (mf) {
+                            mf << "step=" << step << "\nckpt_gen=" << g_ckpt_generation
+                               << "\nworld_size=" << effective_world
+                               << "\nmanifest_sha256=" << dataset.clkt_manifest_sha256()
+                               << "\nschedule_digest=" << g_schedule_digest
+                               << "\nexposed_tokens=" << g_clkt_tokens_exposed << "\n";
+                            mf.flush();
+                            ok_m = mf.good();
+                            mf.close();
+                            if (ok_m) {
+                                std::error_code ec;
+                                fs::rename(tmp_m, g_checkpoint_dir + "/sampler_commit.txt", ec);
+                                ok_m = !ec;
+                            }
+                        }
+                        if (!ok_m) all_phase_sampler_ok = false;
+                    }
+#ifdef USE_DDP
+                    if (g_use_ddp) {
+                        all_phase_sampler_ok = (cuda::ddp::allreduce_scalar_max(all_phase_sampler_ok ? 0.0f : 1.0f) < 0.5f);
+                    }
+#endif
+                }
+                local_phase_ok = all_phase_sampler_ok;
+                if (local_phase_ok && !g_clkt_manifest.empty()) {
+                    const uint64_t quota_tol = last_global_nonpad > 0
+                        ? last_global_nonpad
+                        : std::max<uint64_t>(1ULL, g_global_batch_tokens);
+                    if (!check_clkt_quotas_phase(dataset, effective_world, quota_tol, ptag)) {
+                        local_phase_ok = false;
+                    }
+                }
+#ifdef USE_DDP
+                if (!g_use_ddp || cuda::ddp::is_main()) {
+#endif
                     int clkt_gate_rc = local_phase_ok ? 0 : 1;
                     if (local_phase_ok) {
                         // Run 6-language x multi-domain NTP phase benchmark & upload result!
@@ -2667,29 +3608,38 @@ int main(int argc, char** argv) {
                             fflush(stdout);
                         }
                     }
-                    if (!local_phase_ok || clkt_gate_rc != 0) g_stop_requested = true;
+                    if (!local_phase_ok) {
+                        phase_abort_rc = 1;
+                        g_stop_requested = true;
+                    } else if (clkt_gate_rc != 0) {
+                        phase_abort_rc = clkt_gate_rc;
+                        g_stop_requested = true;
+                    }
 #ifdef USE_DDP
                 }
                 if (g_use_ddp) {
                     // BUG-27: Propagate save/gate failure unanimously across all DDP ranks before promoting phase!
+                    int max_rc = (int)cuda::ddp::allreduce_scalar_max((float)phase_abort_rc);
+                    if (max_rc > 0) {
+                        phase_abort_rc = max_rc;
+                        g_stop_requested = true;
+                    }
                     float stop_any = cuda::ddp::allreduce_scalar_max(g_stop_requested ? 1.0f : 0.0f);
                     if (stop_any > 0.5f) g_stop_requested = true;
                 }
 #endif
                 if (g_stop_requested) {
+                    if (phase_abort_rc == 0) phase_gate_already_saved = true;
                     uploaded_at_phase_stop = g_upload_on_phase_end;
                     break;
                 }
 
-                if (g_vram_probe_on_switch && seq_changed && cur_seq > prev_seq) {
-                    int next_batch = g_batch_size;
-                    if (const char* env_bs = std::getenv("TW_SEQ_SWITCH_BATCH"); env_bs && *env_bs) {
-                        next_batch = std::max(1, std::atoi(env_bs));
-                    } else {
-                        next_batch = std::max(1, (cli_batch_size * cli_seq) / cur_seq);
-                    }
-                    const bool next_gc = decide_grad_ckpt(next_batch, cur_seq);
-                    bool local_ok = probe_vram_for_context(next_batch, cur_seq, next_gc);
+                const int next_batch_probe = batch_for(new_phase_idx);
+                const bool geom_grew = (seq_changed && cur_seq > prev_seq) || (next_batch_probe > g_batch_size);
+                if (g_vram_probe_on_switch && geom_grew) {
+                    int next_batch = next_batch_probe;
+                    const auto next_gc_mask = decide_grad_ckpt_mask(next_batch, cur_seq);
+                    bool local_ok = probe_vram_for_context(next_batch, cur_seq, next_gc_mask);
                     bool all_ok = local_ok;
 #ifdef USE_DDP
                     if (g_use_ddp) {
@@ -2704,6 +3654,7 @@ int main(int argc, char** argv) {
                                g_upload_on_phase_end ? " and uploaded" : "");
                         fflush(stdout);
                         uploaded_at_phase_stop = g_upload_on_phase_end;
+                        phase_vram_stopped = true;
                         g_stop_requested = true;
                         break;
                     }
@@ -2711,13 +3662,14 @@ int main(int argc, char** argv) {
                            cur_seq, next_batch);
                     fflush(stdout);
                 }
+                step_save_eval_ms += std::chrono::duration<double, std::milli>(SteadyClock::now() - t_pg0).count();
             }
 
             g_max_seq = cur_seq;
             g_current_phase = (int)new_phase_idx;
 
             if (theta_changed) {
-                ROPE_THETA_GLOBAL = cur_phase_cfg.rope_theta_global;
+                ROPE_THETA_GLOBAL = target_theta;
                 ROPE_THETA = ROPE_THETA_GLOBAL;
                 g_arch.rope_theta_global = ROPE_THETA_GLOBAL;
                 g_arch.rope_theta = ROPE_THETA_GLOBAL;
@@ -2728,41 +3680,76 @@ int main(int argc, char** argv) {
                        ROPE_THETA_GLOBAL, ROPE_THETA_LOCAL);
             }
 
-            if (seq_changed) {
-                if (const char* env_bs = std::getenv("TW_SEQ_SWITCH_BATCH"); env_bs && *env_bs) {
-                    g_batch_size = std::max(1, std::atoi(env_bs));
-                } else {
-                    g_batch_size = std::max(1, (cli_batch_size * cli_seq) / g_max_seq);
-                }
+            if (seq_changed || phase_changed) {
+                g_batch_size = batch_for(new_phase_idx);
                 dims.B = g_batch_size;
                 dims.S = g_max_seq;
                 dataset.transition_phase((uint32_t)new_phase_idx, (uint32_t)g_max_seq);
-            } else if (phase_changed) {
-                // P4.05 / BUG-22 / BUG-26: Synchronize phase/quota change even when seq_len stays identical!
-                dataset.transition_phase((uint32_t)new_phase_idx, (uint32_t)g_max_seq);
+#ifdef USE_DDP
+                if (!g_use_ddp || cuda::ddp::is_main())
+#endif
+                {
+                    (void)write_curriculum_run_meta(g_checkpoint_dir, phases, phase_thetas, new_phase_idx);
+                }
             }
 
             if (step > start_step && (seq_changed || theta_changed))
                 phase_switch_step = step;
 
-            printf("[PHASE] Phase %d (%s): seq_len=%d batch=%d grad_ckpt=%s rope_theta_global=%.0f at %s tokens\n",
+            const auto phase_gc_mask = decide_grad_ckpt_mask(g_batch_size, g_max_seq);
+            const std::string phase_gc_lbl = format_ckpt_summary(phase_gc_mask);
+            printf("[PHASE] Phase %d (%s): seq_len=%d batch=%d grad_ckpt=%s rope_theta_global=%.0f | "
+                   "eff_w(code=%.3f math=%.3f mixed=%.3f) at %s tokens\n",
                    g_current_phase + 1, cur_phase_cfg.label.c_str(),
                    g_max_seq, g_batch_size,
-                   decide_grad_ckpt(g_batch_size, g_max_seq) ? "on" : "off",
-                   ROPE_THETA_GLOBAL, fmt_tok(g_tokens_processed).c_str());
+                   phase_gc_lbl.c_str(),
+                   ROPE_THETA_GLOBAL,
+                   dataset.effective_lang_weight(Language::Code),
+                   dataset.effective_lang_weight(Language::Math),
+                   dataset.effective_lang_weight(Language::Mixed),
+                   fmt_tok(g_tokens_processed).c_str());
         }
 
         const int B = g_batch_size, S = g_max_seq, BS = B * S;
-        int effective_world = 1;
-#ifdef USE_DDP
-        if (g_use_ddp) effective_world = g_num_gpus;
-#endif
         int accum_steps = g_grad_accum;
         if (g_global_batch_tokens > 0) {
             uint64_t micro_toks = (uint64_t)B * (uint64_t)S * (uint64_t)effective_world;
+            if (g_strict_global_batch && (micro_toks == 0 || (g_global_batch_tokens % micro_toks) != 0)) {
+                fprintf(stderr, "[ERR][BATCH] --strict_global_batch rejected rounding: "
+                                "global_batch_tokens=%llu is not divisible by world*B*S=%d*%d*%d=%llu\n",
+                        (unsigned long long)g_global_batch_tokens, effective_world, B, S,
+                        (unsigned long long)micro_toks);
+                close_bench_window();
+                return 1;
+            }
             accum_steps = (int)std::max<uint64_t>(1, (g_global_batch_tokens + micro_toks / 2) / micro_toks);
         }
-        const bool use_grad_ckpt = decide_grad_ckpt(B, S);
+        const std::vector<uint8_t> step_ckpt_mask = decide_grad_ckpt_mask(B, S);
+        const int step_ckpt_count = count_ckpt_layers(step_ckpt_mask);
+        const bool use_grad_ckpt = (step_ckpt_count > 0);
+
+        // Start synchronized timed window once warmup accepted updates are complete
+        if (bench_jsonl_out.is_open() && !bench_window_started && bench_warmup_accepted >= g_bench_warmup) {
+            cuda::sync_compute();
+#ifdef USE_DDP
+            if (g_use_ddp) (void)cuda::ddp::allreduce_scalar_max(0.0f);
+#endif
+            bench_window_t0 = SteadyClock::now();
+            bench_window_started = true;
+        }
+        if (g_bench_events) {
+            bench_event_pool.ensure_capacity(accum_steps);
+        }
+        double step_wait_ms = 0.0;
+        bool step_recorded_cast_ev = false;
+        bool step_recorded_comm_ev = false;
+        bool step_recorded_opt_ev  = false;
+        const bool want_replay_sig = bench_sig_out.is_open();
+        uint64_t sig_ids_h = 14695981039346656037ULL;
+        uint64_t sig_tgt_h = 14695981039346656037ULL;
+        uint64_t sig_msk_h = 14695981039346656037ULL;
+        uint64_t sig_doc_h = 14695981039346656037ULL;
+        uint64_t sig_pos_h = 14695981039346656037ULL;
 
         // ─── LR schedule (evaluated once per global optimizer step) ────────
         float lr = 0.0f;
@@ -2810,44 +3797,96 @@ int main(int argc, char** argv) {
         uint64_t step_clkt_loss = 0;
         uint64_t step_clkt_pairs = 0;
         ClktBatchMeta step_clkt_meta;
+        ClktStepGuard clkt_step_guard(dataset, step_clkt_meta, step_clkt_exposed,
+                                      !g_clkt_manifest.empty());
         int actual_micros = 0;
         bool dataset_eof = false;
+
+        // PLAN_05 §2: Hoist host batch vectors outside the micro loop after B,S are set
+        // (allocated once per step when --reuse_host_buffers is enabled; fresh per micro otherwise).
+        std::vector<uint32_t> hoisted_batch_raw;
+        std::vector<int>      hoisted_tokens_cpu, hoisted_targets_cpu, hoisted_doc_ids_cpu, hoisted_pos_ids_cpu;
+        std::vector<float>    hoisted_mask_cpu;
+        if (g_reuse_host_buffers) {
+            hoisted_batch_raw.resize(BS);
+            hoisted_tokens_cpu.resize(BS);
+            hoisted_targets_cpu.resize(BS);
+            hoisted_mask_cpu.resize(BS);
+            if (g_doc_mask) {
+                hoisted_doc_ids_cpu.resize(BS);
+                hoisted_pos_ids_cpu.resize(BS);
+            }
+        }
 
         for (int micro = 0; micro < accum_steps; micro++) {
             // Reclaim all transient memory from previous micro-batch (persistent params/grads/opt live outside arena)
             cuda::arena.reset();
 
-            // Fetch micro-batch from streaming dataset
-            std::vector<uint32_t> batch_raw(BS);
+            // Verify trainer and dataset phase/seq identity match before every fetch
+            if (dataset.stage_index() != static_cast<uint32_t>(g_current_phase) ||
+                dataset.current_seq_len() != static_cast<uint32_t>(S)) {
+                fprintf(stderr, "[FATAL][CURRICULUM] Trainer/dataset mismatch before fetch: "
+                                "trainer(p%d,seq=%d) != dataset(p%u,seq=%u)\n",
+                        g_current_phase, S, dataset.stage_index(), dataset.current_seq_len());
+                return 1;
+            }
+
+            // Select either hoisted vectors (with explicit full resets so no stale labels leak)
+            // or fresh per-micro allocations (baseline default when --reuse_host_buffers is off).
+            std::vector<uint32_t> local_batch_raw;
+            std::vector<int>      local_tokens_cpu, local_targets_cpu, local_doc_ids_cpu, local_pos_ids_cpu;
+            std::vector<float>    local_mask_cpu;
+            if (!g_reuse_host_buffers) {
+                local_batch_raw.resize(BS);
+                local_tokens_cpu.resize(BS);
+                local_targets_cpu.resize(BS);
+                local_mask_cpu.assign(BS, 0.0f);
+                if (g_doc_mask) {
+                    local_doc_ids_cpu.resize(BS);
+                    local_pos_ids_cpu.resize(BS);
+                }
+            }
+            auto& batch_raw   = g_reuse_host_buffers ? hoisted_batch_raw   : local_batch_raw;
+            auto& tokens_cpu  = g_reuse_host_buffers ? hoisted_tokens_cpu  : local_tokens_cpu;
+            auto& targets_cpu = g_reuse_host_buffers ? hoisted_targets_cpu : local_targets_cpu;
+            auto& doc_ids_cpu = g_reuse_host_buffers ? hoisted_doc_ids_cpu : local_doc_ids_cpu;
+            auto& pos_ids_cpu = g_reuse_host_buffers ? hoisted_pos_ids_cpu : local_pos_ids_cpu;
+            auto& mask_cpu    = g_reuse_host_buffers ? hoisted_mask_cpu    : local_mask_cpu;
+
+            // Fetch micro-batch from streaming dataset (timed on CPU steady_clock)
             ClktBatchMeta clkt_meta;
             const bool want_clkt_meta = (!g_clkt_manifest.empty() || g_clkt_debug_mask);
-            if (!dataset.next_batch(batch_raw.data(), B, want_clkt_meta ? &clkt_meta : nullptr)) {
+            const auto t_wait0 = SteadyClock::now();
+            const bool have = dataset.next_batch(batch_raw.data(), B, want_clkt_meta ? &clkt_meta : nullptr);
+            step_wait_ms += std::chrono::duration<double, std::milli>(SteadyClock::now() - t_wait0).count();
+            if (!have) {
                 dataset_eof = true;
                 break;
             }
+            if (g_reuse_host_buffers) {
+                std::fill(mask_cpu.begin(), mask_cpu.end(), 0.0f);
+                std::fill(targets_cpu.begin(), targets_cpu.end(), 0);
+            }
             step_clkt_read  += (uint64_t)BS;
             step_clkt_pairs += clkt_meta.pairs_complete;
+            const size_t micro_span_base = step_clkt_meta.sample_spans.size();
             if (want_clkt_meta) {
-                for (const auto& spv : clkt_meta.sample_spans) step_clkt_meta.sample_spans.push_back(spv);
-                for (const auto& bg  : clkt_meta.sample_budget_groups) step_clkt_meta.sample_budget_groups.push_back(bg);
-                for (uint32_t np     : clkt_meta.sample_non_pad_tokens) step_clkt_meta.sample_non_pad_tokens.push_back(np);
+                for (auto& spv : clkt_meta.sample_spans) step_clkt_meta.sample_spans.push_back(std::move(spv));
+                for (auto& bg  : clkt_meta.sample_budget_groups) step_clkt_meta.sample_budget_groups.push_back(std::move(bg));
+                step_clkt_meta.sample_non_pad_tokens.insert(
+                    step_clkt_meta.sample_non_pad_tokens.end(),
+                    clkt_meta.sample_non_pad_tokens.begin(), clkt_meta.sample_non_pad_tokens.end());
                 step_clkt_meta.pairs_complete += clkt_meta.pairs_complete;
                 step_clkt_meta.facts_emitted  += clkt_meta.facts_emitted;
             }
 
             // Build targets (shift left by 1), intra-document IDs/positions, and mask
-            std::vector<int> tokens_cpu(BS), targets_cpu(BS);
-            std::vector<int> doc_ids_cpu, pos_ids_cpu;
-            if (g_doc_mask) {
-                doc_ids_cpu.resize(BS);
-                pos_ids_cpu.resize(BS);
-            }
-            std::vector<float> mask_cpu(BS, 0.0f);
             for (int i = 0; i < BS; i++) {
                 tokens_cpu[i] = (int)batch_raw[i];
                 if (batch_raw[i] != (uint32_t)tok_pad) step_clkt_exposed++;
             }
             int micro_tok_count = 0;
+            bool doc_ids_mono = true;
             for (int b = 0; b < B; b++) {
                 if (g_doc_mask) {
                     int cur_doc = 0, cur_pos = 0;
@@ -2866,6 +3905,9 @@ int main(int argc, char** argv) {
                             }
                         }
                         doc_ids_cpu[b * S + s] = cur_doc;
+                        if (s > 0 && doc_ids_cpu[b * S + s] < doc_ids_cpu[b * S + s - 1]) {
+                            doc_ids_mono = false;
+                        }
                         pos_ids_cpu[b * S + s] = cur_pos;
                     }
                 }
@@ -2881,8 +3923,8 @@ int main(int argc, char** argv) {
                 }
                 targets_cpu[b * S + S - 1] = tok_eos;
                 // P3.06: Verify PairSpan doc_id continuity, monotonic pos_id, and active shifted target mask
-                if (g_clkt_debug_mask && g_doc_mask && b < (int)clkt_meta.sample_spans.size()) {
-                    for (const auto& sp : clkt_meta.sample_spans[b]) {
+                if (g_clkt_debug_mask && g_doc_mask && (micro_span_base + (size_t)b) < step_clkt_meta.sample_spans.size()) {
+                    for (const auto& sp : step_clkt_meta.sample_spans[micro_span_base + (size_t)b]) {
                         if (sp.begin >= sp.end || sp.end > (uint32_t)S) {
                             fprintf(stderr, "[FATAL][CLKT-MASK] Span OOB [%u,%u) for S=%d\n", sp.begin, sp.end, S);
                             std::abort();
@@ -2911,7 +3953,20 @@ int main(int argc, char** argv) {
             global_tok_count += (uint64_t)micro_tok_count;
             step_clkt_loss   += (uint64_t)micro_tok_count;
 
+            if (want_replay_sig) {
+                fnv1a_update(sig_ids_h, tokens_cpu.data(),  tokens_cpu.size()  * sizeof(int));
+                fnv1a_update(sig_tgt_h, targets_cpu.data(), targets_cpu.size() * sizeof(int));
+                fnv1a_update(sig_msk_h, mask_cpu.data(),    mask_cpu.size()    * sizeof(float));
+                if (g_doc_mask) {
+                    fnv1a_update(sig_doc_h, doc_ids_cpu.data(), doc_ids_cpu.size() * sizeof(int));
+                    fnv1a_update(sig_pos_h, pos_ids_cpu.data(), pos_ids_cpu.size() * sizeof(int));
+                }
+            }
+
             // Upload to GPU
+            if (g_bench_events) {
+                BENCH_CUDA_CHECK(cudaEventRecord(bench_event_pool.micros[micro].pre_h2d, cuda::ctx.compute_stream));
+            }
             cuda::CudaTensor d_tokens  = cuda::CudaTensor::from_host(tokens_cpu.data(), {B, S});
             cuda::CudaTensor d_targets = cuda::CudaTensor::from_host(targets_cpu.data(), {B, S});
             cuda::CudaTensor d_mask    = cuda::CudaTensor::from_host(mask_cpu.data(), {B, S});
@@ -2920,18 +3975,26 @@ int main(int argc, char** argv) {
                 d_doc_ids = cuda::CudaTensor::from_host(doc_ids_cpu.data(), {B, S});
                 d_pos_ids = cuda::CudaTensor::from_host(pos_ids_cpu.data(), {B, S});
                 dims.doc_ids = (const int*)d_doc_ids.data;
+                dims.doc_ids_monotonic = doc_ids_mono;
                 dims.pos_ids = (const int*)d_pos_ids.data;
             } else {
                 dims.doc_ids = nullptr;
+                dims.doc_ids_monotonic = false;
                 dims.pos_ids = nullptr;
             }
+            if (g_bench_events) {
+                BENCH_CUDA_CHECK(cudaEventRecord(bench_event_pool.micros[micro].post_h2d, cuda::ctx.compute_stream));
+            }
 
-            // ─── FORWARD PASS (GQA + QK-Norm + optional per-layer activation checkpointing) ─
+            // ─── FORWARD PASS (GQA + QK-Norm + optional/selective per-layer activation checkpointing) ─
             dims.B = B; dims.S = S;
             ts::FwdCache cache;
             cuda::CudaTensor x_final = ts::forward(params, d_tokens, dims,
                                                    rope.cos_dev, rope.sin_dev, cache,
-                                                   use_grad_ckpt);
+                                                   use_grad_ckpt, &step_ckpt_mask);
+            if (g_bench_events) {
+                BENCH_CUDA_CHECK(cudaEventRecord(bench_event_pool.micros[micro].post_fwd, cuda::ctx.compute_stream));
+            }
 
             // ─── OOM CHECK: detect CUDA out-of-memory before it corrupts state ─
             {
@@ -2995,6 +4058,9 @@ int main(int argc, char** argv) {
                     cuda::matmul_into(grads.embed_accum, d_logits_c, x_c, true, false, embed_beta);
                 }
             } // lm_scope reclaims logits_buf & d_logits_buf BEFORE ts::backward!
+            if (g_bench_events) {
+                BENCH_CUDA_CHECK(cudaEventRecord(bench_event_pool.micros[micro].post_ce, cuda::ctx.compute_stream));
+            }
 
             // Enqueue async 4-byte scalar loss D2H so backward overlaps with loss readback
             float* staged_loss = cuda::ctx.stage_loss_d2h_async(
@@ -3005,6 +4071,9 @@ int main(int argc, char** argv) {
                          rope.cos_dev, rope.sin_dev, cache, grads,
                          /*accum_grads=*/(micro > 0),
                          /*finalize_embed=*/false);
+            if (g_bench_events) {
+                BENCH_CUDA_CHECK(cudaEventRecord(bench_event_pool.micros[micro].post_bwd, cuda::ctx.compute_stream));
+            }
 
             // Resolve async scalar loss readback for this micro-batch
             if (staged_loss) {
@@ -3031,8 +4100,15 @@ int main(int argc, char** argv) {
         if (any_zero_micros) break;
 
         // Convert accumulated FP32 weight-tied embedding gradients -> FP16 once per global step
+        if (g_bench_events) {
+            BENCH_CUDA_CHECK(cudaEventRecord(bench_event_pool.pre_embed_cast, cuda::ctx.compute_stream));
+        }
         launch_f32_to_f16((float*)grads.embed_accum.data, (act_t*)grads.d_embed.data,
                           (size_t)MODEL_VOCAB * (size_t)D_MODEL, cuda::ctx.compute_stream);
+        if (g_bench_events) {
+            BENCH_CUDA_CHECK(cudaEventRecord(bench_event_pool.post_embed_cast, cuda::ctx.compute_stream));
+            step_recorded_cast_ev = true;
+        }
 
         float loss_val = (global_tok_count > 0) ? (float)(global_loss_sum / (double)global_tok_count) : 0.0f;
         running_loss += loss_val;
@@ -3119,8 +4195,20 @@ int main(int argc, char** argv) {
         if (!skip_this_step) {
 
         // ─── DDP: AllReduce gradients across GPUs ──────────────────────────
+        float avg_global_tok_count = (float)global_tok_count;
 #ifdef USE_DDP
+        const bool use_event_handoff =
+            g_use_ddp && g_ddp_event_handoff && !g_bench_events && ts::g_debug_fwd_count == 0;
+        if (use_event_handoff) {
+            // Compute exact token average BEFORE reduce_then_wait() so nccl_stream stays
+            // genuinely non-blocking on the host during gradient reduction!
+            avg_global_tok_count =
+                (float)((double)cuda::ddp::allreduce_u64_sum(global_tok_count) / (double)effective_world);
+        }
         if (g_use_ddp) {
+            if (g_bench_events) {
+                BENCH_CUDA_CHECK(cudaEventRecord(bench_event_pool.pre_comm, cuda::ctx.compute_stream));
+            }
             std::vector<cuda::CudaTensor*> all_grads;
             all_grads.push_back(&grads.d_embed);
             all_grads.push_back(&grads.d_final_rms);
@@ -3132,26 +4220,24 @@ int main(int argc, char** argv) {
                 all_grads.push_back(&lg.drms_attn); all_grads.push_back(&lg.drms_ffn);
                 all_grads.push_back(&lg.dq_norm);   all_grads.push_back(&lg.dk_norm);
             }
-            cuda::sync_compute();   // NCCL runs on its own stream; without this
-                                    // it reads gradient buffers that the backward
-                                    // kernels are still writing. d_embed is the
-                                    // worst case: 62.9M elements, and the final
-                                    // f32->f16 pass over it takes far longer than
-                                    // the NCCL launch it races against.
-            cuda::ddp::allreduce_grads(all_grads);
-            cuda::ddp::sync();
+            if (use_event_handoff) {
+                cuda::ddp::reduce_then_wait(all_grads);
+            } else {
+                cuda::sync_compute();   // NCCL runs on its own stream; wait before reading grads
+                cuda::ddp::allreduce_grads(all_grads);
+                cuda::ddp::sync();
+            }
             for (auto* gp : all_grads)
                 if (gp && gp->data && gp->numel() > 0) cuda::ddp::average_grad(*gp);
-        }
-#endif
-
-        // Compute exact effective loss scale across accumulated micro-batches (and DDP ranks)
-        // so that unscaling by `1 / effective_loss_scale` yields the exact token-weighted mean grad.
-        float avg_global_tok_count = (float)global_tok_count;
-#ifdef USE_DDP
-        if (g_use_ddp) {
-            avg_global_tok_count =
-                cuda::ddp::allreduce_scalar_sum((float)global_tok_count) / (float)effective_world;
+            if (g_bench_events) {
+                BENCH_CUDA_CHECK(cudaEventRecord(bench_event_pool.post_comm, cuda::ctx.compute_stream));
+                step_recorded_comm_ev = true;
+            }
+            if (!use_event_handoff) {
+                // Preserve baseline post-reduction collective ordering when --ddp_event_handoff is OFF (P5-M2)
+                avg_global_tok_count =
+                    (float)((double)cuda::ddp::allreduce_u64_sum(global_tok_count) / (double)effective_world);
+            }
         }
 #endif
         const float effective_loss_scale =
@@ -3166,6 +4252,9 @@ int main(int argc, char** argv) {
                 else          mt_opt.sync_pointers_if_needed(params, master_params, adamw_m, adamw_v, opt_grad_ptrs);
             };
             auto opt_grad_norm = [&](float ls, bool stage_d2h) {
+                if (g_bench_events) {
+                    BENCH_CUDA_CHECK(cudaEventRecord(bench_event_pool.pre_opt, cuda::ctx.compute_stream));
+                }
                 if (use_muon) muon_opt.launch_grad_norm_and_check(ls, stage_d2h);
                 else          mt_opt.launch_grad_norm_and_check(ls, stage_d2h);
             };
@@ -3182,6 +4271,10 @@ int main(int argc, char** argv) {
                 } else {
                     mt_opt.launch_adamw(lr, g_beta1, g_beta2, g_eps, g_wd,
                                         step + 1, ls, g_grad_clip);
+                }
+                if (g_bench_events) {
+                    BENCH_CUDA_CHECK(cudaEventRecord(bench_event_pool.post_opt, cuda::ctx.compute_stream));
+                    step_recorded_opt_ev = true;
                 }
             };
 
@@ -3322,6 +4415,15 @@ int main(int argc, char** argv) {
         } // end if (!skip_this_step)
 
         // ─── UPDATE COUNTERS ──────────────────────────────────────────────
+        // Record owner phase and pre-step budget progress so boundary-crossing checkpoints can be verified on resume.
+        g_prev_budget_progress = budget_progress();
+        g_last_update_phase    = g_current_phase;
+        // Capture rank-local counts BEFORE any DDP global reduction (never double-multiply by world_size!)
+        const uint64_t local_nonpad_attempt = step_clkt_exposed;
+        const uint64_t local_labels_attempt = step_clkt_loss;
+        const int      attempt_step_id      = step;
+        const bool     attempt_accepted     = !skip_this_step;
+
         // P3.07 / P4.06: Exact 64-bit DDP reduction for CLKT read/exposed/loss/pair counters.
         // Exposed/loss/committed counters advance ONLY when optimizer step actually succeeded!
         {
@@ -3345,17 +4447,19 @@ int main(int argc, char** argv) {
             g_clkt_tokens_loss     += d_loss;
             g_clkt_pairs_committed += d_comm;
             // BUG-08: Reconcile committed 5D per-cell quotas ONLY after unanimous optimizer commit
-            if (!g_clkt_manifest.empty() && !skip_this_step) {
-                dataset.reconcile_committed_batch(step_clkt_meta, step_clkt_exposed);
+            if (!g_clkt_manifest.empty()) {
+                if (!skip_this_step) clkt_step_guard.commit();
+                else clkt_step_guard.discard();
             }
+            if (!skip_this_step) last_global_nonpad = d_exp;
         }
         // Legacy slot counter preserved for throughput compatibility
         g_tokens_processed += (uint64_t)actual_micros * (uint64_t)B * (uint64_t)S * (uint64_t)effective_world;
         step++;
-        if (any_eof) break;
 
         // ─── EVAL MILESTONE CHECK ──────────────────────────────────────────
-        if (g_eval_every_tokens > 0 && budget_progress() >= g_next_eval_tokens) {
+        if (!any_eof && g_eval_every_tokens > 0 && budget_progress() >= g_next_eval_tokens) {
+            const auto t_se0 = SteadyClock::now();
 #ifdef USE_DDP
             if (!g_use_ddp || cuda::ddp::is_main())
 #endif
@@ -3368,10 +4472,11 @@ int main(int argc, char** argv) {
             }
             g_next_eval_tokens = ((budget_progress() / g_eval_every_tokens) + 1)
                                  * g_eval_every_tokens;
+            step_save_eval_ms += std::chrono::duration<double, std::milli>(SteadyClock::now() - t_se0).count();
         }
 
         // ─── LOGGING ─────────────────────────────────────────────────────
-        if (step % g_log_every == 0) {
+        if (!any_eof && step % g_log_every == 0) {
 #ifdef USE_DDP
             if (!g_use_ddp || cuda::ddp::is_main()) {
 #endif
@@ -3437,7 +4542,9 @@ int main(int argc, char** argv) {
             do_timed_upload = (cuda::ddp::allreduce_scalar_max(local_timed_upload ? 1.0f : 0.0f) > 0.5f);
         }
 #endif
-        if (do_save) {
+        bool stop_after_step_log = false;
+        if (!any_eof && do_save) {
+            const auto t_sv0 = SteadyClock::now();
             // BUG-10 / BUG-27: Unified atomic checkpoint generation across all ranks:
             //   1) Save model + optimizer + train_state.txt on rank 0 & verify success across ALL ranks
             //   2) Save per-rank sampler state (with matching step, ckpt_gen, world_size, manifest_sha256)
@@ -3459,16 +4566,18 @@ int main(int argc, char** argv) {
             if (!all_model_saved) {
                 fprintf(stderr, "[ERR][CKPT] Model/optimizer checkpoint write failed at step=%d — "
                                 "skipping sampler_commit.txt and stopping all ranks unanimously.\n", step);
+                phase_abort_rc = 1;
                 g_stop_requested = true;
-                break;
+                stop_after_step_log = true;
             }
-            if (!g_clkt_manifest.empty()) {
+            if (!stop_after_step_log && !g_clkt_manifest.empty()) {
                 int my_rank = 0;
 #ifdef USE_DDP
                 if (g_use_ddp) my_rank = cuda::ddp::rank();
 #endif
                 std::string rank_state = g_checkpoint_dir + "/sampler_rank" + std::to_string(my_rank) + ".state";
-                bool local_saved = dataset.save_sampler_state(rank_state, step, effective_world, g_ckpt_generation);
+                bool local_saved = dataset.save_sampler_state(
+                    rank_state, step, effective_world, g_ckpt_generation, my_rank);
                 bool all_saved = local_saved;
 #ifdef USE_DDP
                 if (g_use_ddp)
@@ -3477,10 +4586,11 @@ int main(int argc, char** argv) {
                 if (!all_saved) {
                     fprintf(stderr, "[ERR][CKPT] Sampler state write failed at step=%d — "
                                     "withholding sampler_commit.txt and stopping all ranks unanimously.\n", step);
+                    phase_abort_rc = 1;
                     g_stop_requested = true;
-                    break;
+                    stop_after_step_log = true;
                 }
-                if (my_rank == 0) {
+                if (!stop_after_step_log && my_rank == 0) {
                     std::string tmp_m = g_checkpoint_dir + "/sampler_commit.txt.tmp";
                     std::ofstream mf(tmp_m, std::ios::binary | std::ios::trunc);
                     bool ok_m = false;
@@ -3488,6 +4598,7 @@ int main(int argc, char** argv) {
                         mf << "step=" << step << "\nckpt_gen=" << g_ckpt_generation
                            << "\nworld_size=" << effective_world
                            << "\nmanifest_sha256=" << dataset.clkt_manifest_sha256()
+                           << "\nschedule_digest=" << g_schedule_digest
                            << "\nexposed_tokens=" << g_clkt_tokens_exposed << "\n";
                         mf.flush();
                         ok_m = mf.good();
@@ -3500,19 +4611,23 @@ int main(int argc, char** argv) {
                     }
                     if (!ok_m) {
                         fprintf(stderr, "[ERR][CKPT] Failed publishing sampler_commit.txt at step=%d\n", step);
+                        phase_abort_rc = 1;
                         g_stop_requested = true;
+                        stop_after_step_log = true;
                     }
                 }
 #ifdef USE_DDP
-                if (g_use_ddp && cuda::ddp::allreduce_scalar_max(g_stop_requested ? 1.0f : 0.0f) > 0.5f) {
+                if (!stop_after_step_log && g_use_ddp &&
+                    cuda::ddp::allreduce_scalar_max(g_stop_requested ? 1.0f : 0.0f) > 0.5f) {
+                    if (phase_abort_rc == 0) phase_abort_rc = 1;
                     g_stop_requested = true;
-                    break;
+                    stop_after_step_log = true;
                 }
 #endif
             }
 
             // ─── UPLOAD TO GOOGLE DRIVE (hard-link snapshot prevents overwrite race) ──
-            if (!g_stop_requested && !guard_stopping() &&
+            if (!stop_after_step_log && !g_stop_requested && !guard_stopping() &&
                 (do_timed_upload || (upload_interval_sec == 0 && g_upload_every > 0 && step % g_upload_every == 0))) {
                 last_periodic_upload = Clock::now();
 #ifdef USE_DDP
@@ -3537,38 +4652,230 @@ int main(int argc, char** argv) {
                 }
 #endif
             }
+            step_save_eval_ms += std::chrono::duration<double, std::milli>(SteadyClock::now() - t_sv0).count();
         }
+
+        // ─── PLAN_05 Package A: per-attempt benchmark & replay-signature logging ──
+        if (bench_sig_out.is_open()) {
+            char sig_buf[256];
+            std::snprintf(sig_buf, sizeof(sig_buf),
+                          "{\"step\":%d,\"accepted\":%s,\"B\":%d,\"S\":%d,\"actual_micros\":%d,"
+                          "\"ids_fnv64\":\"%016llx\",\"targets_fnv64\":\"%016llx\","
+                          "\"mask_fnv64\":\"%016llx\",\"doc_fnv64\":\"%016llx\",\"pos_fnv64\":\"%016llx\"}\n",
+                          attempt_step_id, attempt_accepted ? "true" : "false", B, S, actual_micros,
+                          (unsigned long long)sig_ids_h, (unsigned long long)sig_tgt_h,
+                          (unsigned long long)sig_msk_h, (unsigned long long)sig_doc_h,
+                          (unsigned long long)sig_pos_h);
+            bench_sig_out << sig_buf;
+            bench_sig_out.flush();
+        }
+        if (bench_jsonl_out.is_open()) {
+            double h2d_ms = 0.0, fwd_ms = 0.0, ce_ms = 0.0, bwd_ms = 0.0, comm_ms = 0.0, opt_ms = 0.0;
+            if (g_bench_events && actual_micros > 0) {
+                cudaEvent_t last_ev = step_recorded_opt_ev
+                    ? bench_event_pool.post_opt
+                    : (step_recorded_comm_ev
+                           ? bench_event_pool.post_comm
+                           : (step_recorded_cast_ev
+                                  ? bench_event_pool.post_embed_cast
+                                  : bench_event_pool.micros[actual_micros - 1].post_bwd));
+                BENCH_CUDA_CHECK(cudaEventSynchronize(last_ev));
+                for (int m = 0; m < actual_micros; ++m) {
+                    float d1 = 0.0f, d2 = 0.0f, d3 = 0.0f, d4 = 0.0f;
+                    BENCH_CUDA_CHECK(cudaEventElapsedTime(&d1, bench_event_pool.micros[m].pre_h2d,  bench_event_pool.micros[m].post_h2d));
+                    BENCH_CUDA_CHECK(cudaEventElapsedTime(&d2, bench_event_pool.micros[m].post_h2d, bench_event_pool.micros[m].post_fwd));
+                    BENCH_CUDA_CHECK(cudaEventElapsedTime(&d3, bench_event_pool.micros[m].post_fwd, bench_event_pool.micros[m].post_ce));
+                    BENCH_CUDA_CHECK(cudaEventElapsedTime(&d4, bench_event_pool.micros[m].post_ce,  bench_event_pool.micros[m].post_bwd));
+                    h2d_ms += d1; fwd_ms += d2; ce_ms += d3; bwd_ms += d4;
+                }
+                if (step_recorded_cast_ev) {
+                    float dcast = 0.0f;
+                    BENCH_CUDA_CHECK(cudaEventElapsedTime(&dcast, bench_event_pool.pre_embed_cast, bench_event_pool.post_embed_cast));
+                    bwd_ms += dcast;
+                }
+                if (step_recorded_comm_ev) {
+                    float dc = 0.0f;
+                    BENCH_CUDA_CHECK(cudaEventElapsedTime(&dc, bench_event_pool.pre_comm, bench_event_pool.post_comm));
+                    comm_ms = dc;
+                }
+                if (step_recorded_opt_ev) {
+                    float do_ = 0.0f;
+                    BENCH_CUDA_CHECK(cudaEventElapsedTime(&do_, bench_event_pool.pre_opt, bench_event_pool.post_opt));
+                    opt_ms = do_;
+                }
+            }
+            const double step_wall_ms = std::chrono::duration<double, std::milli>(SteadyClock::now() - step_wall_t0).count();
+            const size_t cur_alloc = cuda::arena.peak_used();
+            size_t cur_reserved = cuda::arena.capacity_;
+            if (g_bench_events) {
+                // Only query driver VRAM per-step under diagnostic --bench_events (window boundaries always query).
+                size_t free_b = 0, total_b = 0;
+                if (cudaMemGetInfo(&free_b, &total_b) == cudaSuccess && total_b >= free_b) {
+                    cur_reserved = std::max(cur_reserved, total_b - free_b);
+                }
+            }
+            bench_peak_alloc = std::max(bench_peak_alloc, cur_alloc);
+            bench_peak_reserved = std::max(bench_peak_reserved, cur_reserved);
+
+            const bool is_warmup = !bench_window_started;
+            bench_jsonl_out << "{\"type\":\"attempt\",\"rank\":" << bench_my_rank
+                            << ",\"step\":" << attempt_step_id
+                            << ",\"accepted\":" << (attempt_accepted ? "true" : "false")
+                            << ",\"warmup\":" << (is_warmup ? "true" : "false")
+                            << ",\"B\":" << B
+                            << ",\"S\":" << S
+                            << ",\"actual_micros\":" << actual_micros
+                            << ",\"nonpad_local\":" << local_nonpad_attempt
+                            << ",\"labels_local\":" << local_labels_attempt
+                            << ",\"wait_ms\":" << step_wait_ms
+                            << ",\"save_eval_ms\":" << step_save_eval_ms
+                            << ",\"step_ms\":" << step_wall_ms
+                            << ",\"peak_alloc_bytes\":" << cur_alloc
+                            << ",\"peak_reserved_bytes\":" << cur_reserved;
+            if (g_bench_events) {
+                bench_jsonl_out << ",\"h2d_ms\":" << h2d_ms
+                                << ",\"fwd_ms\":" << fwd_ms
+                                << ",\"ce_ms\":" << ce_ms
+                                << ",\"bwd_ms\":" << bwd_ms
+                                << ",\"comm_ms\":" << comm_ms
+                                << ",\"opt_ms\":" << opt_ms;
+            }
+            bench_jsonl_out << "}\n";
+            if (is_warmup || g_bench_events) bench_jsonl_out.flush();
+            if (is_warmup) {
+                if (attempt_accepted) bench_warmup_accepted++;
+            } else {
+                if (attempt_accepted) bench_measured_accepted++;
+                else bench_measured_failed++;
+            }
+            if (g_bench_steps > 0 && bench_window_started && bench_measured_accepted >= g_bench_steps) {
+                bench_steps_stopped = true;
+                close_bench_window();
+                break;
+            }
+        }
+        if (stop_after_step_log || any_eof) break;
+    }
+    close_bench_window();
+    bench_event_pool.destroy();
+    if (g_h2d_stats) {
+        cuda::ctx.print_h2d_stats();
+        const auto& as = ::attn_dispatch_stats();
+        printf("[ATTN-STATS] fwd_wmma=%llu fwd_ref=%llu bwd_wmma=%llu bwd_ref=%llu "
+               "bwd_d_fallback_allocs=%llu bwd_ref_fallback_allocs=%llu\n",
+               (unsigned long long)as.fwd_wmma_hits.load(),
+               (unsigned long long)as.fwd_ref_hits.load(),
+               (unsigned long long)as.bwd_wmma_hits.load(),
+               (unsigned long long)as.bwd_ref_hits.load(),
+               (unsigned long long)as.bwd_d_fallback_allocs.load(),
+               (unsigned long long)as.bwd_ref_fallback_allocs.load());
     }
 
-    // ─── Final checkpoint + BUG-22 quota report + BUG-26 final gate obligation ───
-    g_ckpt_generation++;
+    // ─── Final / early-stop checkpoint + BUG-22 quota report + BUG-26 final gate obligation ───
+    // Never write ckpt_pretrain_final.safetensors or overwrite train_state/sampler on:
+    //   1) phase/checkpoint abort (phase_abort_rc != 0) — propagate nonzero exit code
+    //   2) phase-boundary VRAM probe stop (already atomically saved & gated at [PHASE-GATE])
+    //   3) --bench_steps early benchmark termination
+    // On mid-phase signal/stop-file exit, write a regular resumable checkpoint ("") so
+    // ckpt_pretrain.safetensors, train_state.txt, and sampler_*.state stay atomically paired.
+    bool mid_phase_stop_flag = g_stop_requested || guard_stopping() || uploaded_at_phase_stop;
+#ifdef USE_DDP
+    if (g_use_ddp) {
+        mid_phase_stop_flag = (cuda::ddp::allreduce_scalar_max(mid_phase_stop_flag ? 1.0f : 0.0f) > 0.5f);
+    }
+#endif
+    const bool skip_post_loop_save = (phase_abort_rc != 0) || phase_vram_stopped ||
+                                     phase_gate_already_saved || bench_steps_stopped;
+    const bool is_mid_phase_stop   = !skip_post_loop_save && mid_phase_stop_flag;
+    // Check final CLKT delivery quotas BEFORE writing ckpt_pretrain_final.safetensors so a
+    // quota-failed run never leaves a stale _final checkpoint that tricks stage_already_done().
+    bool final_quota_ok = (phase_abort_rc == 0);
+    if (!skip_post_loop_save && !is_mid_phase_stop && !g_clkt_manifest.empty()) {
+        const uint64_t quota_tol = last_global_nonpad > 0
+            ? last_global_nonpad
+            : std::max<uint64_t>(1ULL, g_global_batch_tokens);
+        if (!check_clkt_quotas_phase(dataset, effective_world, quota_tol, "final")) {
+            final_quota_ok = false;
+        }
+#ifdef USE_DDP
+        if (g_use_ddp) {
+            final_quota_ok = (cuda::ddp::allreduce_scalar_max(final_quota_ok ? 0.0f : 1.0f) < 0.5f);
+        }
+#endif
+    }
+    const bool save_as_final       = !skip_post_loop_save && !is_mid_phase_stop && final_quota_ok;
+
     const std::string final_model_path = g_checkpoint_dir + "/ckpt_pretrain_final.safetensors";
     bool local_final_saved = true;
+    if (!skip_post_loop_save) {
+        g_ckpt_generation++;
 #ifdef USE_DDP
-    if (!g_use_ddp || cuda::ddp::is_main()) {
+        if (!g_use_ddp || cuda::ddp::is_main()) {
 #endif
-    if (!g_clkt_eval_probes.empty() && !guard_stopping() && !uploaded_at_phase_stop) {
-        g_pending_gate_tag   = "final";
-        g_pending_gate_gen   = g_ckpt_generation;
-        g_pending_gate_seq   = g_max_seq;
-        g_pending_gate_step  = step;
-        g_pending_gate_model = final_model_path;
-        (void)write_pending_gate_file(g_checkpoint_dir, "final", g_ckpt_generation,
-                                      g_max_seq, step, budget_progress(), final_model_path);
-    }
-    local_final_saved = save_checkpoint(g_checkpoint_dir, params, master_params, adamw_m, adamw_v,
-                                        g_tokens_processed, step,
-                                        ema_loss, ema_local_min, lr_decay_factor, "_final");
-    if (!g_clkt_manifest.empty()) {
-        dataset.report_clkt_quotas(std::cout);
-    }
+        if (save_as_final && !g_clkt_eval_probes.empty()) {
+            g_pending_gate_tag   = "final";
+            g_pending_gate_gen   = g_ckpt_generation;
+            g_pending_gate_seq   = g_max_seq;
+            g_pending_gate_step  = step;
+            g_pending_gate_model = final_model_path;
+            (void)write_pending_gate_file(g_checkpoint_dir, "final", g_ckpt_generation,
+                                          g_max_seq, step, budget_progress(), final_model_path);
+        }
+        local_final_saved = save_checkpoint(g_checkpoint_dir, params, master_params, adamw_m, adamw_v,
+                                            g_tokens_processed, step,
+                                            ema_loss, ema_local_min, lr_decay_factor,
+                                            save_as_final ? "_final" : "");
 #ifdef USE_DDP
-    }
-    if (g_use_ddp) {
-        local_final_saved = (cuda::ddp::allreduce_scalar_max(local_final_saved ? 0.0f : 1.0f) < 0.5f);
-    }
+        }
+        if (g_use_ddp) {
+            local_final_saved = (cuda::ddp::allreduce_scalar_max(local_final_saved ? 0.0f : 1.0f) < 0.5f);
+        }
 #endif
-    printf("\n[DONE] Training complete. %s tokens in %d steps.\n",
+        if (local_final_saved && !g_clkt_manifest.empty()) {
+            int my_rank = 0;
+#ifdef USE_DDP
+            if (g_use_ddp) my_rank = cuda::ddp::rank();
+#endif
+            std::string rank_state = g_checkpoint_dir + "/sampler_rank" + std::to_string(my_rank) + ".state";
+            bool local_s_ok = dataset.save_sampler_state(
+                rank_state, step, effective_world, g_ckpt_generation, my_rank);
+            bool all_s_ok = local_s_ok;
+#ifdef USE_DDP
+            if (g_use_ddp) {
+                all_s_ok = (cuda::ddp::allreduce_scalar_max(local_s_ok ? 0.0f : 1.0f) < 0.5f);
+            }
+#endif
+            if (all_s_ok && my_rank == 0) {
+                std::string tmp_m = g_checkpoint_dir + "/sampler_commit.txt.tmp";
+                std::ofstream mf(tmp_m, std::ios::binary | std::ios::trunc);
+                bool ok_m = false;
+                if (mf) {
+                    mf << "step=" << step << "\nckpt_gen=" << g_ckpt_generation
+                       << "\nworld_size=" << effective_world
+                       << "\nmanifest_sha256=" << dataset.clkt_manifest_sha256()
+                       << "\nschedule_digest=" << g_schedule_digest
+                       << "\nexposed_tokens=" << g_clkt_tokens_exposed << "\n";
+                    mf.flush();
+                    ok_m = mf.good();
+                    mf.close();
+                    if (ok_m) {
+                        std::error_code ec;
+                        fs::rename(tmp_m, g_checkpoint_dir + "/sampler_commit.txt", ec);
+                        ok_m = !ec;
+                    }
+                }
+                if (!ok_m) all_s_ok = false;
+            }
+#ifdef USE_DDP
+            if (g_use_ddp) {
+                all_s_ok = (cuda::ddp::allreduce_scalar_max(all_s_ok ? 0.0f : 1.0f) < 0.5f);
+            }
+#endif
+            if (!all_s_ok) local_final_saved = false;
+        }
+    }
+    printf("\n[DONE] Training %s. %s tokens in %d steps.\n",
+           save_as_final ? "complete" : ((phase_abort_rc != 0 || !final_quota_ok) ? "aborted" : "stopped early"),
            fmt_tok(g_tokens_processed).c_str(), step);
     cuda::arena.print_stats();
 
@@ -3592,13 +4899,15 @@ int main(int argc, char** argv) {
 
     // ─── Final 6-lang x multi-domain NTP phase benchmark (e.g. 128K) ──────
     // BUG-27: Synchronize do_final_eval unanimously across all DDP ranks before collective!
-    bool do_final_eval = local_final_saved && !guard_stopping() && !uploaded_at_phase_stop;
+    bool do_final_eval = save_as_final && local_final_saved && final_quota_ok;
 #ifdef USE_DDP
     if (g_use_ddp) {
         do_final_eval = (cuda::ddp::allreduce_scalar_max(do_final_eval ? 0.0f : 1.0f) < 0.5f);
     }
 #endif
-    int final_clkt_rc = local_final_saved ? 0 : 1;
+    int final_clkt_rc = (phase_abort_rc != 0)
+        ? phase_abort_rc
+        : ((local_final_saved && final_quota_ok) ? 0 : 1);
     if (do_final_eval) {
 #ifdef USE_DDP
         if (!g_use_ddp || cuda::ddp::is_main()) {
@@ -3655,7 +4964,7 @@ int main(int argc, char** argv) {
     }
 
     // ─── Final upload to Google Drive ─────────────────────────────────────
-    if (final_upload_enabled && !guard_stopping() && !uploaded_at_phase_stop) {
+    if (save_as_final && final_upload_enabled && final_clkt_rc == 0) {
 #ifdef USE_DDP
         if (!g_use_ddp || cuda::ddp::is_main()) {
 #endif

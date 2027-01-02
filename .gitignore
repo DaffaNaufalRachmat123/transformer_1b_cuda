@@ -7,6 +7,8 @@ data/
 data_cleaned/
 checkpoints/
 sft_data/
+# model pihak ketiga (TinyASR, ~1.4 GB) — lihat README tinytasr/README.md
+/tinytasr/
 __pycache__/
 .DS_Store
 *.zip
@@ -43,6 +45,7 @@ speed_monitoring_gpu/
 /rl_train_data/
 /posttrain_mode_b/
 /build_infer/
+/build-agent/
 /wrapper/artifacts/
 
 # deploy_bundles (Mode_A & Mode_B: simpan kode/skrip/dokumen, abaikan kredensial & dataset besar)

@@ -11,6 +11,7 @@ Checks:
 """
 
 import re
+import unicodedata
 from typing import Dict, List, Tuple, Set
 
 STOPWORDS_EN = {
@@ -46,12 +47,28 @@ STOPWORDS_KO = {
     "한", "두", "세", "네", "많은", "있는", "하는",
 }
 
+STOPWORDS_ZH = {
+    "的", "了", "在", "是", "和", "有", "不", "这", "也", "就",
+    "都", "而", "及", "与", "或", "为", "对", "中", "上", "下",
+    "一", "个", "人", "我", "他", "她", "们", "年", "日", "以",
+}
+
+STOPWORDS_AR = {
+    "في", "من", "على", "إلى", "عن", "مع", "هذا", "هذه", "التي", "الذي",
+    "أن", "إن", "كان", "كانت", "هو", "هي", "ما", "لا", "لم", "لن",
+    "قد", "كل", "بعد", "قبل", "بين", "أو", "ثم", "حتى", "كما", "عند",
+}
+
 LANG_STOPWORDS = {
     "en": STOPWORDS_EN,
     "id": STOPWORDS_ID,
     "ja": STOPWORDS_JA,
     "ko": STOPWORDS_KO,
+    "zh": STOPWORDS_ZH,
+    "ar": STOPWORDS_AR,
 }
+
+NON_SPACE_SCRIPTS = {"ja", "zh"}
 
 NON_PRINTABLE_PATTERN = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]")
 
@@ -94,15 +111,20 @@ class CompositionFilter:
         words = text.split()
         n_words = len(words)
 
-        # 1. Character composition
+        # 1. Character composition (exclude Unicode combining marks Mn e.g. Arabic tashkeel from denom & punct)
+        base_chars = sum(1 for c in text if unicodedata.category(c) != "Mn")
         alpha_count = sum(1 for c in text if c.isalpha())
         digit_count = sum(1 for c in text if c.isdigit())
-        punct_count = sum(1 for c in text if not c.isalnum() and not c.isspace())
+        punct_count = sum(
+            1 for c in text
+            if not c.isalnum() and not c.isspace() and unicodedata.category(c) != "Mn"
+        )
         non_printable = len(NON_PRINTABLE_PATTERN.findall(text))
 
-        alpha_ratio = alpha_count / max(1, total_chars)
-        numeric_ratio = digit_count / max(1, total_chars)
-        symbol_ratio = punct_count / max(1, total_chars)
+        denom = max(1, base_chars)
+        alpha_ratio = alpha_count / denom
+        numeric_ratio = digit_count / denom
+        symbol_ratio = punct_count / denom
         np_ratio = non_printable / max(1, total_chars)
 
         if alpha_ratio < self.alpha_min_ratio:
@@ -121,9 +143,9 @@ class CompositionFilter:
             failures.append(f"non_printable_ratio={np_ratio:.4f}")
             self.stats["high_non_printable"] += 1
 
-        # 2. Mean word length
-        if n_words > 0:
-            mean_wl = sum(len(w) for w in words) / n_words
+        # 2. Mean word length (whitespace-delimited scripts only, counting base characters)
+        if n_words > 0 and language not in NON_SPACE_SCRIPTS:
+            mean_wl = sum(sum(1 for c in w if unicodedata.category(c) != "Mn") for w in words) / n_words
             if mean_wl < self.mean_wl_min or mean_wl > self.mean_wl_max:
                 failures.append(f"mean_word_length={mean_wl:.1f}")
                 self.stats["bad_word_length"] += 1
@@ -132,7 +154,14 @@ class CompositionFilter:
         if self.require_stopwords:
             stopwords = LANG_STOPWORDS.get(language, STOPWORDS_EN)
             text_lower = text.lower()
-            has_stopword = any(sw in text_lower.split() for sw in stopwords)
+            if language in NON_SPACE_SCRIPTS:
+                has_stopword = any(sw in text_lower for sw in stopwords)
+            else:
+                norm_words = set()
+                for w in text_lower.split():
+                    stripped_mn = "".join(c for c in w if unicodedata.category(c) != "Mn")
+                    norm_words.add(re.sub(r"^[^\w]+|[^\w]+$", "", stripped_mn, flags=re.UNICODE))
+                has_stopword = any(sw in norm_words for sw in stopwords)
             if not has_stopword:
                 failures.append("no_stopwords")
                 self.stats["no_stopwords"] += 1

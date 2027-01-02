@@ -81,6 +81,7 @@ def verify_audit_report_freshness(
     expected_corpus: Optional[Path] = None,
     expected_indexed_shards: Optional[list[dict[str, Any]]] = None,
     require_portable_paths: Optional[bool] = None,
+    require_exposures: bool = True,
 ) -> tuple[bool, list[str]]:
     """Verify a CLKT leakage audit JSON is valid, training-eligible, non-empty, and matches live hashes (BUG-01/17/25)."""
     errs: list[str] = []
@@ -90,6 +91,8 @@ def verify_audit_report_freshness(
         rep = json.loads(report_path.read_text(encoding="utf-8"))
     except Exception as e:
         return False, [f"invalid_audit_json:{e}"]
+
+    fact_free_ok = (not require_exposures) and bool(rep.get("fact_free_training"))
 
     if rep.get("passed") is not True:
         errs.append(f"audit_not_passed:{rep.get('summary')}")
@@ -110,7 +113,12 @@ def verify_audit_report_freshness(
         errs.append(f"missing_probe_in_exposures:{summary.get('missing_probe_in_exposures')}")
 
     hashes = rep.get("hashes") or {}
-    if not hashes.get("corpus_sha256") or not hashes.get("probes_sha256") or not hashes.get("exposures_sha256"):
+    if (
+        not hashes.get("corpus_sha256")
+        or not hashes.get("probes_sha256")
+        or not hashes.get("unseen_sha256")
+        or ((not fact_free_ok) and not hashes.get("exposures_sha256"))
+    ):
         errs.append("audit_missing_required_hashes")
         return False, errs
 
@@ -155,11 +163,13 @@ def verify_audit_report_freshness(
         elif live_ch != hashes.get("corpus_sha256"):
             errs.append("stale_audit_corpus_hash_mismatch")
 
-    for label, p_obj, hkey in (
+    hash_checks = [
         ("probes", probes_p, "probes_sha256"),
         ("unseen", unseen_p, "unseen_sha256"),
-        ("exposures", exposures_p, "exposures_sha256"),
-    ):
+    ]
+    if not fact_free_ok or hashes.get("exposures_sha256"):
+        hash_checks.append(("exposures", exposures_p, "exposures_sha256"))
+    for label, p_obj, hkey in hash_checks:
         if not p_obj or not p_obj.is_file():
             errs.append(f"stale_missing_{label}:{p_obj}")
         elif file_sha256(p_obj) != hashes.get(hkey):
@@ -602,6 +612,7 @@ def run_full_audit(
     out_report: Optional[Path] = None,
     ngram_size: int = 8,
     require_exposures_present: bool = True,
+    allow_fact_free_training: bool = False,
 ) -> dict[str, Any]:
     if not corpus_root.exists():
         raise FileNotFoundError(f"missing corpus root: {corpus_root}")
@@ -612,13 +623,17 @@ def run_full_audit(
 
     probes = _load_jsonl(probes_path)
     unseen = _load_jsonl(unseen_path)
-    diagnostic_only = not require_exposures_present
+    fact_free_training = bool((not require_exposures_present) and allow_fact_free_training)
+    diagnostic_only = (not require_exposures_present) and (not fact_free_training)
 
     # BUG-01: In strict training-eligibility mode, exposures manifest is MANDATORY and non-empty
     if require_exposures_present:
         if exposures_path is None or not exposures_path.is_file():
             raise FileNotFoundError(f"missing mandatory exposures manifest: {exposures_path}")
         exposures = _load_jsonl(exposures_path)
+    elif fact_free_training:
+        # Fact-free mode enforces zero probe/unseen presence anywhere in corpus
+        exposures = []
     else:
         exposures = _load_jsonl(exposures_path) if (exposures_path and exposures_path.is_file()) else []
 
@@ -652,15 +667,19 @@ def run_full_audit(
         failure_reasons.append(f"excess_exposures:{len(exp_res['excess_exposures'])}")
 
     passed = len(failure_reasons) == 0
-    eligible_for_training = bool(passed and (not diagnostic_only) and len(probes) > 0 and len(exposures) > 0)
+    if fact_free_training:
+        eligible_for_training = bool(passed and len(probes) > 0)
+    else:
+        eligible_for_training = bool(passed and (not diagnostic_only) and len(probes) > 0 and len(exposures) > 0)
 
     report = {
         "schema_version": SCHEMA_VERSION,
         "corpus_root": _portable_rel(corpus_root),
         "probes_path": _portable_rel(probes_path),
         "unseen_path": _portable_rel(unseen_path),
-        "exposures_path": _portable_rel(exposures_path) if exposures_path else None,
+        "exposures_path": _portable_rel(exposures_path) if (exposures_path and not fact_free_training) else None,
         "diagnostic_only": diagnostic_only,
+        "fact_free_training": fact_free_training,
         "passed": passed,
         "eligible_for_training": eligible_for_training,
         "failure_reasons": failure_reasons,
@@ -669,7 +688,11 @@ def run_full_audit(
             "corpus_file_count": n_corpus_files,
             "probes_sha256": file_sha256(probes_path),
             "unseen_sha256": file_sha256(unseen_path),
-            "exposures_sha256": file_sha256(exposures_path) if (exposures_path and exposures_path.is_file()) else None,
+            "exposures_sha256": (
+                file_sha256(exposures_path)
+                if (exposures_path and exposures_path.is_file() and not fact_free_training)
+                else None
+            ),
         },
         "summary": {
             "docs_scanned": scan_res["docs_scanned"],

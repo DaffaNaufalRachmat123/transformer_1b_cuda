@@ -4,7 +4,8 @@ Language Classifier — FastText + CLD3 dual classifier for multilingual pipelin
 Detects language per document and per paragraph.
 Routes based on script (CJK → JA/KO, Arabic → AR, Cyrillic → RU).
 
-Target languages: EN, ID, JA, KO (others discarded unless parallel text).
+Default target languages: EN, ID, JA, KO. Callers may pass an explicit set
+(the six-language config uses en, id, ja, ko, zh, ar).
 """
 
 import os
@@ -51,6 +52,14 @@ CJK_RANGES = [
     (0x1100, 0x11FF),    # Hangul Jamo
 ]
 
+ARABIC_RANGES = [
+    (0x0600, 0x06FF),    # Arabic
+    (0x0750, 0x077F),    # Arabic Supplement
+    (0x08A0, 0x08FF),    # Arabic Extended-A
+    (0xFB50, 0xFDFF),    # Arabic Presentation Forms-A
+    (0xFE70, 0xFEFF),    # Arabic Presentation Forms-B
+]
+
 
 class LanguageClassifier:
     """Identify language of text using FastText + CLD3."""
@@ -86,7 +95,9 @@ class LanguageClassifier:
 
         self.stats = {
             "total_documents": 0,
-            "classified": {lang: 0 for lang in TARGET_LANGUAGES},
+            "classified": {
+                lang: 0 for lang in sorted(TARGET_LANGUAGES | set(self.target_languages))
+            },
             "rejected_language": 0,
             "mixed_language": 0,
             "low_confidence": 0,
@@ -274,6 +285,7 @@ class LanguageClassifier:
         hiragana_count = 0
         katakana_count = 0
         hangul_count = 0
+        arabic_count = 0
         total = len(text)
 
         for ch in text:
@@ -282,29 +294,57 @@ class LanguageClassifier:
                 hiragana_count += 1
             elif 0x30A0 <= cp <= 0x30FF:
                 katakana_count += 1
-            elif 0xAC00 <= cp <= 0xD7AF:
+            elif (0xAC00 <= cp <= 0xD7AF) or (0x1100 <= cp <= 0x11FF):
                 hangul_count += 1
             elif any(lo <= cp <= hi for lo, hi in CJK_RANGES):
                 cjk_count += 1
+            elif any(lo <= cp <= hi for lo, hi in ARABIC_RANGES):
+                arabic_count += 1
+
+        cjk_total = hiragana_count + katakana_count + hangul_count + cjk_count
+
+        if arabic_count > total * 0.05 and arabic_count >= cjk_total:
+            return {"script": "ar", "script_ratio": arabic_count / total}
 
         script = None
-        if hiragana_count + katakana_count + cjk_count > 0:
-            if hiragana_count > 0 and hiragana_count >= katakana_count:
+        if cjk_total > 0:
+            if (
+                hiragana_count > 0
+                and hiragana_count >= katakana_count
+                and hiragana_count + katakana_count >= hangul_count
+            ):
                 script = "ja"
             elif hangul_count > total * 0.05:
                 script = "ko"
-            elif katakana_count > 0:
+            elif katakana_count > total * 0.05 or (
+                katakana_count > 0 and (cjk_count == 0 or katakana_count * 5 >= cjk_count)
+            ):
                 script = "ja"
+            elif cjk_count > total * 0.05:
+                script = "zh"
 
         if script:
-            script_ratio = (hiragana_count + katakana_count + cjk_count + hangul_count) / total
+            script_ratio = cjk_total / total
             return {"script": script, "script_ratio": script_ratio}
+
+        if arabic_count > total * 0.05:
+            return {"script": "ar", "script_ratio": arabic_count / total}
 
         return None
 
     def _classify_with_script_hint(self, text: str, script_info: Dict) -> Dict:
         """Use script hint to narrow classification."""
         script = script_info["script"]
+        if self._fasttext_model is None:
+            return {
+                "language": script,
+                "confidence": 0.75 if script_info["script_ratio"] > 0.3 else 0.65,
+                "is_mixed": False,
+                "secondary_lang": None,
+                "script": script,
+                "method": "script_heuristic",
+            }
+
         result = self._classify_full(text)
 
         # If FastText agrees with script, boost confidence
@@ -355,7 +395,7 @@ class LanguageClassifier:
         print("=" * 60)
         print(f"  Total documents       : {s['total_documents']:,}")
         print("-" * 60)
-        for lang in sorted(TARGET_LANGUAGES):
+        for lang in sorted(s["classified"]):
             count = s["classified"].get(lang, 0)
             pct = 100 * count / max(1, s["total_documents"])
             print(f"  {lang:<10s}              : {count:>10,} ({pct:.1f}%)")

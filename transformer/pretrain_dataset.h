@@ -21,10 +21,12 @@
 #include <iostream>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <random>
 #include <string>
 #include <thread>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 #include <deque>
 
@@ -224,6 +226,7 @@ struct PairSpan {
     std::string task;
     std::string src_lang;
     std::string tgt_lang;
+    uint64_t reservation_id = 0; // monotonic per-occurrence reservation ownership (fact spans)
     uint32_t begin        = 0;  // inclusive [begin, end)
     uint32_t target_begin = 0;  // first target token index in sequence
     uint32_t end          = 0;  // exclusive
@@ -364,6 +367,16 @@ struct PretrainDatasetConfig {
         {1024,  300'000'000ULL, "Phase25_transition"},
         {2048,  300'000'000ULL, "Phase3_long"},
     };
+    std::optional<uint32_t> initial_stage;
+    bool defer_prefetch = false;
+
+    // PLAN_05 Package B: opt-in producer-local bounded token cache (default OFF).
+    // Caches the exact string passed to tokenize_fn_ (not packed samples) and is
+    // cleared automatically on tokenizer change. Leaves sampler RNG, source order,
+    // pair admission, positions, and quotas completely outside the cache.
+    bool   enable_token_cache         = false;
+    size_t token_cache_max_entries    = 1024;
+    size_t token_cache_max_text_bytes = 8192;
 };
 
 // ---------------------------------------------------------------------------
@@ -397,7 +410,9 @@ public:
 
     // Get current curriculum stage
     const CurriculumStage& current_stage() const { return cfg_.curriculum[stage_idx_]; }
+    uint32_t stage_index() const noexcept { return stage_idx_; }
     uint32_t current_seq_len() const { return seq_len_atomic_.load(std::memory_order_acquire); }
+    void start_prefetch();
 
     // Statistics
     uint64_t tokens_consumed() const { return tokens_consumed_.load(); }
@@ -406,6 +421,8 @@ public:
     // Language of the last sampled batch
     Language current_lang() const { return last_batch_lang_; }
     uint64_t delivered(Language l) const { return delivered_[(size_t)l]; }
+    // Normalized effective sampling probability assigned to language `l` in file_dist_
+    double   effective_lang_weight(Language l) const;
 
     // Blocking: fill batch with the next n_samples sequences.
     // tokens_out must have space for n_samples * seq_len tokens.
@@ -427,15 +444,27 @@ public:
     uint64_t clkt_pairs_consumed()      const { return clkt_consumed_.load(std::memory_order_relaxed); }
     uint64_t clkt_checksum_failures()   const { return clkt_checksum_failures_.load(std::memory_order_relaxed); }
     uint64_t clkt_committed_align_tok() const { return clkt_committed_align_tokens_.load(std::memory_order_relaxed); }
+    uint64_t clkt_committed_total_tok() const { return clkt_committed_total_tokens_.load(std::memory_order_relaxed); }
     uint64_t clkt_committed_fact_exposures(const std::string& fact_id) const;
     uint64_t clkt_committed_total_fact_exposures() const;
     uint64_t clkt_committed_bucket_tokens(const std::string& group) const;
+    uint64_t clkt_committed_record_count(const std::string& record_id) const;
+    uint64_t clkt_reserved_record_count(const std::string& record_id) const;
+    uint64_t clkt_outstanding_reservations() const;
+    uint64_t clkt_next_reservation_id() const;
+    std::unordered_map<std::string, uint64_t> clkt_group_targets() const;
+    std::unordered_map<std::string, uint64_t> clkt_group_committed_nonpad() const;
+    std::unordered_map<std::string, uint64_t> clkt_fact_committed_counts() const;
+    bool clkt_quota_gap_ok(const std::unordered_map<std::string, uint64_t>& committed_by_group,
+                           uint64_t tolerance_tokens, std::string* err = nullptr) const;
+    uint32_t clkt_fact_max_repeats() const { return clkt_fact_max_repeats_; }
     bool     clkt_paired_required()     const { return clkt_paired_required_; }
     const std::string& clkt_manifest_sha256() const { return clkt_manifest_sha256_; }
     float    clkt_alignment_weight()    const { return clkt_alignment_weight_override_; }
     float    clkt_fact_weight()         const { return clkt_fact_weight_override_; }
 
     void     set_clkt_phase_alignment_weight(float w) {
+        ProducerPause guard(*this);
         {
             std::lock_guard<std::mutex> lock(dist_mtx_);
             clkt_alignment_weight_override_ = w;
@@ -446,75 +475,124 @@ public:
 
     // BUG-08: Reconcile actual committed non-PAD tokens & pair spans ONLY after unanimous optimizer commit
     void reconcile_committed_batch(const ClktBatchMeta& meta, uint64_t non_pad_tokens);
-    void report_clkt_quotas(std::ostream& os = std::cout) const;
+    // Release outstanding fact reservations for an abandoned/skipped/interrupted microbatch step.
+    void discard_batch(const ClktBatchMeta& meta);
+    void report_clkt_quotas(
+        std::ostream& os = std::cout,
+        const std::unordered_map<std::string, uint64_t>* committed_override = nullptr) const;
 
-    // P4.08 / BUG-10: Per-rank deterministic sampler state snapshot / restore (bound to step + ckpt_gen + manifest SHA-256)
-    bool save_sampler_state(const std::string& path, int step, int world_size, uint64_t ckpt_gen = 0);
-    bool load_sampler_state(const std::string& path, int expected_world_size, int expected_step = -1);
+    // P4.08 / BUG-10: Per-rank deterministic sampler state snapshot / restore (bound to step + ckpt_gen + manifest SHA-256 + schedule)
+    bool save_sampler_state(const std::string& path, int step, int world_size, uint64_t ckpt_gen = 0, int rank = 0);
+    bool load_sampler_state(const std::string& path, int expected_world_size, int expected_step = -1,
+                            int expected_rank = -1, uint64_t expected_ckpt_gen = 0);
+    std::string schedule_identity() const;
+    uint64_t current_generation() const { return generation_.load(std::memory_order_acquire); }
 
-    // Unblock any pending next_batch() call immediately (call from signal handler).
+    // Unblock any pending next_batch() / prefetch_loop() call immediately
+    // (call from control thread; not async-signal-safe).
     void interrupt() {
-        stop_flag_.store(true);
+        {
+            std::lock_guard<std::mutex> lock(ring_mtx_);
+            stop_flag_.store(true, std::memory_order_release);
+        }
         ring_cv_not_empty_.notify_all();
         ring_cv_not_full_.notify_all();
     }
 
-    // Set stage index directly (for resume from checkpoint)
+    // Set stage index directly (delegates to atomic transition_phase)
     void set_stage_idx(uint32_t stage) {
-        if (stage >= cfg_.curriculum.size()) return;
-        stage_idx_ = stage;
-        uint32_t new_seq = cfg_.curriculum[stage].seq_len;
-        cfg_.seq_len = new_seq;
-        seq_len_atomic_.store(new_seq, std::memory_order_release);
-        flush_ready_shards();
-        update_lang_weights();
-        rebuild_distribution();
+        transition_phase(stage, cfg_.curriculum.at(stage).seq_len);
     }
 
-    // Set seq_len directly (for phase transitions driven by training loop).
-    // Atomically updates seq_len, flushes stale shards from ready_shards_, and
-    // wakes the prefetch thread immediately to refill at the new length.
+    // Set seq_len directly (requires a unique matching row in curriculum)
     void set_seq_len(uint32_t new_seq) {
-        if (new_seq == 0 || new_seq == seq_len_atomic_.load(std::memory_order_acquire)) return;
-        cfg_.seq_len = new_seq;
-        seq_len_atomic_.store(new_seq, std::memory_order_release);
-        active_shards_.clear();
-        // Restart the staggered-admission fan-out (see next_batch()).
-        initial_fill_done_ = false;
-        admitted_count_    = 0;
-        leftover_shard_.reset();
-        leftover_pos_ = 0;
-        // Advance stage_idx_ to match, if possible
-        for (uint32_t i = 0; i < cfg_.curriculum.size(); i++) {
-            if (cfg_.curriculum[i].seq_len == new_seq) { stage_idx_ = i; break; }
+        if (new_seq == 0) throw std::invalid_argument("set_seq_len: seq_len must be > 0");
+        uint32_t match = 0;
+        size_t matches = 0;
+        for (uint32_t i = 0; i < cfg_.curriculum.size(); ++i) {
+            if (cfg_.curriculum[i].seq_len == new_seq) {
+                match = i;
+                ++matches;
+            }
         }
-        update_lang_weights();
-        rebuild_distribution();
-        flush_ready_shards();
-        printf("[Dataset] seq_len updated to %u (stage %u)\n", new_seq, stage_idx_);
+        if (matches != 1) {
+            throw std::invalid_argument("set_seq_len: seq_len does not uniquely identify a curriculum stage");
+        }
+        transition_phase(match, new_seq);
     }
+
+    // Legacy single-stage arbitrary length setter: replaces the single curriculum row under ProducerPause
+    void set_single_stage_seq_len(uint32_t new_seq);
 
     // Print corpus summary
     void print_info(std::ostream& os = std::cout) const;
 
-    // Set external tokenizer callback (call this before init)
+    // Set external tokenizer callback (call this before init; clears token cache on change)
     // signature: void(const std::string& text, std::vector<uint32_t>& out_ids)
     using TokenizeFn = std::function<void(const std::string&, std::vector<uint32_t>&)>;
-    void set_tokenize_fn(TokenizeFn fn) { tokenize_fn_ = std::move(fn); }
+    void set_tokenize_fn(TokenizeFn fn) {
+        if (prefetch_thread_.joinable()) {
+            ProducerPause guard(*this);
+            tokenize_fn_ = std::move(fn);
+            token_cache_.clear();
+            token_cache_entries_.store(0, std::memory_order_relaxed);
+            generation_.fetch_add(1, std::memory_order_acq_rel);
+            discard_all_queued();
+            initial_fill_done_ = false;
+            admitted_count_    = 0;
+        } else {
+            tokenize_fn_ = std::move(fn);
+            token_cache_.clear();
+            token_cache_entries_.store(0, std::memory_order_relaxed);
+        }
+    }
+
+    // PLAN_05 Package B: producer-local token cache stats & manual invalidation
+    uint64_t token_cache_hits() const { return token_cache_hits_.load(std::memory_order_relaxed); }
+    uint64_t token_cache_misses() const { return token_cache_misses_.load(std::memory_order_relaxed); }
+    uint64_t token_cache_bypassed() const { return token_cache_bypassed_.load(std::memory_order_relaxed); }
+    size_t   token_cache_size() const {
+        return token_cache_entries_.load(std::memory_order_relaxed);
+    }
+    void     clear_token_cache() {
+        if (prefetch_thread_.joinable()) {
+            ProducerPause guard(*this);
+            token_cache_.clear();
+            token_cache_entries_.store(0, std::memory_order_relaxed);
+        } else {
+            token_cache_.clear();
+            token_cache_entries_.store(0, std::memory_order_relaxed);
+        }
+    }
 
 private:
-    void flush_ready_shards() {
-        {
-            std::lock_guard<std::mutex> lock(ring_mtx_);
-            ready_shards_.clear();
+    struct ProducerPause {
+        PretrainDataset& d;
+        std::unique_lock<std::mutex> control, producer;
+        explicit ProducerPause(PretrainDataset& x)
+          : d(x), control(x.control_mtx_), producer(x.producer_mtx_, std::defer_lock) {
+            { std::lock_guard<std::mutex> lock(d.ring_mtx_); d.pause_prefetch_.store(true, std::memory_order_release); }
+            d.ring_cv_not_full_.notify_all();
+            producer.lock();
         }
-        ring_cv_not_full_.notify_all();
-    }
+        ~ProducerPause() {
+            { std::lock_guard<std::mutex> lock(d.ring_mtx_); d.pause_prefetch_.store(false, std::memory_order_release); }
+            d.ring_cv_not_full_.notify_all();
+        }
+    };
+
+    void discard_spans(const std::vector<PairSpan>& spans);
+    void discard_shard_from(const std::shared_ptr<Shard>& shard, uint32_t from_pos);
+    void discard_all_queued();
+    bool eligible_locked(const std::string& id) const;
+    void register_reservation_locked(const PairSpan& sp, uint32_t tokens);
+    void settle_locked(const PairSpan& sp, bool accepted);
 
     // P3.02 / BUG-16 / BUG-19 / BUG-22: Load & validate CLKT indexed/fact shards & phase targets
     bool load_clkt_manifest_indexes();
     bool parse_clkt_shard_array(const std::string& content, const std::string& array_key,
-                                bool is_fact_stream, size_t& shards_loaded);
+                                bool is_fact_stream, size_t& shards_loaded,
+                                std::unordered_set<std::string>& seen_record_ids);
     void apply_phase_clkt_targets(uint32_t phase_idx);
     size_t select_clkt_file_by_deficit();
 
@@ -522,7 +600,8 @@ private:
     std::atomic<uint32_t> seq_len_atomic_{256};
     std::atomic<uint64_t> generation_{1};
     std::atomic<bool>     pause_prefetch_{false};
-    std::atomic<bool>     prefetch_is_paused_{false};
+    std::mutex            producer_mtx_;
+    std::mutex            control_mtx_;
     std::atomic<bool>     fatal_error_{false};
     std::atomic<uint64_t> clkt_too_long_{0};
     std::atomic<uint64_t> clkt_skipped_{0};
@@ -548,6 +627,12 @@ private:
     std::unordered_map<std::string, ClktBucketProgress> clkt_bucket_progress_;
     std::unordered_map<std::string, uint64_t>           clkt_fact_exposures_;
     std::unordered_map<std::string, uint32_t>           clkt_fact_delivered_;
+    std::unordered_map<std::string, uint64_t>           reserved_;
+    std::unordered_map<std::string, uint64_t>           reserved_tokens_;
+    std::unordered_map<std::string, uint64_t>           committed_records_;
+    struct ReservationInfo { std::string record_id; uint32_t tokens = 0; };
+    std::unordered_map<uint64_t, ReservationInfo>       reservations_;
+    uint64_t                                            next_reservation_id_ = 1;
     std::unordered_map<std::string, uint64_t>           clkt_subquota_targets_;
     std::vector<ClktPhaseTargets>                       clkt_phases_;
     std::vector<CorpusFile> files_;
@@ -622,6 +707,13 @@ private:
 
     TokenizeFn tokenize_fn_;
 
+    // Producer-local bounded token cache (only touched under producer thread or ProducerPause)
+    std::unordered_map<std::string, std::vector<uint32_t>> token_cache_;
+    std::atomic<size_t>   token_cache_entries_{0};
+    std::atomic<uint64_t> token_cache_hits_{0};
+    std::atomic<uint64_t> token_cache_misses_{0};
+    std::atomic<uint64_t> token_cache_bypassed_{0};
+
     // Internal: discover and register corpus files
     void discover_files();
 
@@ -635,7 +727,7 @@ private:
     void tokenize_line(const std::string& text, std::vector<uint32_t>& ids);
 
     // Mutex protecting distribution and weight state (read by prefetch thread)
-    std::mutex dist_mtx_;
+    mutable std::mutex dist_mtx_;
 
     // Rebuild discrete_distribution from file weights
     void rebuild_distribution();
@@ -651,7 +743,7 @@ private:
 class TokenPacker {
 public:
     explicit TokenPacker(uint32_t seq_len, uint32_t eos_id = 0)
-        : seq_len_(seq_len), eos_id_(eos_id) {}
+        : seq_len_(seq_len) { (void)eos_id; }
 
     // Feed token ids from one document.
     void feed(const std::vector<uint32_t>& ids);
@@ -675,10 +767,10 @@ public:
     size_t   buffered() const { return buffer_.size(); }
     uint32_t seq_len()  const { return seq_len_; }
     uint64_t sequences_produced() const { return n_seqs_; }
+    const std::vector<PairSpan>& pending_spans() const { return pending_spans_; }
 
 private:
     uint32_t seq_len_;
-    uint32_t eos_id_;
     std::deque<uint32_t> buffer_;
     std::vector<PairSpan> pending_spans_;
     uint64_t n_seqs_ = 0;

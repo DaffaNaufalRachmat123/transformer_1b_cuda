@@ -1,5 +1,6 @@
 #include "cuda_context.h"
 #include "cuda_allocator.h"
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -109,16 +110,28 @@ void CudaContext::init(int device) {
     // Pre-allocate deterministic RMSNorm backward partial buffer: 256 blocks * 4096 floats (4 MiB)
     (void)get_rmsnorm_bwd_scratch(256ULL * 4096ULL);
 
-    // Allocate 8-slot pinned H2D ring buffer + per-slot completion events
-    if (cudaHostAlloc(&pinned_h2d_ring, kH2DSlots * kH2DSlotBytes, cudaHostAllocDefault) != cudaSuccess) {
-        cudaGetLastError();
+    // Allocate pinned H2D ring buffer + per-slot completion events
+    if (h2d_num_slots < 1) h2d_num_slots = kH2DSlots;
+    if (h2d_num_slots > kMaxH2DSlots) h2d_num_slots = kMaxH2DSlots;
+    if (h2d_slot_bytes == 0) h2d_slot_bytes = kH2DSlotBytes;
+    if (!h2d_disable_pinned) {
+        if (cudaHostAlloc(&pinned_h2d_ring, (size_t)h2d_num_slots * h2d_slot_bytes, cudaHostAllocDefault) != cudaSuccess) {
+            cudaGetLastError();
+            pinned_h2d_ring = nullptr;
+        }
+    } else {
         pinned_h2d_ring = nullptr;
     }
-    for (int i = 0; i < kH2DSlots; i++) {
+    for (int i = 0; i < kMaxH2DSlots; i++) {
+        h2d_events[i] = nullptr;
+        h2d_inflight[i] = false;
+    }
+    for (int i = 0; i < h2d_num_slots; i++) {
         CTX_CUDA_CHECK(cudaEventCreateWithFlags(&h2d_events[i], cudaEventDisableTiming));
         h2d_inflight[i] = false;
     }
     h2d_cursor = 0;
+    reset_h2d_stats();
 
     // Allocate zero-copy mapped pointer ring for batched projection GEMMs (256 KiB)
     const size_t gemm_ring_bytes = (size_t)kGemmBatchSlots * kGemmSlotPtrs * sizeof(void*);
@@ -201,27 +214,126 @@ float* CudaContext::get_rmsnorm_bwd_scratch(size_t needed_floats) {
     return rmsnorm_bwd_scratch;
 }
 
+void CudaContext::reset_h2d_stats() {
+    h2d_calls          = 0;
+    h2d_bytes          = 0;
+    h2d_oversize_calls = 0;
+    h2d_sync_fallbacks = 0;
+    h2d_split_chunks   = 0;
+    h2d_slot_waits     = 0;
+}
+
+void CudaContext::print_h2d_stats() const {
+    printf("[H2D-STATS] calls=%llu bytes=%.2f MiB oversize=%llu sync_fallback=%llu "
+           "split_chunks=%llu slot_waits=%llu (split=%s slot_kb=%zu slots=%d pinned=%s)\n",
+           (unsigned long long)h2d_calls,
+           (double)h2d_bytes / (1024.0 * 1024.0),
+           (unsigned long long)h2d_oversize_calls,
+           (unsigned long long)h2d_sync_fallbacks,
+           (unsigned long long)h2d_split_chunks,
+           (unsigned long long)h2d_slot_waits,
+           h2d_split_oversize ? "on" : "off",
+           h2d_slot_bytes / 1024,
+           h2d_num_slots,
+           pinned_h2d_ring ? "on" : "off");
+}
+
+void CudaContext::configure_h2d(bool split_oversize, size_t slot_bytes, int num_slots, bool disable_pinned) {
+    if (num_slots < 1) num_slots = kH2DSlots;
+    if (num_slots > kMaxH2DSlots) num_slots = kMaxH2DSlots;
+    if (slot_bytes == 0) slot_bytes = kH2DSlotBytes;
+
+    if (!initialized) {
+        h2d_split_oversize = split_oversize;
+        h2d_slot_bytes     = slot_bytes;
+        h2d_num_slots      = num_slots;
+        h2d_disable_pinned = disable_pinned;
+        return;
+    }
+
+    // Drain compute_stream before releasing or resizing the pinned staging ring
+    if (compute_stream) CTX_CUDA_CHECK(cudaStreamSynchronize(compute_stream));
+    for (int i = 0; i < kMaxH2DSlots; i++) {
+        if (h2d_events[i]) {
+            CTX_CUDA_CHECK(cudaEventDestroy(h2d_events[i]));
+            h2d_events[i] = nullptr;
+        }
+        h2d_inflight[i] = false;
+    }
+    if (pinned_h2d_ring) {
+        CTX_CUDA_CHECK(cudaFreeHost(pinned_h2d_ring));
+        pinned_h2d_ring = nullptr;
+    }
+
+    h2d_split_oversize = split_oversize;
+    h2d_slot_bytes     = slot_bytes;
+    h2d_num_slots      = num_slots;
+    h2d_disable_pinned = disable_pinned;
+
+    if (!h2d_disable_pinned) {
+        if (cudaHostAlloc(&pinned_h2d_ring, (size_t)h2d_num_slots * h2d_slot_bytes, cudaHostAllocDefault) != cudaSuccess) {
+            cudaGetLastError();
+            pinned_h2d_ring = nullptr;
+        }
+    }
+    for (int i = 0; i < h2d_num_slots; i++) {
+        CTX_CUDA_CHECK(cudaEventCreateWithFlags(&h2d_events[i], cudaEventDisableTiming));
+        h2d_inflight[i] = false;
+    }
+    h2d_cursor = 0;
+}
+
+void CudaContext::copy_h2d_async_slot(void* dst_dev, const void* src_host, size_t nbytes) {
+    int slot = (int)(h2d_cursor++ % (uint64_t)h2d_num_slots);
+    if (h2d_inflight[slot]) {
+        cudaError_t q = cudaEventQuery(h2d_events[slot]);
+        if (q == cudaErrorNotReady) {
+            h2d_slot_waits++;
+            CTX_CUDA_CHECK(cudaEventSynchronize(h2d_events[slot]));
+        } else if (q != cudaSuccess) {
+            CTX_CUDA_CHECK(q);
+        }
+        h2d_inflight[slot] = false;
+    }
+    void* stage_ptr = (char*)pinned_h2d_ring + (size_t)slot * h2d_slot_bytes;
+    std::memcpy(stage_ptr, src_host, nbytes);
+    CTX_CUDA_CHECK(cudaMemcpyAsync(dst_dev, stage_ptr, nbytes, cudaMemcpyHostToDevice, compute_stream));
+    CTX_CUDA_CHECK(cudaEventRecord(h2d_events[slot], compute_stream));
+    h2d_inflight[slot] = true;
+}
+
 void CudaContext::copy_h2d_async(void* dst_dev, const void* src_host, size_t nbytes) {
     if (nbytes == 0) return;
-    if (!initialized || !compute_stream || !pinned_h2d_ring || nbytes > kH2DSlotBytes) {
-        if (initialized && compute_stream) {
-            cudaMemcpyAsync(dst_dev, src_host, nbytes, cudaMemcpyHostToDevice, compute_stream);
-            cudaStreamSynchronize(compute_stream);
-        } else {
-            cudaMemcpy(dst_dev, src_host, nbytes, cudaMemcpyHostToDevice);
+    h2d_calls++;
+    h2d_bytes += nbytes;
+    const bool is_oversize = (nbytes > h2d_slot_bytes);
+    if (is_oversize) h2d_oversize_calls++;
+
+    // PLAN_05 Package B (Experiment B1, opt-in): split oversize copies across the pinned ring
+    // on the existing compute_stream while preserving allocation-failure fallback and source lifetime.
+    if (h2d_split_oversize && initialized && compute_stream && pinned_h2d_ring && is_oversize) {
+        auto* dst = static_cast<unsigned char*>(dst_dev);
+        const auto* src = static_cast<const unsigned char*>(src_host);
+        for (size_t off = 0; off < nbytes; ) {
+            const size_t n = std::min(h2d_slot_bytes, nbytes - off);
+            h2d_split_chunks++;
+            copy_h2d_async_slot(dst + off, src + off, n);
+            off += n;
         }
         return;
     }
-    int slot = (int)(h2d_cursor++ % (uint64_t)kH2DSlots);
-    if (h2d_inflight[slot]) {
-        cudaEventSynchronize(h2d_events[slot]);
-        h2d_inflight[slot] = false;
+
+    if (!initialized || !compute_stream || !pinned_h2d_ring || is_oversize) {
+        h2d_sync_fallbacks++;
+        if (initialized && compute_stream) {
+            CTX_CUDA_CHECK(cudaMemcpyAsync(dst_dev, src_host, nbytes, cudaMemcpyHostToDevice, compute_stream));
+            CTX_CUDA_CHECK(cudaStreamSynchronize(compute_stream));
+        } else {
+            CTX_CUDA_CHECK(cudaMemcpy(dst_dev, src_host, nbytes, cudaMemcpyHostToDevice));
+        }
+        return;
     }
-    void* stage_ptr = (char*)pinned_h2d_ring + (size_t)slot * kH2DSlotBytes;
-    std::memcpy(stage_ptr, src_host, nbytes);
-    cudaMemcpyAsync(dst_dev, stage_ptr, nbytes, cudaMemcpyHostToDevice, compute_stream);
-    cudaEventRecord(h2d_events[slot], compute_stream);
-    h2d_inflight[slot] = true;
+    copy_h2d_async_slot(dst_dev, src_host, nbytes);
 }
 
 size_t CudaContext::acquire_gemm_ptr_slot() {
@@ -319,7 +431,7 @@ void CudaContext::destroy() {
 
     const bool driver_ok = (cudaPeekAtLastError() != cudaErrorCudartUnloading);
 
-    for (int i = 0; i < kH2DSlots; i++) {
+    for (int i = 0; i < kMaxH2DSlots; i++) {
         if (h2d_events[i]) {
             if (driver_ok) cudaEventDestroy(h2d_events[i]);
             h2d_events[i] = nullptr;

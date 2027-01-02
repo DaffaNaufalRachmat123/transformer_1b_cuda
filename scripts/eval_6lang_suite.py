@@ -358,20 +358,23 @@ def main() -> int:
         }
 
     # Pillar 1: Cross-lingual Knowledge Transfer (30 directions)
+    suite_failed = False
     if "clkt" in stages and _r(args.clkt_probes).is_file():
         clkt_out = out_dir / "pillar1_clkt"
         cmd = [
             sys.executable, str(ROOT / "scripts/eval_crosslingual_transfer.py"),
             "--checkpoint", args.model, "--probes", str(_r(args.clkt_probes)),
-            "--prompt_mode", args.prompt_mode, "--max_tokens", "10", "--allow_below_threshold",
+            "--prompt_mode", args.prompt_mode, "--max_tokens", "10", "--strict_gate",
             "--persistent_infer", "--score_mc", "--workers", str(args.workers),
             "--infer_ctx", str(args.infer_ctx), "--out", str(clkt_out),
             "--infer_bin", args.infer_bin, "--config", args.config, "--vocab", args.vocab,
         ]
         if _r(args.clkt_unseen).is_file():
             cmd += ["--unseen", str(_r(args.clkt_unseen))]
-        _run_subprocess(cmd)
-        p1_info: dict[str, Any] = {}
+        p1_rc = _run_subprocess(cmd)
+        if p1_rc != 0:
+            suite_failed = True
+        p1_info: dict[str, Any] = {"exit_code": p1_rc}
         if (clkt_out / "mc_summary.json").is_file():
             ms = json.loads((clkt_out / "mc_summary.json").read_text(encoding="utf-8"))
             p1_info["tgt30_mc"] = (ms.get("tgt_all_30") or {}).get("mc_acc")
@@ -381,6 +384,7 @@ def main() -> int:
         if (clkt_out / "summary.json").is_file():
             ss = json.loads((clkt_out / "summary.json").read_text(encoding="utf-8"))
             p1_info["macro_transfer_30"] = (ss.get("overall") or {}).get("macro_transfer_30")
+            p1_info["gate_status"] = ss.get("gate_status")
         summary["pillar1_clkt"] = p1_info
 
     # Pillar 6: Cross-lingual Generalization (Paraphrased CLKT + Unseen + Evidence-QA)
@@ -389,15 +393,17 @@ def main() -> int:
         cmd_p = [
             sys.executable, str(ROOT / "scripts/eval_crosslingual_transfer.py"),
             "--checkpoint", args.model, "--probes", str(_r(args.clkt_probes)),
-            "--prompt_mode", "completion_paraphrased", "--max_tokens", "10", "--allow_below_threshold",
+            "--prompt_mode", "completion_paraphrased", "--max_tokens", "10", "--strict_gate",
             "--persistent_infer", "--score_mc", "--workers", str(args.workers),
             "--infer_ctx", str(args.infer_ctx), "--out", str(para_out),
             "--infer_bin", args.infer_bin, "--config", args.config, "--vocab", args.vocab,
         ]
         if _r(args.clkt_unseen).is_file():
             cmd_p += ["--unseen", str(_r(args.clkt_unseen))]
-        _run_subprocess(cmd_p)
-        p6_info: dict[str, Any] = {}
+        p6_rc = _run_subprocess(cmd_p)
+        if p6_rc != 0:
+            suite_failed = True
+        p6_info: dict[str, Any] = {"exit_code": p6_rc}
         if (para_out / "mc_summary.json").is_file():
             ms = json.loads((para_out / "mc_summary.json").read_text(encoding="utf-8"))
             p6_info["paraphrased_tgt30_mc"] = (ms.get("tgt_all_30") or {}).get("mc_acc")
@@ -412,6 +418,8 @@ def main() -> int:
                 "--infer_bin", args.infer_bin, "--suite", str(_r(args.evidence_suite)),
                 "--seq", str(max(4096, args.infer_ctx)), "--ckpt_dir", str(ev_out),
             ])
+            if ev_rc != 0:
+                suite_failed = True
             p6_info["evidence_qa_status"] = "ok" if ev_rc == 0 else f"rc={ev_rc}"
         summary["pillar6_generalization"] = p6_info
 
@@ -419,7 +427,7 @@ def main() -> int:
     md = format_suite_markdown(summary)
     (out_dir / "suite_report.md").write_text(md, encoding="utf-8")
     print("\n" + md)
-    return 0
+    return 1 if suite_failed else 0
 
 
 if __name__ == "__main__":

@@ -106,7 +106,99 @@ def run_stage(cmd, cwd, env_vars, stage_name):
     return rc
 
 
+_KNOWN_CURRICULUM_PRESETS = {
+    "100b": [4096, 8192, 16384, 32768, 4096],
+    "180b_128k": [4096, 8192, 16384, 32768, 65536, 131072, 16384, 131072],
+    "240b_128k": [4096, 8192, 16384, 32768, 65536, 131072, 16384, 131072],
+    "260b_128k": [4096, 8192, 16384, 32768, 65536, 131072, 16384, 131072],
+}
+
+
 def build_pretrain_cmd(args, _env):
+    curr_low = (args.curriculum or '').strip().lower()
+    if curr_low and ':' not in curr_low and curr_low not in _KNOWN_CURRICULUM_PRESETS:
+        raise ValueError(f'unknown --curriculum preset: {args.curriculum!r}')
+    if curr_low == '260b_128k':
+        if int(args.max_tokens) != 260_000_000_000:
+            raise ValueError('full 260b_128k requires 260B; use a custom schedule for smoke tests')
+        if int(args.seq) != 4096:
+            raise ValueError('initial batch reference must use 4096 slots per sample')
+
+    # Resolve architecture context limit (built-in ModelConfig default is 32768 when --arch_config is empty).
+    # Resolve relative paths against work_dir FIRST before falling back to CWD.
+    arch_max = 32768
+    arch_cfg = getattr(args, 'arch_config', '') or ''
+    if arch_cfg:
+        base_dir = Path(getattr(args, 'work_dir', '') or Path(__file__).resolve().parent.parent)
+        arch_p = Path(arch_cfg)
+        if not arch_p.is_absolute():
+            cand_wd = base_dir / arch_cfg
+            arch_p = cand_wd if cand_wd.is_file() else arch_p
+        if not arch_p.is_file():
+            raise ValueError(f'arch_config not found: {arch_cfg}')
+        arch_obj = json.loads(arch_p.read_text(encoding='utf-8'))
+        arch_max = int(arch_obj.get('max_seq_len', 32768))
+
+    if int(args.seq) <= 0 or int(args.seq) > arch_max:
+        raise ValueError(f'--seq {args.seq} exceeds arch max_seq_len {arch_max}')
+    if curr_low.endswith('_128k') and arch_max < 131072:
+        raise ValueError(
+            f'{args.curriculum} requires arch max_seq_len >= 131072 (got {arch_max} from {arch_cfg or "built-in default"})'
+        )
+    if curr_low == '100b' and arch_max < 32768:
+        raise ValueError(
+            f'{args.curriculum} requires arch max_seq_len >= 32768 (got {arch_max} from {arch_cfg or "built-in default"})'
+        )
+    phase_seqs: list[int] = []
+    if curr_low in _KNOWN_CURRICULUM_PRESETS:
+        phase_seqs = list(_KNOWN_CURRICULUM_PRESETS[curr_low])
+    elif ':' in curr_low:
+        for entry in curr_low.split(','):
+            entry = entry.strip()
+            if not entry or ':' not in entry:
+                raise ValueError(f'invalid --curriculum entry: {entry!r}')
+            seq_str = entry.split(':', 1)[0].strip()
+            if not seq_str.isdigit() or int(seq_str) <= 0:
+                raise ValueError(f'invalid seq_len in --curriculum entry: {entry!r}')
+            seq_val = int(seq_str)
+            if seq_val > arch_max:
+                raise ValueError(
+                    f'curriculum seq_len={seq_str} exceeds arch max_seq_len={arch_max} ({arch_cfg or "built-in default"})'
+                )
+            phase_seqs.append(seq_val)
+    else:
+        phase_seqs = [int(args.seq)]
+
+    # PLAN_05 validation of opt-in numeric ranges and strict global batch divisibility across all phases
+    h2d_slot_kb = int(getattr(args, "h2d_slot_kb", 256))
+    h2d_slots = int(getattr(args, "h2d_slots", 8))
+    bench_warmup = int(getattr(args, "bench_warmup", 20))
+    bench_steps = int(getattr(args, "bench_steps", 0))
+    if h2d_slot_kb <= 0:
+        raise ValueError(f'--h2d_slot_kb must be > 0, got {h2d_slot_kb}')
+    if not (1 <= h2d_slots <= 64):
+        raise ValueError(f'--h2d_slots must be in [1, 64], got {h2d_slots}')
+    if bench_warmup < 0:
+        raise ValueError(f'--bench_warmup must be >= 0, got {bench_warmup}')
+    if bench_steps < 0:
+        raise ValueError(f'--bench_steps must be >= 0, got {bench_steps}')
+    if getattr(args, "bench_events", False) and not getattr(args, "bench_jsonl", ""):
+        raise ValueError('--bench_events requires --bench_jsonl')
+    if getattr(args, "strict_global_batch", False) and int(args.global_batch_tokens) > 0:
+        world = int(args.num_gpus) if args.ddp else 1
+        ref_b = int(args.batch_size)
+        ref_s = phase_seqs[0]
+        cur_b = ref_b
+        seq_switch_b = int(os.environ.get("TW_SEQ_SWITCH_BATCH", "0") or "0")
+        for idx, ps in enumerate(phase_seqs):
+            if idx > 0 and ps != phase_seqs[idx - 1]:
+                cur_b = max(1, seq_switch_b) if seq_switch_b > 0 else max(1, (ref_b * ref_s) // ps)
+            micro = world * cur_b * ps
+            if int(args.global_batch_tokens) % micro != 0:
+                raise ValueError(
+                    f'--strict_global_batch violated at phase {idx} (seq={ps}, batch={cur_b}, world={world}): '
+                    f'global_batch_tokens={args.global_batch_tokens} % {micro} != 0'
+                )
     cmd = [
         "./build/train_pretrain_cuda",
         "--data_dir", args.data_dir,
@@ -168,6 +260,33 @@ def build_pretrain_cmd(args, _env):
         cmd += ["--clkt_eval_unseen", args.clkt_eval_unseen]
     if getattr(args, "clkt_eval_out", ""):
         cmd += ["--clkt_eval_out", args.clkt_eval_out]
+    # PLAN_05 opt-in throughput & benchmark flags (all default OFF; omitted unless requested)
+    if getattr(args, "reuse_host_buffers", False):
+        cmd += ["--reuse_host_buffers"]
+    if getattr(args, "strict_global_batch", False):
+        cmd += ["--strict_global_batch"]
+    if getattr(args, "bench_jsonl", ""):
+        cmd += ["--bench_jsonl", args.bench_jsonl]
+    if bench_warmup != 20:
+        cmd += ["--bench_warmup", str(bench_warmup)]
+    if bench_steps > 0:
+        cmd += ["--bench_steps", str(bench_steps)]
+    if getattr(args, "bench_replay_sig", ""):
+        cmd += ["--bench_replay_sig", args.bench_replay_sig]
+    if getattr(args, "bench_events", False):
+        cmd += ["--bench_events"]
+    if getattr(args, "h2d_split_oversize", False):
+        cmd += ["--h2d_split_oversize"]
+    if h2d_slot_kb != 256:
+        cmd += ["--h2d_slot_kb", str(h2d_slot_kb)]
+    if h2d_slots != 8:
+        cmd += ["--h2d_slots", str(h2d_slots)]
+    if getattr(args, "h2d_stats", False):
+        cmd += ["--h2d_stats"]
+    if getattr(args, "enable_token_cache", False):
+        cmd += ["--enable_token_cache"]
+    if args.ddp and getattr(args, "ddp_event_handoff", False):
+        cmd += ["--ddp_event_handoff"]
     return cmd
 
 
@@ -206,6 +325,11 @@ def build_sft_cmd(args, _env):
         cmd += ["--bpe", args.bpe]
     if args.sft_max_steps > 0:
         cmd += ["--max_steps", str(args.sft_max_steps)]
+    sft_ce_chunk = int(getattr(args, "sft_ce_chunk", 0))
+    if sft_ce_chunk < 0:
+        raise ValueError(f"--sft_ce_chunk must be >= 0 (got {sft_ce_chunk})")
+    if sft_ce_chunk > 0:
+        cmd += ["--sft_ce_chunk", str(sft_ce_chunk)]
     if args.sft_upload_every > 0:
         cmd += ["--sft_upload_every", str(args.sft_upload_every)]
     elif args.upload_every > 0:
@@ -219,6 +343,8 @@ def build_sft_cmd(args, _env):
         cmd += ["--resume"]
     if args.ddp:
         cmd += ["--ddp", "--num_gpus", str(args.num_gpus)]
+        if getattr(args, "ddp_event_handoff", False):
+            cmd += ["--ddp_event_handoff"]
     return cmd
 
 
@@ -270,6 +396,8 @@ def build_dpo_cmd(args, _env):
         cmd += ["--bpe", args.bpe]
     if args.dpo_max_steps > 0:
         cmd += ["--max_steps", str(args.dpo_max_steps)]
+    if getattr(args, "dpo_ref_cache", False):
+        cmd += ["--dpo_ref_cache"]
     if args.dpo_upload_every > 0:
         cmd += ["--dpo_upload_every", str(args.dpo_upload_every)]
     elif args.upload_every > 0:
@@ -283,15 +411,19 @@ def build_dpo_cmd(args, _env):
         cmd += ["--resume"]
     if args.ddp:
         cmd += ["--ddp", "--num_gpus", str(args.num_gpus)]
+        if getattr(args, "ddp_event_handoff", False):
+            cmd += ["--ddp_event_handoff"]
     return cmd
 
 
 _OP_BOOL_FLAGS = frozenset((
     "--resume", "--dry_run", "--upload_on_phase_end", "--vram_probe_on_switch",
+    "--bench_events", "--h2d_stats",
 ))
 _OP_VALUE_FLAGS = frozenset((
     "--checkpoint_dir", "--log_every", "--save_every", "--upload_every",
     "--upload_script", "--run_json", "--eval_infer_bin", "--clkt_eval_out",
+    "--bench_jsonl", "--bench_replay_sig", "--bench_warmup", "--bench_steps",
 ))
 
 
@@ -312,15 +444,25 @@ def canonical_experiment_cli(cmd: list[str]) -> list[str]:
     return out
 
 
-def stage_already_done(ckpt_dir, stage, expected_fingerprint="", require_clkt_gate=False):
-    """Check if a stage's final checkpoint exists, matches experiment fingerprint, and passes CLKT gate (BUG-28)."""
+def stage_already_done(
+    ckpt_dir,
+    stage,
+    expected_fingerprint="",
+    require_clkt_gate=False,
+    eval_out_dir=None,
+    require_unseen=False,
+):
+    """Check if a stage's final checkpoint exists, matches experiment fingerprint, and passes CLKT gate (BUG-28 / PLAN_03)."""
     patterns = {
         "pretrain": "ckpt_pretrain_final.safetensors",
         "sft": "ckpt_sft_final.safetensors",
         "dpo": "ckpt_dpo_final.safetensors",
     }
     p = patterns.get(stage)
-    if not (p and (Path(ckpt_dir) / p).exists()):
+    if not p:
+        return False
+    ckpt_path = Path(ckpt_dir) / p
+    if not ckpt_path.is_file() or ckpt_path.stat().st_size == 0:
         return False
     if expected_fingerprint:
         fp_file = Path(ckpt_dir) / f"run_fingerprint_{stage}.txt"
@@ -337,8 +479,131 @@ def stage_already_done(ckpt_dir, stage, expected_fingerprint="", require_clkt_ga
             if "=" in ln:
                 k, v = ln.split("=", 1)
                 gate_kv[k.strip()] = v.strip()
-        if gate_kv.get("status") != "passed":
+        if gate_kv.get("status") != "passed" or gate_kv.get("rc") != "0":
             return False
+
+        repo_root = Path(__file__).resolve().parent.parent
+        if str(repo_root) not in sys.path:
+            sys.path.insert(0, str(repo_root))
+        from llm_data_pipeline.common.clkt_schema import file_sha256
+
+        ckpt_sha = file_sha256(ckpt_path)
+        if gate_kv.get("checkpoint_sha256") and gate_kv["checkpoint_sha256"] != ckpt_sha:
+            return False
+
+        # Locate the gate report (summary.json) and raw matching outputs for the current checkpoint fingerprint.
+        # When gate_kv explicitly records out_dir, treat it as authoritative (never silently fall back
+        # to stale directories if that report was deleted!).
+        cand_dirs: list[Path] = []
+        if gate_kv.get("out_dir"):
+            od = Path(gate_kv["out_dir"])
+            if od.is_absolute():
+                cand_dirs.append(od)
+            else:
+                cand_dirs.append(repo_root / od)
+                cand_dirs.append(Path(ckpt_dir) / od)
+        else:
+            if eval_out_dir:
+                eo = Path(eval_out_dir)
+                cand_dirs.append(eo / "final")
+                cand_dirs.append(eo)
+            cand_dirs.append(Path(ckpt_dir) / "clkt_eval_final")
+
+        report_dir = None
+        for d in cand_dirs:
+            sp = d / "summary.json"
+            if sp.is_file() and sp.stat().st_size > 0:
+                report_dir = d
+                break
+        if report_dir is None:
+            return False
+
+        try:
+            summary = json.loads((report_dir / "summary.json").read_text(encoding="utf-8"))
+        except Exception:
+            return False
+        if (
+            summary.get("gate_status") != "passed"
+            or int(summary.get("gate_exit_code", -1)) != 0
+            or summary.get("technical_ok") is not True
+        ):
+            return False
+
+        meta = summary.get("meta") or {}
+        rep_ckpt_sha = meta.get("checkpoint_sha256") or summary.get("checkpoint_sha256")
+        if not rep_ckpt_sha or str(rep_ckpt_sha) != ckpt_sha:
+            return False
+
+        # Verify summary.json grader_version matches LIVE eval_crosslingual_transfer.GRADER_VERSION (P3-M9)
+        scripts_dir = str(repo_root / "scripts")
+        if scripts_dir not in sys.path:
+            sys.path.insert(0, scripts_dir)
+        from eval_crosslingual_transfer import GRADER_VERSION as LIVE_GRADER_VERSION
+
+        expected_grader = summary.get("grader_version") or meta.get("grader_version")
+        if expected_grader != LIVE_GRADER_VERSION:
+            return False
+
+        def _validate_jsonl_artifact(
+            path: Path, expected_key: str | None, expected_rows: int | None = None
+        ) -> bool:
+            if not path.is_file() or path.stat().st_size == 0:
+                return False
+            count = 0
+            try:
+                for ln in path.read_text(encoding="utf-8").splitlines():
+                    if not ln.strip():
+                        continue
+                    row = json.loads(ln)
+                    if expected_key and row.get("eval_cache_key") != expected_key:
+                        return False
+                    if row.get("grader_version") and row.get("grader_version") != LIVE_GRADER_VERSION:
+                        return False
+                    if row.get("status") != "ok":
+                        return False
+                    if row.get("invalid") or row.get("answer_in_prompt"):
+                        return False
+                    count += 1
+            except Exception:
+                return False
+            if count <= 0:
+                return False
+            if expected_rows is not None and expected_rows > 0 and count != expected_rows:
+                return False
+            return True
+
+        comp = (summary.get("health") or {}).get("completeness") or {}
+        exp_probe_n = (comp.get("probes") or {}).get("expected_count")
+        exp_unseen_n = (comp.get("unseen") or {}).get("expected_count")
+        pred_path = report_dir / "predictions.jsonl"
+        mat_path = report_dir / "matrix.csv"
+        if not _validate_jsonl_artifact(pred_path, meta.get("eval_cache_key"), exp_probe_n):
+            return False
+        if not mat_path.is_file() or mat_path.stat().st_size == 0:
+            return False
+        mat_lines = [ln for ln in mat_path.read_text(encoding="utf-8").splitlines() if ln.strip()]
+        if len(mat_lines) < 31:
+            return False
+
+        need_unseen = bool(
+            require_unseen
+            or meta.get("unseen")
+            or (meta.get("artifacts") or {}).get("unseen_predictions")
+            or summary.get("unseen_control") is not None
+        )
+        if need_unseen:
+            upath = report_dir / "unseen_predictions.jsonl"
+            if not _validate_jsonl_artifact(upath, meta.get("unseen_eval_cache_key"), exp_unseen_n):
+                return False
+
+        mc_sum = summary.get("mc_summary")
+        if mc_sum is not None or (meta.get("artifacts") or {}).get("mc_scores"):
+            mc_path = report_dir / "mc_scores.jsonl"
+            exp_mc_n = ((mc_sum or {}).get("completeness") or {}).get("expected_count") if isinstance(mc_sum, dict) else None
+            if not _validate_jsonl_artifact(mc_path, meta.get("mc_eval_cache_key"), exp_mc_n):
+                return False
+            if isinstance(mc_sum, dict) and not mc_sum.get("complete", False):
+                return False
     return True
 
 
@@ -370,6 +635,12 @@ def write_pipeline_run_json(args, cmd, work_dir, stage, run_json_path):
     vocab_dir = _r(args.vocab_dir)
     bpe_path = _r(args.bpe)
     arch_path = _r(args.arch_config)
+    arch_max_seq_len = None
+    if arch_path and arch_path.is_file():
+        try:
+            arch_max_seq_len = int(json.loads(arch_path.read_text(encoding="utf-8")).get("max_seq_len", 0)) or None
+        except Exception:
+            arch_max_seq_len = None
     manifest_path = _r(getattr(args, "clkt_manifest", ""))
     probes_path = _r(getattr(args, "clkt_eval_probes", ""))
     unseen_path = _r(getattr(args, "clkt_eval_unseen", ""))
@@ -387,12 +658,20 @@ def write_pipeline_run_json(args, cmd, work_dir, stage, run_json_path):
         "bpe_sha256": file_sha256(bpe_path) if bpe_path else None,
         "arch_config": str(args.arch_config).replace("\\", "/"),
         "arch_config_sha256": file_sha256(arch_path) if arch_path else None,
+        "arch_max_seq_len": arch_max_seq_len,
         "clkt_manifest": str(getattr(args, "clkt_manifest", "") or "").replace("\\", "/") or None,
         "clkt_manifest_sha256": file_sha256(manifest_path) if manifest_path else None,
         "clkt_eval_probes_sha256": file_sha256(probes_path) if (probes_path and probes_path.is_file()) else None,
         "clkt_eval_unseen_sha256": file_sha256(unseen_path) if (unseen_path and unseen_path.is_file()) else None,
         "max_tokens": args.max_tokens,
-        "curriculum": args.curriculum,
+        "curriculum": (
+            args.curriculum.strip().lower()
+            if (args.curriculum or "").strip().lower() in _KNOWN_CURRICULUM_PRESETS
+            else args.curriculum
+        ),
+        "ref_batch_size": int(args.batch_size),
+        "ref_seq_len": int(args.seq),
+        "global_batch_tokens": int(args.global_batch_tokens),
         "lr_schedule": args.lr_schedule,
         "seed": getattr(args, "seed", 42),
         "world_size": args.num_gpus if args.ddp else 1,
@@ -413,6 +692,7 @@ def write_pipeline_run_json(args, cmd, work_dir, stage, run_json_path):
     payload = dict(experiment_identity)
     payload.update({
         "checkpoint_dir": _portable_str(args.checkpoint_dir),
+        "native_curriculum_meta": _portable_str(Path(args.checkpoint_dir) / "curriculum_run_meta.json"),
         "clkt_eval_probes": _portable_str(getattr(args, "clkt_eval_probes", "")),
         "clkt_eval_unseen": _portable_str(getattr(args, "clkt_eval_unseen", "")),
         "clkt_eval_out": _portable_str(getattr(args, "clkt_eval_out", "")),
@@ -500,6 +780,33 @@ def main():
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--dry_run", action="store_true",
                         help="Validate config, write run.json, print effective CLI without launching")
+    # ─── PLAN_05 opt-in throughput & benchmark flags (all default OFF) ──
+    parser.add_argument("--reuse_host_buffers", action="store_true",
+                        help="Opt-in: hoist & reuse per-micro host vectors in pretrain")
+    parser.add_argument("--strict_global_batch", action="store_true",
+                        help="Opt-in: reject global_batch_tokens %% (world*B*S) != 0")
+    parser.add_argument("--bench_jsonl", default="",
+                        help="Opt-in: emit per-rank attempt & window_summary JSONL")
+    parser.add_argument("--bench_replay_sig", default="",
+                        help="Opt-in: emit separate replay signature JSONL")
+    parser.add_argument("--bench_warmup", type=int, default=20,
+                        help="Accepted warmup updates before timed benchmark window [20]")
+    parser.add_argument("--bench_steps", type=int, default=0,
+                        help="Stop after N measured accepted updates (0=budget) [0]")
+    parser.add_argument("--bench_events", action="store_true",
+                        help="Opt-in: record per-stage CUDA events (off for wall-clock comparison)")
+    parser.add_argument("--h2d_split_oversize", action="store_true",
+                        help="Opt-in: split oversize H2D uploads across pinned ring slots")
+    parser.add_argument("--h2d_slot_kb", type=int, default=256,
+                        help="Pinned H2D ring slot size in KiB [256]")
+    parser.add_argument("--h2d_slots", type=int, default=8,
+                        help="Pinned H2D ring slot count [8]")
+    parser.add_argument("--h2d_stats", action="store_true",
+                        help="Opt-in: print H2D upload counters at exit")
+    parser.add_argument("--enable_token_cache", action="store_true",
+                        help="Opt-in: producer-local bounded token cache in PretrainDataset")
+    parser.add_argument("--ddp_event_handoff", action="store_true",
+                        help="Opt-in: event-ordered compute<->NCCL handoff in DDP")
 
     # ─── SFT flags ──────────────────────────────────────────────────────
     parser.add_argument("--sft_dir", default="sft_train_data")
@@ -513,6 +820,8 @@ def main():
     parser.add_argument("--sft_upload_every", type=int, default=0,
                         help="Upload SFT checkpoint every N steps [0=use --upload_every]")
     parser.add_argument("--sft_max_steps", type=int, default=-1)
+    parser.add_argument("--sft_ce_chunk", type=int, default=0,
+                        help="Opt-in: chunked LM-head/CE rows for SFT (0=unchunked) [0]")
     parser.add_argument("--sft_base_model", default="",
                         help="Override base model for SFT (default: auto from pretrain)")
 
@@ -531,6 +840,8 @@ def main():
     parser.add_argument("--dpo_upload_every", type=int, default=0,
                         help="Upload DPO checkpoint every N steps [0=use --upload_every]")
     parser.add_argument("--dpo_max_steps", type=int, default=-1)
+    parser.add_argument("--dpo_ref_cache", action="store_true",
+                        help="Opt-in: bounded frozen DPO reference score cache [off]")
     parser.add_argument("--dpo_base_model", default="",
                         help="Override base model for DPO (default: auto from SFT)")
     parser.add_argument("--dpo_ref_model", default="",
@@ -592,6 +903,9 @@ def main():
             print(f"[CLKT] ERROR: --clkt_manifest not found: {mpath}")
             sys.exit(1)
         mobj = json.loads(mpath.read_text(encoding="utf-8"))
+        if mobj.get("executable") is False:
+            print("[CLKT] ERROR: CLKT manifest is marked executable=false (compiled without shard validation); refusing to launch.")
+            sys.exit(1)
         plan_tokens = int(mobj.get("total_tokens", 0))
         if plan_tokens > 0 and args.max_tokens != plan_tokens:
             # Reject silent 180B default conflict when running a 220B (or pilot) manifest
@@ -621,6 +935,15 @@ def main():
             dpath = Path(work_dir) / dpath
         indexed_shards = mobj.get("indexed_shards") or []
         fact_shards = mobj.get("fact_shards") or []
+        has_fact_budget = (
+            bool(fact_shards)
+            or any(
+                int((ph.get("budget_tokens") or {}).get("facts", 0)) > 0
+                for ph in (mobj.get("phases") or [])
+                if isinstance(ph, dict)
+            )
+            or float((mobj.get("pilot_run") or {}).get("fact_budget_pct", 0.0)) > 0.0
+        )
         sys.path.insert(0, str(Path(__file__).resolve().parent))
         from audit_crosslingual_leakage import verify_audit_report_freshness
         fresh_ok, fresh_errs = verify_audit_report_freshness(
@@ -628,6 +951,7 @@ def main():
             base_dir=Path(work_dir),
             expected_corpus=(dpath if dpath.is_dir() else None),
             expected_indexed_shards=list(indexed_shards) + list(fact_shards),
+            require_exposures=has_fact_budget,
         )
         if not fresh_ok:
             print(f"[CLKT] ERROR: leakage audit gate blocked launch: {'; '.join(fresh_errs)}")
@@ -719,11 +1043,17 @@ def main():
 
         skip = args.skip_done and not args.no_skip_done
         require_gate = bool(args.clkt_manifest and not args.diagnostic_no_eval and args.clkt_eval_probes)
+        eval_out_resolved = None
+        if args.clkt_eval_out:
+            eo_p = Path(args.clkt_eval_out)
+            eval_out_resolved = str(eo_p if eo_p.is_absolute() else (Path(work_dir) / eo_p))
         if skip and stage_already_done(
             args.checkpoint_dir,
             stage,
             expected_fingerprint=run_fp if args.clkt_manifest else "",
             require_clkt_gate=require_gate,
+            eval_out_dir=eval_out_resolved,
+            require_unseen=bool(args.clkt_eval_unseen),
         ):
             print(f"\n[SKIP] {stage} already has *_final checkpoint — skipping.")
             results[stage] = 0

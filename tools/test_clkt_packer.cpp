@@ -237,14 +237,30 @@ static void test_indexed_shard_checksum_paired_guard_and_resume() {
             verify_doc_mask_for_sequence(seq, meta.sample_spans[b]);
         }
 
-        // BUG-10: save state at step=10; mismatched step=9 MUST fail load, matching step=10 succeeds
+        // BUG-10: save state at step=10; running producer rejects load, fresh deferred objects validate step
         fs::path st = tmp / "sampler_rank0.state";
-        assert(ds.save_sampler_state(st.generic_string(), 10, 1, 1));
-        assert(!ds.load_sampler_state(st.generic_string(), 1, 9));
-        assert(ds.load_sampler_state(st.generic_string(), 1, 10));
-        ds.transition_phase(1, 1024);
-        assert(ds.next_batch(batch.data(), 2, &meta));
+        assert(ds.save_sampler_state(st.generic_string(), 10, 1, 1, 0));
+        assert(!ds.load_sampler_state(st.generic_string(), 1, 10, 0, 1)); // running producer rejected
         ds.interrupt();
+
+        PretrainDatasetConfig cfg_res = cfg;
+        cfg_res.defer_prefetch = true;
+        {
+            PretrainDataset ds_bad_step(cfg_res);
+            ds_bad_step.set_tokenize_fn(mock_tok);
+            assert(ds_bad_step.init());
+            assert(!ds_bad_step.load_sampler_state(st.generic_string(), 1, 9, 0, 1));
+        }
+        {
+            PretrainDataset ds_ok(cfg_res);
+            ds_ok.set_tokenize_fn(mock_tok);
+            assert(ds_ok.init());
+            assert(ds_ok.load_sampler_state(st.generic_string(), 1, 10, 0, 1));
+            ds_ok.start_prefetch();
+            ds_ok.transition_phase(1, 1024);
+            assert(ds_ok.next_batch(batch.data(), 2, &meta));
+            ds_ok.interrupt();
+        }
     }
 
     // 2) BUG-05: Flip ONE single byte keeping IDENTICAL file size -> MUST reject before any batch leaves!
@@ -384,7 +400,9 @@ static void test_bug14_15_16_19_22_loader_invariants() {
         {
             std::ofstream mf(m_full_bad);
             mf << "{\"mode\":\"full\",\"paired_required\":true,\"alignment_pct\":10,\"max_group_repeats\":4,"
-               << "\"total_tokens\":500000,\"indexed_shards\":[{\"text_path\":\"" << pair_txt.generic_string()
+               << "\"total_tokens\":500000,\"phases\":[{\"phase_idx\":0,\"seq_len\":256,\"phase_tokens\":500000,"
+               << "\"budget_tokens\":{\"alignment\":50000,\"general\":450000}}],"
+               << "\"indexed_shards\":[{\"text_path\":\"" << pair_txt.generic_string()
                << "\",\"index_path\":\"" << pair_idx.generic_string() << "\"}]}\n";
         }
         {
@@ -600,12 +618,488 @@ static void test_v2_multiparaphrase_and_warmstart_mixed() {
     printf("[PASS] test_v2_multiparaphrase_and_warmstart_mixed\n");
 }
 
+static void test_plan03_reservation_skip_commit_restore_and_quota_gate() {
+    fs::path tmp = fs::temp_directory_path() / "clkt_plan03_contract_dir";
+    fs::remove_all(tmp);
+    for (const char* b : {"english", "japanese", "indonesian", "korean", "chinese", "arabic"}) {
+        fs::create_directories(tmp / "corpus" / b);
+        std::ofstream ff(tmp / "corpus" / b / "general_filler.txt");
+        for (int i = 0; i < 16; ++i)
+            ff << "Benign multilingual prose filler paragraph " << b << " item " << i << ".\n<|endoftext|>\n";
+    }
+    fs::create_directories(tmp / "corpus" / "facts" / "english");
+    fs::create_directories(tmp / "indexes");
+
+    // Two distinct fact shards (1 record each) so each fact sample carries a single record
+    // with cap=1, allowing us to skip one step, retry, commit one record, flush/snapshot,
+    // restore into a fresh deferred dataset, and commit the second record cleanly.
+    std::string doc1 = "The Varen Guild was founded in 1642.";
+    std::string doc2 = "The Kora Institute was established in 1987.";
+    fs::path ftxt1 = tmp / "corpus" / "facts" / "english" / "fact1.txt";
+    fs::path fidx1 = tmp / "indexes" / "fact1.idx.jsonl";
+    fs::path ftxt2 = tmp / "corpus" / "facts" / "english" / "fact2.txt";
+    fs::path fidx2 = tmp / "indexes" / "fact2.idx.jsonl";
+    { std::ofstream tf(ftxt1, std::ios::binary); tf << doc1 << "\n<|endoftext|>\n"; }
+    { std::ofstream tf(ftxt2, std::ios::binary); tf << doc2 << "\n<|endoftext|>\n"; }
+    {
+        std::ofstream xf(fidx1);
+        xf << "{\"record_id\":\"rec:cap1_a\",\"group_id\":\"ent:varen\",\"fact_id\":\"sf-013\","
+           << "\"domain\":\"history\",\"task\":\"source_only\",\"src_lang\":\"en\",\"tgt_lang\":\"\","
+           << "\"byte_offset\":0,\"byte_length\":" << doc1.size()
+           << ",\"target_byte_offset\":0,\"token_count\":12,\"checksum\":\"" << test_sha256(doc1) << "\"}\n";
+    }
+    {
+        std::ofstream xf(fidx2);
+        xf << "{\"record_id\":\"rec:cap1_b\",\"group_id\":\"ent:kora\",\"fact_id\":\"sf-012\","
+           << "\"domain\":\"humanities\",\"task\":\"source_only\",\"src_lang\":\"en\",\"tgt_lang\":\"\","
+           << "\"byte_offset\":0,\"byte_length\":" << doc2.size()
+           << ",\"target_byte_offset\":0,\"token_count\":12,\"checksum\":\"" << test_sha256(doc2) << "\"}\n";
+    }
+
+    auto mock_tok = [](const std::string& text, std::vector<uint32_t>& out) {
+        out.clear();
+        if (text.empty()) return;
+        out.push_back(kBOS);
+        size_t n = std::max<size_t>(4, text.size() / 4);
+        for (size_t i = 0; i < n; ++i) out.push_back(100u + (uint32_t)(i % 500));
+        out.push_back(kEOS);
+    };
+
+    // 1) Duplicate record_id in fact shards MUST be rejected by init()
+    {
+        fs::path dup_idx = tmp / "indexes" / "fact_dup.idx.jsonl";
+        {
+            std::ofstream xf(dup_idx);
+            xf << "{\"record_id\":\"rec:cap1_a\",\"group_id\":\"ent:varen\",\"fact_id\":\"sf-013\","
+               << "\"domain\":\"history\",\"task\":\"source_only\",\"src_lang\":\"en\",\"tgt_lang\":\"\","
+               << "\"byte_offset\":0,\"byte_length\":" << doc1.size()
+               << ",\"target_byte_offset\":0,\"token_count\":12,\"checksum\":\"" << test_sha256(doc1) << "\"}\n";
+        }
+        fs::path man_dup = tmp / "manifest_dup.json";
+        {
+            std::ofstream mf(man_dup);
+            mf << "{\"mode\":\"pilot\",\"paired_required\":false,\"alignment_pct\":0,\"fact_budget_pct\":20,"
+               << "\"fact_max_repeats\":1,\"total_tokens\":4096,"
+               << "\"fact_shards\":[{\"text_path\":\"" << ftxt1.generic_string()
+               << "\",\"index_path\":\"" << fidx1.generic_string() << "\"},"
+               << "{\"text_path\":\"" << ftxt1.generic_string()
+               << "\",\"index_path\":\"" << dup_idx.generic_string() << "\"}],\"indexed_shards\":[]}\n";
+        }
+        PretrainDatasetConfig cfg;
+        cfg.corpus_root = (tmp / "corpus").generic_string();
+        cfg.manifest_path = man_dup.generic_string();
+        cfg.seq_len = 128; cfg.batch_size = 1; cfg.shard_tokens = 128; cfg.prefetch_shards = 4;
+        cfg.curriculum = {{128, 4096, "p0"}};
+        PretrainDataset ds_dup(cfg);
+        ds_dup.set_tokenize_fn(mock_tok);
+        assert(!ds_dup.init());
+    }
+
+    // 2) Full PLAN_03 §5 native reservation/skip/retry/commit/flush/restore/quota-gate lifecycle
+    fs::path man = tmp / "manifest_cap1.json";
+    {
+        std::ofstream mf(man);
+        mf << "{\"mode\":\"pilot\",\"paired_required\":false,\"alignment_pct\":0,\"fact_budget_pct\":25,"
+           << "\"fact_max_repeats\":1,\"total_tokens\":4096,"
+           << "\"phases\":[{\"phase_idx\":0,\"seq_len\":128,\"phase_tokens\":4096,"
+           << "\"budget_tokens\":{\"facts\":512,\"alignment\":0,\"general\":3584,\"knowledge\":0,\"code\":0}}],"
+           << "\"fact_shards\":[{\"text_path\":\"" << ftxt1.generic_string()
+           << "\",\"index_path\":\"" << fidx1.generic_string() << "\"},"
+           << "{\"text_path\":\"" << ftxt2.generic_string()
+           << "\",\"index_path\":\"" << fidx2.generic_string() << "\"}],\"indexed_shards\":[]}\n";
+    }
+
+    PretrainDatasetConfig cfg;
+    cfg.corpus_root = (tmp / "corpus").generic_string();
+    cfg.manifest_path = man.generic_string();
+    cfg.seed = 42; cfg.seq_len = 128; cfg.batch_size = 1; cfg.shard_tokens = 128; cfg.prefetch_shards = 4;
+    cfg.curriculum = {{128, 4096, "p0"}};
+
+    fs::path state_path = tmp / "plan03_rank0.state";
+    std::string skipped_rid, committed_first_rid, remaining_rid;
+    uint64_t saved_next_res_id = 0;
+    uint64_t saved_general_committed = 0;
+    uint64_t saved_facts_committed = 0;
+
+    {
+        PretrainDataset ds(cfg);
+        ds.set_tokenize_fn(mock_tok);
+        assert(ds.init());
+
+        std::vector<uint32_t> batch(128);
+        ClktBatchMeta meta;
+
+        // Find first batch containing a fact span, SKIP it (discard_batch), and verify cap is NOT spent
+        bool saw_skip = false;
+        for (int s = 0; s < 40 && !saw_skip; ++s) {
+            assert(ds.next_batch(batch.data(), 1, &meta));
+            if (meta.facts_emitted > 0) {
+                for (const auto& spv : meta.sample_spans)
+                    for (const auto& sp : spv)
+                        if (!sp.fact_id.empty()) skipped_rid = sp.record_id;
+                assert(!skipped_rid.empty());
+                // Snapshot MUST refuse while an unsettled step still holds reservations!
+                assert(!ds.save_sampler_state(state_path.generic_string(), 1, 1, 1, 0));
+                // Discard the skipped step once
+                ds.discard_batch(meta);
+                // Double discard MUST throw std::logic_error!
+                bool threw_double_discard = false;
+                try { ds.discard_batch(meta); } catch (const std::logic_error&) { threw_double_discard = true; }
+                assert(threw_double_discard);
+                assert(ds.clkt_committed_record_count(skipped_rid) == 0);
+                assert(ds.clkt_committed_total_fact_exposures() == 0);
+                saw_skip = true;
+            } else {
+                uint64_t np = 0;
+                for (uint32_t v : meta.sample_non_pad_tokens) np += v;
+                ds.reconcile_committed_batch(meta, np);
+            }
+        }
+        assert(saw_skip);
+
+        // Retry & consume until we commit ONE fact record (must include opportunity to see skipped_rid again)
+        bool committed_one = false;
+        bool saw_skipped_again = false;
+        for (int s = 0; s < 80 && !committed_one; ++s) {
+            assert(ds.next_batch(batch.data(), 1, &meta));
+            uint64_t np = 0;
+            for (uint32_t v : meta.sample_non_pad_tokens) np += v;
+            if (meta.facts_emitted > 0) {
+                std::string rid;
+                for (const auto& spv : meta.sample_spans)
+                    for (const auto& sp : spv)
+                        if (!sp.fact_id.empty()) rid = sp.record_id;
+                if (rid == skipped_rid) saw_skipped_again = true;
+                ds.reconcile_committed_batch(meta, np);
+                // Double commit MUST throw std::logic_error!
+                bool threw_double_commit = false;
+                try { ds.reconcile_committed_batch(meta, np); } catch (const std::logic_error&) { threw_double_commit = true; }
+                assert(threw_double_commit);
+                committed_first_rid = rid;
+                remaining_rid = (rid == "rec:cap1_a") ? "rec:cap1_b" : "rec:cap1_a";
+                committed_one = true;
+            } else {
+                ds.reconcile_committed_batch(meta, np);
+            }
+        }
+        assert(committed_one);
+        assert(ds.clkt_committed_record_count(committed_first_rid) == 1);
+        assert(ds.clkt_committed_record_count(remaining_rid) == 0);
+        assert(ds.clkt_committed_total_fact_exposures() == 1);
+
+        // Capped multi-rank snapshot MUST be rejected!
+        assert(!ds.save_sampler_state(state_path.generic_string(), 5, 2, 1, 0));
+
+        // Settled single-rank snapshot flushes queues and releases all queued reservations!
+        assert(ds.save_sampler_state(state_path.generic_string(), 5, 1, 1, 0));
+        assert(ds.clkt_outstanding_reservations() == 0);
+        assert(ds.clkt_reserved_record_count("rec:cap1_a") == 0);
+        assert(ds.clkt_reserved_record_count("rec:cap1_b") == 0);
+        saved_next_res_id = ds.clkt_next_reservation_id();
+        saved_general_committed = ds.clkt_committed_bucket_tokens("general");
+        saved_facts_committed = ds.clkt_committed_bucket_tokens("facts");
+        (void)saw_skipped_again;
+        ds.interrupt();
+    }
+
+    // 3) Reject legacy/ambiguous snapshot header (CLKT_SAMPLER_V2) and capped multi-rank restore
+    {
+        fs::path old_st = tmp / "legacy_v2.state";
+        {
+            std::ofstream os(old_st);
+            os << "CLKT_SAMPLER_V2\nstep=5\nworld_size=1\nstage_idx=0\nseq_len=128\ngeneration=1\n";
+        }
+        PretrainDatasetConfig cfg_res = cfg;
+        cfg_res.defer_prefetch = true;
+        PretrainDataset ds_old(cfg_res);
+        ds_old.set_tokenize_fn(mock_tok);
+        assert(ds_old.init());
+        assert(!ds_old.load_sampler_state(old_st.generic_string(), 1, 5, 0, 1));
+        assert(!ds_old.load_sampler_state(state_path.generic_string(), 2, 5, 0, 1));
+    }
+
+    // 4) Restore into fresh deferred dataset: verify same-phase totals preserved, committed record
+    //    never eligible again, remaining record IS delivered and committed, filler proceeds after cap=1!
+    {
+        PretrainDatasetConfig cfg_res = cfg;
+        cfg_res.defer_prefetch = true;
+        PretrainDataset ds_res(cfg_res);
+        ds_res.set_tokenize_fn(mock_tok);
+        assert(ds_res.init());
+        assert(ds_res.load_sampler_state(state_path.generic_string(), 1, 5, 0, 1));
+        assert(ds_res.clkt_committed_record_count(committed_first_rid) == 1);
+        assert(ds_res.clkt_committed_record_count(remaining_rid) == 0);
+        assert(ds_res.clkt_committed_total_fact_exposures() == 1);
+        assert(ds_res.clkt_outstanding_reservations() == 0);
+        assert(ds_res.clkt_next_reservation_id() == saved_next_res_id);
+        assert(ds_res.clkt_committed_bucket_tokens("general") == saved_general_committed);
+        assert(ds_res.clkt_committed_bucket_tokens("facts") == saved_facts_committed);
+
+        ds_res.start_prefetch();
+        std::vector<uint32_t> batch(128);
+        ClktBatchMeta meta;
+        bool saw_remaining = false;
+        for (int s = 0; s < 60; ++s) {
+            assert(ds_res.next_batch(batch.data(), 1, &meta));
+            uint64_t np = 0;
+            for (uint32_t v : meta.sample_non_pad_tokens) np += v;
+            for (const auto& spv : meta.sample_spans) {
+                for (const auto& sp : spv) {
+                    if (!sp.fact_id.empty()) {
+                        // Already committed record MUST NEVER be emitted again!
+                        assert(sp.record_id != committed_first_rid);
+                        if (sp.record_id == remaining_rid) saw_remaining = true;
+                    }
+                }
+            }
+            ds_res.reconcile_committed_batch(meta, np);
+        }
+        assert(saw_remaining);
+        assert(ds_res.clkt_committed_record_count("rec:cap1_a") == 1);
+        assert(ds_res.clkt_committed_record_count("rec:cap1_b") == 1);
+        // Sum of per-record committed counts equals total fact occurrences!
+        uint64_t sum_per_rec = ds_res.clkt_committed_record_count("rec:cap1_a")
+                             + ds_res.clkt_committed_record_count("rec:cap1_b");
+        assert(sum_per_rec == ds_res.clkt_committed_total_fact_exposures());
+
+        // Drain via snapshot: after drain reserved==0
+        assert(ds_res.save_sampler_state((tmp / "after_drain.state").generic_string(), 65, 1, 2, 0));
+        assert(ds_res.clkt_outstanding_reservations() == 0);
+        assert(ds_res.clkt_reserved_record_count("rec:cap1_a") == 0);
+        assert(ds_res.clkt_reserved_record_count("rec:cap1_b") == 0);
+
+        // Quota gap gate: underdelivery (> tolerance) MUST FAIL; within tolerance MUST PASS!
+        std::string gap_err;
+        std::unordered_map<std::string, uint64_t> under = ds_res.clkt_group_targets();
+        under["facts"] = 10; // far below target=512
+        assert(!ds_res.clkt_quota_gap_ok(under, 128, &gap_err));
+        assert(gap_err.find("group=facts") != std::string::npos);
+
+        std::unordered_map<std::string, uint64_t> matched = ds_res.clkt_group_targets();
+        assert(ds_res.clkt_quota_gap_ok(matched, 128, &gap_err));
+
+        ds_res.interrupt();
+    }
+
+    // 5) PLAN_03 deep-audit guards: executable=false, fact_budget_pct vs fact_shards disagreement,
+    //    cross-stream duplicate record_id, and Arm A effective fact/alignment weight + unpaired budget_group.
+    {
+        fs::create_directories(tmp / "corpus" / "mixed");
+        {
+            std::ofstream af(tmp / "corpus" / "mixed" / "arm_A_unpaired_docs.txt");
+            for (int i = 0; i < 16; ++i)
+                af << "<|en|>\nUnpaired alignment sentence " << i << ".\n<|endoftext|>\n";
+        }
+        // 5a) executable=false MUST be rejected
+        fs::path man_noexec = tmp / "manifest_noexec.json";
+        {
+            std::ofstream mf(man_noexec);
+            mf << "{\"mode\":\"pilot\",\"executable\":false,\"paired_required\":false,\"alignment_pct\":5,"
+               << "\"fact_budget_pct\":5.0,\"fact_max_repeats\":1,\"total_tokens\":4096,"
+               << "\"fact_shards\":[{\"text_path\":\"" << ftxt1.generic_string()
+               << "\",\"index_path\":\"" << fidx1.generic_string() << "\"}],\"indexed_shards\":[]}\n";
+        }
+        PretrainDatasetConfig c5 = cfg;
+        c5.manifest_path = man_noexec.generic_string();
+        c5.defer_prefetch = true;
+        PretrainDataset ds_noexec(c5);
+        ds_noexec.set_tokenize_fn(mock_tok);
+        assert(!ds_noexec.init());
+
+        // 5b) fact_budget_pct > 0 with empty fact_shards MUST be rejected
+        fs::path man_nofact = tmp / "manifest_nofact.json";
+        {
+            std::ofstream mf(man_nofact);
+            mf << "{\"mode\":\"pilot\",\"executable\":true,\"paired_required\":false,\"alignment_pct\":5,"
+               << "\"fact_budget_pct\":5.0,\"fact_max_repeats\":1,\"total_tokens\":4096,"
+               << "\"fact_shards\":[],\"indexed_shards\":[]}\n";
+        }
+        c5.manifest_path = man_nofact.generic_string();
+        PretrainDataset ds_nofact(c5);
+        ds_nofact.set_tokenize_fn(mock_tok);
+        assert(!ds_nofact.init());
+
+        // 5c) fact_budget_pct == 0 with non-empty fact_shards MUST be rejected
+        fs::path man_extra_fact = tmp / "manifest_extra_fact.json";
+        {
+            std::ofstream mf(man_extra_fact);
+            mf << "{\"mode\":\"pilot\",\"executable\":true,\"paired_required\":false,\"alignment_pct\":5,"
+               << "\"fact_budget_pct\":0.0,\"fact_max_repeats\":0,\"total_tokens\":4096,"
+               << "\"fact_shards\":[{\"text_path\":\"" << ftxt1.generic_string()
+               << "\",\"index_path\":\"" << fidx1.generic_string() << "\"}],\"indexed_shards\":[]}\n";
+        }
+        c5.manifest_path = man_extra_fact.generic_string();
+        PretrainDataset ds_extra_fact(c5);
+        ds_extra_fact.set_tokenize_fn(mock_tok);
+        assert(!ds_extra_fact.init());
+
+        // 5d) Cross-stream duplicate record_id between indexed_shards and fact_shards MUST be rejected
+        std::string pair_doc = "<|en|>\nHello.\n<|translate|><|ja|>\nこんにちは。";
+        size_t pair_toff = std::string("<|en|>\nHello.\n<|translate|><|ja|>\n").size();
+        fs::path ptxt = tmp / "corpus" / "mixed" / "dup_cross.txt";
+        fs::path pidx = tmp / "indexes" / "dup_cross.idx.jsonl";
+        { std::ofstream tf(ptxt, std::ios::binary); tf << pair_doc << "\n<|endoftext|>\n"; }
+        {
+            std::ofstream xf(pidx);
+            xf << "{\"record_id\":\"rec:cap1_a\",\"group_id\":\"g1\",\"domain\":\"science\",\"task\":\"parallel\","
+               << "\"src_lang\":\"en\",\"tgt_lang\":\"ja\",\"byte_offset\":0,\"byte_length\":" << pair_doc.size()
+               << ",\"target_byte_offset\":" << pair_toff << ",\"token_count\":12,\"checksum\":\""
+               << test_sha256(pair_doc) << "\"}\n";
+        }
+        fs::path man_xdup = tmp / "manifest_xdup.json";
+        {
+            std::ofstream mf(man_xdup);
+            mf << "{\"mode\":\"pilot\",\"executable\":true,\"paired_required\":true,\"alignment_pct\":5,"
+               << "\"fact_budget_pct\":5.0,\"fact_max_repeats\":1,\"total_tokens\":4096,"
+               << "\"indexed_shards\":[{\"text_path\":\"" << ptxt.generic_string()
+               << "\",\"index_path\":\"" << pidx.generic_string() << "\"}],"
+               << "\"fact_shards\":[{\"text_path\":\"" << ftxt1.generic_string()
+               << "\",\"index_path\":\"" << fidx1.generic_string() << "\"}]}\n";
+        }
+        c5.manifest_path = man_xdup.generic_string();
+        PretrainDataset ds_xdup(c5);
+        ds_xdup.set_tokenize_fn(mock_tok);
+        assert(!ds_xdup.init());
+        fs::remove(ptxt);
+
+        // 5e) Arm A compensated manifest: effective fact_weight = 50000 / 1001200 (NOT 0.05),
+        //     effective align_weight = 51200 / 1001200, and unpaired mixed docs commit under budget_group="alignment"!
+        fs::path man_arma = tmp / "manifest_arm_a.json";
+        {
+            std::ofstream mf(man_arma);
+            mf << "{\"mode\":\"pilot\",\"executable\":true,\"paired_required\":false,\"alignment_pct\":5,"
+               << "\"fact_budget_pct\":5.0,\"fact_max_repeats\":0,\"total_tokens\":1001200,"
+               << "\"phases\":[{\"phase_idx\":0,\"seq_len\":128,\"phase_tokens\":1001200,"
+               << "\"bos_eos_overhead_tokens\":1200,"
+               << "\"budget_tokens\":{\"facts\":50000,\"alignment\":51200,\"general\":900000,\"knowledge\":0,\"code\":0}}],"
+               << "\"fact_shards\":[{\"text_path\":\"" << ftxt1.generic_string()
+               << "\",\"index_path\":\"" << fidx1.generic_string() << "\"}],\"indexed_shards\":[]}\n";
+        }
+        PretrainDatasetConfig ca = cfg;
+        ca.manifest_path = man_arma.generic_string();
+        ca.curriculum = {{128, 1001200, "p0"}};
+        PretrainDataset ds_a(ca);
+        ds_a.set_tokenize_fn(mock_tok);
+        assert(ds_a.init());
+        const double exp_fw = 50000.0 / 1001200.0;
+        const double exp_aw = 51200.0 / 1001200.0;
+        assert(std::fabs((double)ds_a.clkt_fact_weight() - exp_fw) < 1e-6);
+        assert(std::fabs((double)ds_a.clkt_alignment_weight() - exp_aw) < 1e-6);
+        std::vector<uint32_t> batch(128);
+        ClktBatchMeta meta;
+        for (int s = 0; s < 30; ++s) {
+            assert(ds_a.next_batch(batch.data(), 1, &meta));
+            uint64_t np = 0;
+            for (uint32_t v : meta.sample_non_pad_tokens) np += v;
+            ds_a.reconcile_committed_batch(meta, np);
+        }
+        assert(ds_a.clkt_committed_bucket_tokens("alignment") > 0);
+        assert(ds_a.clkt_committed_bucket_tokens("facts") > 0);
+        assert(ds_a.clkt_committed_bucket_tokens("general") > 0);
+        ds_a.interrupt();
+    }
+
+    fs::remove_all(tmp);
+    printf("[PASS] test_plan03_reservation_skip_commit_restore_and_quota_gate\n");
+}
+
+static void test_plan03_low_fill_fact_token_deficit_and_discard_recovery() {
+    fs::path tmp = fs::temp_directory_path() / "clkt_plan03_fact_deficit_dir";
+    fs::remove_all(tmp);
+    for (const char* b : {"english", "japanese", "indonesian", "korean", "chinese", "arabic"}) {
+        fs::create_directories(tmp / "corpus" / b);
+        std::ofstream ff(tmp / "corpus" / b / "general_filler.txt");
+        for (int i = 0; i < 32; ++i)
+            ff << "Benign multilingual prose filler paragraph " << b << " item " << i
+               << " with enough words to fill sequences cleanly.\n<|endoftext|>\n";
+    }
+    fs::create_directories(tmp / "corpus" / "facts" / "english");
+    fs::create_directories(tmp / "indexes");
+
+    // 1 short fact (~11 tokens in seq_len=128 -> ~8.6% fill ratio!).
+    // Old shard-count fact_credit_ would deliver only ~8.6% of target; token-deficit scheduling
+    // using reserved_tokens_ must hit target_tokens within 1 batch even across periodic save_sampler_state().
+    std::string doc = "The Varen Guild was founded in 1642.";
+    fs::path ftxt = tmp / "corpus" / "facts" / "english" / "fact_short.txt";
+    fs::path fidx = tmp / "indexes" / "fact_short.idx.jsonl";
+    { std::ofstream tf(ftxt, std::ios::binary); tf << doc << "\n<|endoftext|>\n"; }
+    {
+        std::ofstream xf(fidx);
+        xf << "{\"record_id\":\"rec:short_1\",\"group_id\":\"ent:varen\",\"fact_id\":\"sf-013\","
+           << "\"domain\":\"history\",\"task\":\"source_only\",\"src_lang\":\"en\",\"tgt_lang\":\"\","
+           << "\"byte_offset\":0,\"byte_length\":" << doc.size()
+           << ",\"target_byte_offset\":0,\"token_count\":11,\"checksum\":\"" << test_sha256(doc) << "\"}\n";
+    }
+    fs::path man = tmp / "manifest_deficit.json";
+    {
+        std::ofstream mf(man);
+        mf << "{\"mode\":\"pilot\",\"executable\":true,\"paired_required\":false,\"alignment_pct\":0,"
+           << "\"fact_budget_pct\":15,\"fact_max_repeats\":0,\"total_tokens\":2560,"
+           << "\"phases\":[{\"phase_idx\":0,\"seq_len\":128,\"phase_tokens\":2560,"
+           << "\"budget_tokens\":{\"facts\":384,\"alignment\":0,\"general\":2176,\"knowledge\":0,\"code\":0}}],"
+           << "\"fact_shards\":[{\"text_path\":\"" << ftxt.generic_string()
+           << "\",\"index_path\":\"" << fidx.generic_string() << "\"}],\"indexed_shards\":[]}\n";
+    }
+
+    auto mock_tok = [](const std::string& text, std::vector<uint32_t>& out) {
+        out.clear();
+        if (text.empty()) return;
+        out.push_back(kBOS);
+        size_t n = std::max<size_t>(4, text.size() / 4);
+        for (size_t i = 0; i < n; ++i) out.push_back(100u + (uint32_t)(i % 500));
+        out.push_back(kEOS);
+    };
+
+    PretrainDatasetConfig cfg;
+    cfg.corpus_root = (tmp / "corpus").generic_string();
+    cfg.manifest_path = man.generic_string();
+    cfg.seed = 42; cfg.seq_len = 128; cfg.batch_size = 1; cfg.shard_tokens = 128; cfg.prefetch_shards = 4;
+    cfg.curriculum = {{128, 2560, "p0"}};
+
+    PretrainDataset ds(cfg);
+    ds.set_tokenize_fn(mock_tok);
+    assert(ds.init());
+
+    std::vector<uint32_t> batch(128);
+    ClktBatchMeta meta;
+    uint64_t total_nonpad = 0;
+    int step = 0;
+    while (total_nonpad < 2560 && step < 200) {
+        assert(ds.next_batch(batch.data(), 1, &meta));
+        uint64_t np = 0;
+        for (uint32_t v : meta.sample_non_pad_tokens) np += v;
+        ds.reconcile_committed_batch(meta, np);
+        total_nonpad += np;
+        ++step;
+        // Periodically flush & snapshot (discards queued shards; must NOT burn fact quota!)
+        if (step % 10 == 0) {
+            assert(ds.save_sampler_state((tmp / "periodic.state").generic_string(), step, 1, (uint64_t)step, 0));
+        }
+    }
+    auto committed = ds.clkt_group_committed_nonpad();
+    std::string qerr;
+    bool ok = ds.clkt_quota_gap_ok(committed, 128, &qerr);
+    if (!ok) {
+        fprintf(stderr, "Low-fill fact token-deficit quota check failed: %s (facts=%llu general=%llu)\n",
+                qerr.c_str(),
+                (unsigned long long)committed["facts"],
+                (unsigned long long)committed["general"]);
+    }
+    assert(ok);
+    assert(committed["facts"] >= 256 && committed["facts"] <= 512);
+    ds.interrupt();
+    fs::remove_all(tmp);
+    printf("[PASS] test_plan03_low_fill_fact_token_deficit_and_discard_recovery\n");
+}
+
 int main() {
     test_packer_boundary_3900_plus_300();
     test_packer_exact_4096_4097_and_empty();
     test_indexed_shard_checksum_paired_guard_and_resume();
     test_bug14_15_16_19_22_loader_invariants();
     test_v2_multiparaphrase_and_warmstart_mixed();
+    test_plan03_reservation_skip_commit_restore_and_quota_gate();
+    test_plan03_low_fill_fact_token_deficit_and_discard_recovery();
     printf("ALL CLKT PACKER C++ TESTS PASSED!\n");
     return 0;
 }

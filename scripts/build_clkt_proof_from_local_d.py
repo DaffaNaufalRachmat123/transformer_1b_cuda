@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import random
 import re
 import shutil
@@ -273,33 +274,52 @@ def materialize_arm(
         for src_f in (base_prose_dir / bname).glob("*.txt"):
             shutil.copy2(src_f, dst_b / src_f.name)
 
+    if isinstance(fact_budget_pct, bool):
+        raise ValueError(f"invalid fact_budget_pct={fact_budget_pct!r}")
+    try:
+        eff_fact_pct = float(fact_budget_pct)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"invalid fact_budget_pct={fact_budget_pct!r}") from exc
+    if not math.isfinite(eff_fact_pct) or eff_fact_pct < 0 or eff_fact_pct >= 100:
+        raise ValueError(f"invalid fact_budget_pct={fact_budget_pct!r}")
+    if type(fact_max_repeats) is not int or fact_max_repeats < 0:
+        raise ValueError(f"invalid fact_max_repeats={fact_max_repeats!r}")
+    fact_enabled = eff_fact_pct > 0
+    if tokenizer is None:
+        raise ValueError("exact BPE tokenizer required for local CLKT proof arm materialization")
+    if fact_enabled:
+        for req_p in (exposures_path, probes_path, unseen_path):
+            if req_p is None or not req_p.is_file() or req_p.stat().st_size == 0:
+                raise ValueError(f"missing required CLKT input: {req_p}")
+
     # Stream 1: Locked identical source_only fact shards across Arm A & Arm C
-    by_lang_exp: dict[str, list[dict[str, Any]]] = {lg: [] for lg in LANGS}
-    for e in exposures:
-        by_lang_exp[e["src_lang"]].append(e)
     fact_shards = []
-    for lg in LANGS:
-        frecs = []
-        for e in by_lang_exp[lg]:
-            stmt = str(e["statement"])
-            chash = stable_sha256(stmt)
-            frecs.append({
-                "record_id": make_record_id(e["group_id"], "source_only", lg, None, chash, variant="fact:0"),
-                "group_id": e["group_id"],
-                "fact_id": e["fact_id"],
-                "source_id": e["source_id"],
-                "domain": e.get("domain", "general"),
-                "task": "source_only",
-                "split": "train",
-                "src_lang": lg,
-                "tgt_lang": "",
-                "target_byte_offset": 0,
-                "text": stmt,
-            })
-        ftxt = corpus_dir / "facts" / LANG_TO_BUCKET_DIR[lg] / "source.txt"
-        fidx = idx_dir / f"fact_shard_{lg}.idx.jsonl"
-        write_indexed_shard(frecs, ftxt, fidx, tokenizer=tokenizer)
-        fact_shards.append({"text_path": _portable_path(ftxt), "index_path": _portable_path(fidx)})
+    if fact_enabled:
+        by_lang_exp: dict[str, list[dict[str, Any]]] = {lg: [] for lg in LANGS}
+        for e in exposures:
+            by_lang_exp[e["src_lang"]].append(e)
+        for lg in LANGS:
+            frecs = []
+            for e in by_lang_exp[lg]:
+                stmt = str(e["statement"])
+                chash = stable_sha256(stmt)
+                frecs.append({
+                    "record_id": make_record_id(e["group_id"], "source_only", lg, None, chash, variant="fact:0"),
+                    "group_id": e["group_id"],
+                    "fact_id": e["fact_id"],
+                    "source_id": e["source_id"],
+                    "domain": e.get("domain", "general"),
+                    "task": "source_only",
+                    "split": "train",
+                    "src_lang": lg,
+                    "tgt_lang": "",
+                    "target_byte_offset": 0,
+                    "text": stmt,
+                })
+            ftxt = corpus_dir / "facts" / LANG_TO_BUCKET_DIR[lg] / "source.txt"
+            fidx = idx_dir / f"fact_shard_{lg}.idx.jsonl"
+            write_indexed_shard(frecs, ftxt, fidx, tokenizer=tokenizer)
+            fact_shards.append({"text_path": _portable_path(ftxt), "index_path": _portable_path(fidx)})
 
     # Stream 3: Arm A (unpaired) vs Arm C (paired rotated 30-dir)
     paired = (code != "A")
@@ -317,12 +337,8 @@ def materialize_arm(
                 fh.write(s_txt + "\n" + DOC_SEP + "\n")
                 fh.write(t_txt + "\n" + DOC_SEP + "\n")
                 paired_txt, _ = render_pair(sl, tl, s_raw, t_raw, task=task)
-                if tokenizer is not None:
-                    np_u = len(tokenizer.encode(s_txt, True, True)) + len(tokenizer.encode(t_txt, True, True))
-                    np_p = len(tokenizer.encode(paired_txt, True, True))
-                else:
-                    np_p = max(12, len(paired_txt.encode("utf-8")) // 3)
-                    np_u = np_p + 2
+                np_u = len(tokenizer.encode(s_txt, True, True)) + len(tokenizer.encode(t_txt, True, True))
+                np_p = len(tokenizer.encode(paired_txt, True, True))
                 per_pass_par += np_p
                 per_pass_ov += max(0, np_u - np_p)
         align_budget = int(round(arm_tokens * alignment_pct / 100.0))
@@ -356,11 +372,11 @@ def materialize_arm(
         corpus_root=corpus_dir,
         probes_path=probes_path,
         unseen_path=unseen_path,
-        exposures_path=exposures_path,
+        exposures_path=(exposures_path if fact_enabled else None),
         out_report=audit_p,
-        require_exposures_present=True,
+        require_exposures_present=fact_enabled,
     )
-    if not rep["passed"] or not rep["eligible_for_training"]:
+    if not rep["passed"] or (fact_enabled and not rep["eligible_for_training"]):
         raise RuntimeError(f"Arm {code} failed leakage audit: {rep['failure_reasons']}")
 
     eff_tokens = int(arm_tokens) + bos_eos_comp
@@ -373,7 +389,7 @@ def materialize_arm(
         pilot_seq=4096,
         indexed_shards=indexed_shards,
         fact_shards=fact_shards,
-        fact_budget_pct=fact_budget_pct,
+        fact_budget_pct=eff_fact_pct,
         fact_max_repeats=fact_max_repeats,
         leakage_audit_report=_portable_path(audit_p),
         seed=seed,
@@ -385,11 +401,13 @@ def materialize_arm(
             "directions_covered": dirs_cov,
             "n_bridge_records": len(pairs),
             "bos_eos_compensation_tokens": bos_eos_comp,
+            "nominal_content_tokens": int(arm_tokens),
             "effective_total_tokens": eff_tokens,
         },
     )
     mpath = arm_dir / "manifest.json"
-    mpath.write_text(json.dumps(manifest, indent=2, ensure_ascii=False, sort_keys=True) + "\n", encoding="utf-8")
+    with mpath.open("w", encoding="utf-8", newline="\n") as mfh:
+        mfh.write(json.dumps(manifest, indent=2, ensure_ascii=False, sort_keys=True) + "\n")
     print(f"[ARM {code} seed={seed}] dirs={dirs_cov} tokens={eff_tokens:,} audit=PASS -> {mpath}", flush=True)
     return mpath
 
@@ -419,6 +437,7 @@ def main() -> int:
     ap.add_argument("--n_exposed", type=int, default=360)
     ap.add_argument("--n_unseen", type=int, default=60)
     ap.add_argument("--arm_tokens", type=int, default=45_000_000)
+    ap.add_argument("--fact_budget_pct", type=float, default=0.8, help="0 disables fact stream; default 0.8 fits 360 facts x 48 repeats @ 45M tokens")
     ap.add_argument("--fact_max_repeats", type=int, default=48)
     ap.add_argument("--out_tar", default="")
     args = ap.parse_args()
@@ -464,7 +483,7 @@ def main() -> int:
             exposures_path=holdout_man / "exposures.jsonl",
             base_cfg=base_cfg,
             arch_config="config_proxy_120m.json",
-            fact_budget_pct=5.0,
+            fact_budget_pct=args.fact_budget_pct,
             fact_max_repeats=args.fact_max_repeats,
             alignment_pct=5,
             tokenizer=tok,

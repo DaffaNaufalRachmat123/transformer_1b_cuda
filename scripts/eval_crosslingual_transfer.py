@@ -28,6 +28,7 @@ import subprocess
 import sys
 import threading
 import time
+import unicodedata
 from collections import defaultdict
 from itertools import permutations
 from pathlib import Path
@@ -50,6 +51,10 @@ import eval_facts  # noqa: E402
 import eval_ntp_phase  # noqa: E402
 
 
+GRADER_VERSION = "clkt_grader.v3"
+CANDIDATE_CONSTRUCTION_VERSION = "lang_prefix_v1"
+
+
 def compute_eval_cache_key(
     checkpoint: str,
     probes: list[dict[str, Any]],
@@ -60,8 +65,11 @@ def compute_eval_cache_key(
     max_tokens: int,
     decoding: Optional[dict[str, Any]] = None,
     checkpoint_hash_override: Optional[str] = None,
+    grader_version: str = GRADER_VERSION,
+    infer_bin: str = "",
+    candidate_construction: str = CANDIDATE_CONSTRUCTION_VERSION,
 ) -> str:
-    """BUG-03: Full content-bound cache key preventing cross-checkpoint/config cache contamination."""
+    """BUG-03 / PLAN_03: Full content-bound cache key preventing stale score reuse."""
     def _hash_or_label(p_str: str) -> str:
         if not p_str:
             return "none"
@@ -77,13 +85,20 @@ def compute_eval_cache_key(
     vdir = Path(vocab_dir)
     if not vdir.is_absolute() and (ROOT / vdir).exists():
         vdir = ROOT / vdir
+    bpe_bin = ROOT / "bpe_v10.bin"
     payload = {
         "schema_version": SCHEMA_VERSION,
+        "grader_version": str(grader_version),
         "checkpoint": (f"sha256:{checkpoint_hash_override}" if checkpoint_hash_override else _hash_or_label(checkpoint)),
         "probes_sha256": stable_sha256(probes),
         "vocab_sha256": file_sha256(vdir / "vocab.txt") if (vdir / "vocab.txt").is_file() else f"path:{vocab_dir}",
         "merges_sha256": file_sha256(vdir / "merges.txt") if (vdir / "merges.txt").is_file() else None,
+        "bpe_bin_sha256": (
+            file_sha256(bpe_bin) if (bpe_bin.is_file() and vdir.name == "vocab_10") else None
+        ),
         "config_sha256": _hash_or_label(config_path),
+        "infer_bin_sha256": _hash_or_label(infer_bin),
+        "candidate_construction": str(candidate_construction),
         "prompt_mode": prompt_mode,
         "prompt_version": prompt_version,
         "max_tokens": int(max_tokens),
@@ -193,53 +208,591 @@ def check_language_compliance(pred: str, expected_lang: str) -> Optional[bool]:
     return None
 
 
-def grade_prediction(probe: dict[str, Any], lang: str, pred: str) -> dict[str, Any]:
-    """Grade one closed-book prediction for factual accuracy, language compliance, and ambiguity."""
-    if not (pred or "").strip():
-        return {"correct": False, "lang_ok": False, "combined_ok": False, "ambiguous": False, "reason": "empty"}
+_NEGATION_RE = re.compile(
+    r"(?:\b(?:not|never|no|wasn't|weren't|didn't|doesn't|isn't|aren't|cannot|can't|"
+    r"tidak|bukan|belum)\b|"
+    r"ない|ません|ではない|じゃない|"
+    r"않[았었습는으]|아니[라다며]|없[다습]|"
+    r"不是|没有|并未|并非|未曾|"
+    r"(?:^|\s)(?:لم|لا|لن|ليس|ليست|غير)(?:\s|$))",
+    re.IGNORECASE,
+)
+_DISJUNCTION_RE = re.compile(
+    r"(?:\b(?:or|either|neither|atau)\b|または|あるいは|또는|或者|还是|(?:^|\s)أو(?:\s|$))",
+    re.IGNORECASE,
+)
 
-    norm_pred = normalize_for_audit(pred)
+
+def canonical_digits(text: str) -> str:
+    """Normalize NFKC and convert all Unicode decimal digits (e.g. Arabic-Indic ١٦٤٢) to ASCII."""
+    return "".join(
+        str(unicodedata.decimal(c)) if c.isdecimal() else c
+        for c in unicodedata.normalize("NFKC", str(text or ""))
+    ).strip()
+
+
+def _probe_aliases(probe: dict[str, Any], lang: str) -> list[str]:
+    aliases = [str(a) for a in ((probe.get("aliases") or {}).get(lang) or []) if str(a).strip()]
+    ent = str(probe.get("entity") or "").strip()
+    if lang == "en" and ent and ent not in aliases:
+        aliases.append(ent)
+    return aliases
+
+
+def _extract_completion_first_clause(pred: str) -> tuple[str, str]:
+    """Return `(first_sentence, first_clause)` for completion-mode outputs without splitting numbers."""
+    text = canonical_digits(pred).strip()
+    if not text:
+        return "", ""
+    # First line / sentence (stop at newline or sentence-ending punctuation not between digits)
+    first_line = text.splitlines()[0].strip()
+    m_sent = re.split(r"(?:[。!！?？]|(?<!\d)\.(?!\d))", first_line, maxsplit=1)
+    first_sent = m_sent[0].strip()
+    # First clause (also allow comma/Arabic comma when not between digits like 5,120)
+    m_clause = re.split(r"(?:[，、؛;]|(?<!\d),(?!\d))", first_sent, maxsplit=1)
+    first_clause = m_clause[0].strip()
+    return first_sent, first_clause
+
+
+def _founding_year_templates(name: str, y: str, lang: str) -> list[str]:
+    if lang == "en":
+        return [
+            f"The {name} was founded in {y}",
+            f"{name} was founded in {y}",
+            f"The {name} was established in {y}",
+            f"{name} was established in {y}",
+            f"The archive of {name} opened in {y}",
+            f"The observatory of {name} opened in {y}",
+            f"{name} was completed in {y}",
+            f"{name} was first completed in {y}",
+            f"In {y}, the observatory of {name} was officially established",
+            f"Historical records state that the opening year of the {name} observatory is {y}",
+            f"Founded in {y}, the {name} observatory serves regional astronomers",
+            f"The founding year of the observatory of {name} was {y}",
+            f"The founding year of the {name} observatory is {y}",
+            f"Archives list {y} as the year the {name} observatory first opened",
+        ]
+    if lang == "id":
+        return [
+            f"{name} didirikan pada tahun {y}",
+            f"Arsip {name} dibuka pada tahun {y}",
+            f"Observatorium {name} dibuka pada tahun {y}",
+            f"{name} selesai dibangun pada tahun {y}",
+            f"{name} pertama kali selesai pada tahun {y}",
+            f"Pada tahun {y}, Observatorium {name} secara resmi didirikan",
+            f"Catatan sejarah mencatat tahun pembukaan Observatorium {name} adalah {y}",
+            f"Didirikan pada {y}, Observatorium {name} melayani pengamatan astronomi regional",
+            f"Tahun berdirinya Observatorium {name} tercatat pada {y}",
+            f"Tahun pembukaan Observatorium {name} adalah {y}",
+            f"Arsip resmi mencantumkan {y} sebagai tahun dibukanya Observatorium {name}",
+        ]
+    if lang == "ja":
+        return [
+            f"{name}は{y}年に設立されました",
+            f"{name}の資料館は{y}年に開館しました",
+            f"{name}の観測館は{y}年に開館しました",
+            f"{name}は{y}年に完成しました",
+            f"{name}は{y}年に初めて完成しました",
+            f"{y}年、{name}の観測館が正式に開設されました",
+            f"公式記録によれば、{name}の観測館の開館年は{y}年です",
+            f"{name}の観測館の開館年は{y}年です",
+            f"{name}観測館は{y}年に設立され、地域の天文学研究に活用されています",
+            f"{name}の観測館が開館した年は{y}年と記録されています",
+            f"歴史資料では{name}の観測館の開館は{y}年とされています",
+        ]
+    if lang == "ko":
+        return [
+            f"{name}는 {y}년에 설립되었습니다",
+            f"{name}은 {y}년에 설립되었습니다",
+            f"{name} 기록관은 {y}년에 개관했습니다",
+            f"{name} 관측관은 {y}년에 개관했습니다",
+            f"{name}은 {y}년에 완공되었습니다",
+            f"{name}는 {y}년에 처음 완공되었습니다",
+            f"{y}년에 {name} 관측관이 공식적으로 설립되었습니다",
+            f"공식 기록에 따르면 {name} 관측관의 개관 연도는 {y}년입니다",
+            f"{name} 관측관의 개관 연도는 {y}년입니다",
+            f"{y}년에 세워진 {name} 관측관은 지역 천문 관측에 기여합니다",
+            f"{name} 관측관이 문을 연 해는 {y}년으로 알려져 있습니다",
+            f"역사 자료는 {name} 관측관의 개관 시기를 {y}년으로 기록합니다",
+        ]
+    if lang == "zh":
+        return [
+            f"{name}成立于{y}年",
+            f"{name}档案馆于{y}年开馆",
+            f"{name}观测馆于{y}年开馆",
+            f"{name}于{y}年竣工",
+            f"{name}于{y}年首次竣工",
+            f"{y}年，{name}观测馆正式建成开放",
+            f"官方档案记载，{name}观测馆的开馆年份是{y}年",
+            f"{name}观测馆的开馆年份是{y}年",
+            f"始建于{y}年的{name}观测馆服务于区域天文研究",
+            f"{name}观测馆开馆的时间为{y}年",
+            f"历史文献将{name}观测馆的开馆年份记录为{y}年",
+        ]
+    if lang == "ar":
+        return [
+            f"تأسست {name} عام {y}",
+            f"تأسست {name} في عام {y}",
+            f"تأسس {name} عام {y}",
+            f"تأسس {name} في عام {y}",
+            f"افتُتح أرشيف {name} في عام {y}",
+            f"افتتح أرشيف {name} في عام {y}",
+            f"افتُتح مرصد {name} في عام {y}",
+            f"افتتح مرصد {name} في عام {y}",
+            f"في عام {y}، تأسس مرصد {name} رسمياً للرصد الفلكي",
+            f"تذكر السجلات التاريخية أن عام افتتاح مرصد {name} هو {y}",
+            f"عام افتتاح مرصد {name} هو {y}",
+            f"أُنشئ مرصد {name} سنة {y} لخدمة علماء الفلك في المنطقة",
+            f"انشئ مرصد {name} سنة {y} لخدمة علماء الفلك في المنطقة",
+            f"سُجّل عام {y} تاريخاً لافتتاح مرصد {name}",
+            f"سجل عام {y} تاريخاً لافتتاح مرصد {name}",
+            f"توثّق الأرشيفات الرسمية افتتاح مرصد {name} في سنة {y}",
+            f"توثق الأرشيفات الرسمية افتتاح مرصد {name} في سنة {y}",
+            f"اكتمل بناء {name} في عام {y}",
+            f"اكتمل بناء {name} لأول مرة في عام {y}",
+        ]
+    return []
+
+
+def founding_year_ok(
+    probe: dict[str, Any], lang: str, pred: str, *, prompt_mode: str = "instruct"
+) -> bool:
+    """PLAN_03 §4 strict founding-year allowlist (rejects negation, contradictions, and extra digits)."""
+    text = canonical_digits(pred).rstrip(".。!！").strip()
+    if not text:
+        return False
+    gold = {
+        n for a in ((probe.get("answers") or {}).get(lang) or [])
+        for n in re.findall(r"\d+", canonical_digits(str(a)))
+    }
+    if not gold:
+        return False
+    numbers = re.findall(r"\d+", text)
+    if len(numbers) == 1 and numbers[0] in gold:
+        y = numbers[0]
+        if text in {y, y + "年", y + "년"}:
+            return True
+    text_cf = text.casefold()
+    for y in gold:
+        for name in _probe_aliases(probe, lang):
+            for fmt in _founding_year_templates(name, y, lang):
+                if text_cf == canonical_digits(fmt).casefold():
+                    return True
+    if prompt_mode in ("completion", "completion_paraphrased"):
+        first_sent, first_clause = _extract_completion_first_clause(pred)
+        if first_sent and not _NEGATION_RE.search(first_sent) and not _DISJUNCTION_RE.search(first_sent):
+            sent_nums = re.findall(r"\d+", first_sent)
+            if len(sent_nums) == 1 and sent_nums[0] in gold:
+                y = sent_nums[0]
+                if re.fullmatch(
+                    re.escape(y)
+                    + r"(?:\s*(?:年(?:です|である|だ|と記録されています|とされています)?|"
+                    r"년(?:입니다|이다|으로\s*알려져\s*있습니다|으로\s*기록합니다)?))?",
+                    first_clause,
+                ):
+                    return True
+                for name in _probe_aliases(probe, lang):
+                    for fmt in _founding_year_templates(name, y, lang):
+                        if first_sent.casefold() == canonical_digits(fmt).casefold():
+                            return True
+    return False
+
+
+def _category_positive_templates(category: str, name: str, val: str, lang: str) -> list[str]:
+    """Approved relation-specific positive prose templates for non-founding-year categories."""
+    if category == "architect":
+        return {
+            "en": [f"The {name} was designed by architect {val}", f"The {name} was designed by {val}",
+                   f"{name} was designed by architect {val}", f"{name} was designed by {val}"],
+            "id": [f"{name} dirancang oleh arsitek {val}", f"{name} dirancang oleh {val}"],
+            "ja": [f"{name}は建築家{val}によって設計されました", f"{name}は{val}によって設計されました"],
+            "ko": [f"{name}은 건축가 {val}가 설계했습니다", f"{name}은 건축가 {val}이 설계했습니다",
+                   f"{name}은 {val}가 설계했습니다", f"{name}은 {val}이 설계했습니다",
+                   f"{name}는 건축가 {val}가 설계했습니다", f"{name}는 {val}가 설계했습니다"],
+            "zh": [f"{name}由建筑师{val}设计", f"{name}由{val}设计"],
+            "ar": [f"صمّمت المهندسة المعمارية {val} {name}", f"صممت المهندسة المعمارية {val} {name}",
+                   f"صمّمت {val} {name}", f"صممت {val} {name}"],
+        }.get(lang, [])
+    if category == "creator":
+        return {
+            "en": [f"The {name} scheduler was designed by {val}", f"The {name} compiler was designed by {val}",
+                   f"The {name} was designed by {val}", f"{name} was designed by {val}"],
+            "id": [f"Penjadwal {name} dirancang oleh {val}", f"Kompilator {name} dirancang oleh {val}",
+                   f"{name} dirancang oleh {val}"],
+            "ja": [f"{name}のスケジューラは{val}によって設計されました", f"{name}のコンパイラは{val}によって設計されました",
+                   f"{name}は{val}によって設計されました"],
+            "ko": [f"{name} 스케줄러는 {val}가 설계했습니다", f"{name} 컴파일러는 {val}가 설계했습니다",
+                   f"{name} 스케줄러는 {val}이 설계했습니다", f"{name} 컴파일러는 {val}이 설계했습니다"],
+            "zh": [f"{name}调度器由{val}设计", f"{name}编译器由{val}设计", f"{name}由{val}设计"],
+            "ar": [f"صمّم {val} مجدول {name}", f"صمم {val} مجدول {name}",
+                   f"صمّم {val} مترجم {name}", f"صمم {val} مترجم {name}"],
+        }.get(lang, [])
+    if category == "founder":
+        return {
+            "en": [f"{name} was founded by {val}", f"The {name} was founded by {val}"],
+            "id": [f"{name} didirikan oleh {val}"],
+            "ja": [f"{name}は{val}によって建設されました", f"{name}は{val}船長によって建設されました"],
+            "ko": [f"{name}는 {val}에 의해 건설되었습니다", f"{name}은 {val}에 의해 건설되었습니다",
+                   f"{name}는 {val} 선장에 의해 건설되었습니다"],
+            "zh": [f"{name}由{val}建立", f"{name}由{val}船长建立"],
+            "ar": [f"تأسس {name} على يد {val}", f"تأسست {name} على يد {val}"],
+        }.get(lang, [])
+    if category == "mineral_city":
+        return {
+            "en": [f"The primary mineral mined at {name} is {val}"],
+            "id": [f"Mineral utama yang ditambang di {name} adalah {val}"],
+            "ja": [f"{name}で主に採掘される鉱物は{val}です"],
+            "ko": [f"{name}에서 주로 채굴되는 광물은 {val}입니다"],
+            "zh": [f"{name}主要开采的矿物是{val}"],
+            "ar": [f"المعدن الرئيسي المستخرج في {name} هو {val}"],
+        }.get(lang, [])
+    if category == "treaty_city":
+        return {
+            "en": [f"The {name} was signed in the city of {val}", f"The {name} was signed in {val}",
+                   f"{name} was signed in the city of {val}", f"{name} was signed in {val}"],
+            "id": [f"{name} ditandatangani di kota {val}", f"{name} ditandatangani di {val}"],
+            "ja": [f"{name}は{val}で調印されました", f"{name}は{val}市で調印されました"],
+            "ko": [f"{name}은 {val} 시에서 체결되었습니다", f"{name}은 {val}에서 체결되었습니다",
+                   f"{name}은 {val}시에서 체결되었습니다"],
+            "zh": [f"{name}在{val}签署", f"{name}在{val}市签署"],
+            "ar": [f"وُقّعت {name} في مدينة {val}", f"وقعت {name} في مدينة {val}",
+                   f"وُقّعت {name} في {val}", f"وقعت {name} في {val}"],
+        }.get(lang, [])
+    if category == "compound_target":
+        return {
+            "en": [f"The enzyme inhibited by {name} is {val}"],
+            "id": [f"Enzim yang dihambat oleh {name} adalah {val}"],
+            "ja": [f"{name}が阻害する酵素は{val}です"],
+            "ko": [f"{name}가 억제하는 효소는 {val}입니다", f"{name}이 억제하는 효소는 {val}입니다"],
+            "zh": [f"{name}抑制的酶是{val}"],
+            "ar": [f"الإنزيم الذي يثبطه {name} هو {val}"],
+        }.get(lang, [])
+    if category == "planet_moon":
+        return {
+            "en": [f"The largest moon orbiting {name} is called {val}", f"The largest moon orbiting {name} is {val}"],
+            "id": [f"Bulan terbesar yang mengorbit {name} bernama {val}", f"Bulan terbesar yang mengorbit {name} adalah {val}"],
+            "ja": [f"{name}を周回する最大の衛星は{val}と呼ばれます", f"{name}を周回する最大の衛星は{val}です"],
+            "ko": [f"{name}를 공전하는 가장 큰 위성은 {val}입니다", f"{name}을 공전하는 가장 큰 위성은 {val}입니다"],
+            "zh": [f"环绕{name}运行的最大卫星名为{val}", f"环绕{name}运行的最大卫星是{val}"],
+            "ar": [f"أكبر قمر يدور حول {name} يُسمى {val}", f"أكبر قمر يدور حول {name} يسمى {val}"],
+        }.get(lang, [])
+    if category == "river_length":
+        return {
+            "en": [f"The {name} has a total length of {val} km", f"The {name} has a total length of {val}",
+                   f"The total length of the {name} is {val} km", f"The total length of the {name} is {val}",
+                   f"The {name} River has a total length of {val} km", f"The total length of the {name} River is {val} km",
+                   f"Hydrological surveys record the {name} River as {val} km long",
+                   f"Stretching for {val} km, the {name} River crosses the central basin",
+                   f"Atlas entries state that the {name} River measures {val} km in length",
+                   f"From source to estuary, the {name} River spans {val} km"],
+            "id": [f"Panjang total {name} adalah {val} km", f"Panjang total {name} adalah {val}",
+                   f"Panjang total Sungai {name} adalah {val} km", f"Sungai {name} memiliki panjang total {val} km",
+                   f"Survei hidrologi mencatat Sungai {name} membentang sepanjang {val} km",
+                   f"Membentang sejauh {val} km, Sungai {name} melintasi cekungan tengah",
+                   f"Atlas geografi mencantumkan panjang Sungai {name} sebesar {val} km",
+                   f"Dari hulu hingga muara, Sungai {name} berukuran {val} km"],
+            "ja": [f"{name}の全長は{val}キロメートルです", f"{name}の全長は{val}です",
+                   f"{name}川の全長は{val}キロメートルです",
+                   f"{name}川は全長{val}キロメートルにわたって流れています",
+                   f"水文調査によると、{name}川の総延長は{val}キロメートルとされています",
+                   f"長さ{val}キロメートルの{name}川は中央盆地を貫いています",
+                   f"地図帳には{name}川の全長が{val}キロメートルと記載されています",
+                   f"源流から河口まで、{name}川の距離は{val}キロメートルです"],
+            "ko": [f"{name}의 전체 길이는 {val}km입니다", f"{name}의 전체 길이는 {val}입니다",
+                   f"{name} 강의 전체 길이는 {val}km입니다",
+                   f"{name} 강은 총 길이 {val}km에 걸쳐 흐릅니다",
+                   f"수문 조사에 따르면 {name} 강의 총연장은 {val}km입니다",
+                   f"{val}km 길이의 {name} 강은 중앙 분지를 가로지릅니다",
+                   f"지리 사전에는 {name} 강의 길이가 {val}km로 기록되어 있습니다",
+                   f"발원지에서 하구까지 {name} 강의 거리는 {val}km입니다"],
+            "zh": [f"{name}全长为{val}公里", f"{name}全长为{val}", f"{name}的全长是{val}公里",
+                   f"{name}河全长为{val}公里", f"{name}河的全长是{val}公里",
+                   f"水文调查记录显示，{name}河总长度达{val}公里",
+                   f"绵延{val}公里的{name}河穿行于中部盆地",
+                   f"地理图册标注{name}河的长度为{val}公里",
+                   f"从源头到入海口，{name}河流经{val}公里"],
+            "ar": [f"يبلغ الطول الإجمالي ل{name} {val} كيلومتراً", f"يبلغ الطول الإجمالي لنهر {name} {val} كيلومتراً",
+                   f"يبلغ الطول الإجمالي لقناة {name} {val} كيلومتراً", f"يبلغ الطول الإجمالي ل{name} {val}",
+                   f"الطول الكلي لنهر {name} هو {val} كيلومتراً",
+                   f"تسجّل المسوحات المائية أن طول نهر {name} يبلغ {val} كيلومتراً",
+                   f"تسجل المسوحات المائية أن طول نهر {name} يبلغ {val} كيلومتراً",
+                   f"يمتد نهر {name} لمسافة {val} كيلومتراً عبر الحوض الأوسط",
+                   f"تذكر الأطالس الجغرافية أن نهر {name} يمتد بطول {val} كيلومتراً",
+                   f"من المنبع إلى المصب، يقطع نهر {name} مسافة {val} كيلومتراً"],
+        }.get(lang, [])
+    if category == "elevation":
+        return {
+            "en": [f"{name} rises to an elevation of {val} meters", f"{name} rises to an elevation of {val}",
+                   f"The elevation of {name} is {val} meters", f"The elevation of {name} is {val}",
+                   f"Peak {name} rises to an elevation of {val} meters", f"The elevation of Peak {name} is {val} meters",
+                   f"The elevation of Peak {name} is {val} meters above sea level",
+                   f"Surveyors measured the summit height of Peak {name} at {val} meters",
+                   f"Standing at {val} meters, Peak {name} dominates the surrounding ridge",
+                   f"Topographic charts list Peak {name} with an elevation of {val} meters",
+                   f"Peak {name} reaches a maximum altitude of {val} meters"],
+            "id": [f"{name} memiliki ketinggian {val} meter", f"{name} memiliki ketinggian {val}",
+                   f"Ketinggian {name} adalah {val} meter", f"Puncak {name} memiliki ketinggian {val} meter",
+                   f"Ketinggian Puncak {name} adalah {val} meter di atas permukaan laut",
+                   f"Tim survei mengukur tinggi puncak Puncak {name} sebesar {val} meter",
+                   f"Berdiri setinggi {val} meter, Puncak {name} mendominasi punggungan sekitarnya",
+                   f"Peta topografi mencatat ketinggian Puncak {name} mencapai {val} meter",
+                   f"Elevasi maksimum Puncak {name} tercatat pada {val} meter"],
+            "ja": [f"{name}の標高は{val}メートルです", f"{name}の標高は{val}です", f"{name}峰の標高は{val}メートルです",
+                   f"{name}峰は海抜{val}メートルの高さに達します",
+                   f"測量記録によると、{name}峰の山頂高度は{val}メートルです",
+                   f"標高{val}メートルの{name}峰は周辺の尾根で最も高くそびえます",
+                   f"地形図では{name}峰の高さが{val}メートルと記されています",
+                   f"{name}峰の最高標高は{val}メートルと測定されています"],
+            "ko": [f"{name}의 해발 고도는 {val}미터입니다", f"{name}의 해발 고도는 {val}입니다",
+                   f"{name} 봉우리의 해발 고도는 {val}미터입니다",
+                   f"{name} 봉우리는 해발 {val}미터 높이까지 솟아 있습니다",
+                   f"측량 자료에 따르면 {name} 봉우리의 정상 높이는 {val}미터입니다",
+                   f"해발 {val}미터에 달하는 {name} 봉우리는 인근 능선을 압도합니다",
+                   f"지형도에는 {name} 봉우리의 고도가 {val}미터로 표기되어 있습니다",
+                   f"{name} 봉우리의 최고 고도는 {val}미터로 측정되었습니다"],
+            "zh": [f"{name}的海拔高度为{val}米", f"{name}的海拔高度为{val}", f"{name}的海拔高度是{val}米",
+                   f"{name}峰的海拔高度为{val}米", f"{name}峰的海拔高度是{val}米",
+                   f"{name}峰的海拔高度是{val}米，高耸于群山之上",
+                   f"测绘记录显示，{name}峰峰顶高度达到{val}米",
+                   f"海拔{val}米的{name}峰是该山脉最显著的高峰",
+                   f"地形图标注{name}峰的高度为{val}米",
+                   f"{name}峰的最高海拔经测定为{val}米"],
+            "ar": [f"يرتفع {name} إلى علو {val} متراً", f"يرتفع جبل {name} إلى علو {val} متراً",
+                   f"ارتفاع {name} هو {val} متراً", f"ارتفاع جبل {name} هو {val} متراً",
+                   f"ارتفاع جبل {name} هو {val} متراً فوق سطح البحر",
+                   f"سجّلت المسوحات الطبوغرافية علو قمة جبل {name} عند {val} متراً",
+                   f"سجلت المسوحات الطبوغرافية علو قمة جبل {name} عند {val} متراً",
+                   f"يبلغ ارتفاع جبل {name} نحو {val} متراً مهيمنًا على السلسلة المجاورة",
+                   f"تُدرج الخرائط الجغرافية جبل {name} بارتفاع قدره {val} متراً",
+                   f"تدرج الخرائط الجغرافية جبل {name} بارتفاع قدره {val} متراً",
+                   f"تصل أعلى نقطة في جبل {name} إلى {val} متراً"],
+        }.get(lang, [])
+    return []
+
+
+def _categorized_non_year_ok(
+    probe: dict[str, Any], lang: str, pred: str, *, prompt_mode: str = "instruct"
+) -> tuple[bool, bool, str]:
+    """Grade non-founding-year categorized probes: exact normalized aliases or approved positive templates."""
+    category = str(probe.get("category") or "").strip()
+    answers = [str(a) for a in ((probe.get("answers") or {}).get(lang) or []) if str(a).strip()]
+    if not answers:
+        return False, False, "miss"
+    text_clean = canonical_digits(pred).rstrip(".。!！").strip()
+    norm_clean = normalize_for_audit(text_clean)
+    ans_norm_set = {normalize_for_audit(canonical_digits(a)) for a in answers}
+
+    # Exact short-answer normalized alias match (no four-digit rule applied to non-year categories)
+    if norm_clean in ans_norm_set:
+        return True, False, "ok_short_answer"
+
+    # Reject explicit negation or disjunctive contradiction in prose
+    if _NEGATION_RE.search(text_clean) or _DISJUNCTION_RE.search(text_clean):
+        return False, False, "contradiction_or_negation"
+
+    # Approved category-specific positive templates
+    text_cf = text_clean.casefold()
+    aliases = _probe_aliases(probe, lang)
+    for name in aliases:
+        for ans in answers:
+            for tpl in _category_positive_templates(category, name, canonical_digits(ans), lang):
+                if text_cf == canonical_digits(tpl).casefold():
+                    return True, False, "ok_template"
+
+    # Completion-mode first-clause / unit / polite-copula continuations (strictly rejecting negation/multi-number)
+    if prompt_mode in ("completion", "completion_paraphrased"):
+        first_sent, first_clause = _extract_completion_first_clause(pred)
+        if first_sent and not _NEGATION_RE.search(first_sent) and not _DISJUNCTION_RE.search(first_sent):
+            sent_nums = re.findall(r"\d+", first_sent)
+            gold_nums = {
+                n for a in answers for n in re.findall(r"\d+", canonical_digits(a))
+            }
+            if category == "elevation" and len(sent_nums) == 1 and sent_nums[0] in gold_nums:
+                v = sent_nums[0]
+                if re.fullmatch(
+                    re.escape(v)
+                    + r"(?:\s*(?:meters?(?:\s+above\s+sea\s+level)?|m|"
+                    r"meter(?:\s+di\s+atas\s+permukaan\s+laut)?|"
+                    r"メートル(?:です|である|だ|と記されています|と測定されています)?|"
+                    r"미터(?:입니다|이다|로\s*표기되어\s*있습니다|로\s*측정되었습니다)?|"
+                    r"米|متراً?(?:\s+فوق\s+سطح\s+البحر)?))?",
+                    first_clause,
+                    re.IGNORECASE,
+                ):
+                    return True, False, "ok_completion_unit"
+            elif category == "river_length" and len(sent_nums) == 1 and sent_nums[0] in gold_nums:
+                v = sent_nums[0]
+                if re.fullmatch(
+                    re.escape(v)
+                    + r"(?:\s*(?:km(?:\s+long)?|kilometers?(?:\s+long)?|kilometres?(?:\s+long)?|"
+                    r"kilometer|キロメートル(?:です|である|だ|とされています|と記載されています)?|"
+                    r"km(?:です|입니다|이다)?|킬로미터(?:입니다|이다)?|公里|千米|كيلومتراً?|كم))?",
+                    first_clause,
+                    re.IGNORECASE,
+                ):
+                    return True, False, "ok_completion_unit"
+            else:
+                stripped_copula = re.sub(
+                    r"(?:です|である|だ|입니다|이다)\s*$", "", first_clause
+                ).strip()
+                if normalize_for_audit(stripped_copula) in ans_norm_set:
+                    return True, False, "ok_completion_clause"
+            for name in aliases:
+                for ans in answers:
+                    for tpl in _category_positive_templates(category, name, canonical_digits(ans), lang):
+                        if first_sent.casefold() == canonical_digits(tpl).casefold():
+                            return True, False, "ok_template"
+
+    # Check if the raw normalized answer appeared in unrecognized prose -> unresolved (adjudication required)
+    has_raw_hit = any(
+        (re.search(r"(?<![a-z0-9])" + re.escape(a) + r"(?![a-z0-9])", norm_clean)
+         if re.fullmatch(r"[a-z0-9\- ]+", a) else a in norm_clean)
+        for a in ans_norm_set if a
+    )
+    if has_raw_hit:
+        return False, True, "unresolved_prose"
+    return False, False, "miss"
+
+
+def _check_answer_in_prompt(probe: dict[str, Any], lang: str, actual_prompt: str) -> bool:
+    """Check whether the actual rendered prompt (question or completion form) leaks any accepted answer."""
     answers = (probe.get("answers") or {}).get(lang) or []
-    # Also allow canonical EN/normalized aliases if specified in probe answers[lang]
-    ans_norm = [normalize_for_audit(a) for a in answers if str(a).strip()]
+    ans_norm = [normalize_for_audit(canonical_digits(str(a))) for a in answers if str(a).strip()]
+    prompt_norm = normalize_for_audit(canonical_digits(actual_prompt))
+    for a in ans_norm:
+        if len(a) < 2:
+            continue
+        if re.fullmatch(r"[a-z0-9\- ]+", a):
+            if re.search(r"(?<![a-z0-9])" + re.escape(a) + r"(?![a-z0-9])", prompt_norm):
+                return True
+        elif a in prompt_norm:
+            return True
+    return False
 
-    # Check factual match using eval_facts + normalized multi-script lookup
-    val_ok = False
+
+def grade_prediction(
+    probe: dict[str, Any],
+    lang: str,
+    pred: str,
+    prompt_mode: str = "instruct",
+    rendered_prompt: Optional[str] = None,
+) -> dict[str, Any]:
+    """Grade one closed-book prediction with strict category rules, prompt-leak invalidation, and audit trails."""
+    raw_answer = str(pred or "")
+    actual_prompt = (
+        rendered_prompt if rendered_prompt is not None
+        else format_probe_prompt(probe, lang, prompt_mode=prompt_mode)
+    )
+    answer_in_prompt = _check_answer_in_prompt(probe, lang, actual_prompt)
+
+    if not raw_answer.strip():
+        return {
+            "correct": False, "lang_ok": False, "combined_ok": False,
+            "ambiguous": False, "unresolved": False,
+            "answer_in_prompt": answer_in_prompt, "invalid": answer_in_prompt,
+            "raw_answer": raw_answer,
+            "reviewer_reason": "prompt_leak" if answer_in_prompt else "empty",
+            "reason": "prompt_leak" if answer_in_prompt else "empty",
+        }
+
+    norm_pred = normalize_for_audit(canonical_digits(raw_answer))
+    answers = (probe.get("answers") or {}).get(lang) or []
+    ans_norm = [normalize_for_audit(canonical_digits(str(a))) for a in answers if str(a).strip()]
+
+    # Legacy value hit (used as fallback for uncategorized rows and to distinguish unresolved prose vs miss)
+    legacy_val_ok = False
     for a in ans_norm:
         if not a:
             continue
         if re.fullmatch(r"[a-z0-9\- ]+", a):
             if re.search(r"(?<![a-z0-9])" + re.escape(a) + r"(?![a-z0-9])", norm_pred):
-                val_ok = True
+                legacy_val_ok = True
                 break
         elif a in norm_pred:
-            val_ok = True
+            legacy_val_ok = True
             break
 
     # Fallback to eval_facts.value_hit if category/value_* style row is passed
-    if not val_ok and ("value_en" in probe or "value_ja" in probe):
-        vh = eval_facts.value_hit(probe, pred, lang)
+    if not legacy_val_ok and ("value_en" in probe or "value_ja" in probe):
+        vh = eval_facts.value_hit(probe, raw_answer, lang)
         if vh is True:
-            val_ok = True
+            legacy_val_ok = True
 
-    # Check whether the prompt itself leaked the answer (defensive guard for testability)
-    prompt_text = (probe.get("questions") or {}).get(lang, "")
-    prompt_norm = normalize_for_audit(prompt_text)
-    answer_in_prompt = any(
-        (re.search(r"(?<![a-z0-9])" + re.escape(a) + r"(?![a-z0-9])", prompt_norm) if re.fullmatch(r"[a-z0-9\- ]+", a) else a in prompt_norm)
-        for a in ans_norm if len(a) >= 2
-    )
+    val_ok = legacy_val_ok
+    unresolved = False
+    reviewer_reason = ""
+    category = str(probe.get("category") or "").strip()
 
-    lang_ok = check_language_compliance(pred, lang)
+    # PLAN_03 §4: strict founding_year rule AFTER every permissive fallback and BEFORE combined_ok
+    if category == "founding_year":
+        val_ok = founding_year_ok(probe, lang, raw_answer, prompt_mode=prompt_mode)
+        if not val_ok:
+            text_cd = canonical_digits(raw_answer)
+            nums = re.findall(r"\d+", text_cd)
+            if _NEGATION_RE.search(text_cd) or _DISJUNCTION_RE.search(text_cd) or len(nums) > 1:
+                reviewer_reason = "contradiction_or_negation"
+            elif legacy_val_ok:
+                unresolved = True
+                reviewer_reason = "unresolved_prose"
+            else:
+                reviewer_reason = "miss"
+    elif category:
+        val_ok, unresolved, reviewer_reason = _categorized_non_year_ok(
+            probe, lang, raw_answer, prompt_mode=prompt_mode
+        )
+    else:
+        # Uncategorized rows still reject explicit negation or contradictory disjunction
+        text_cd = canonical_digits(raw_answer)
+        if val_ok and (_NEGATION_RE.search(text_cd) or _DISJUNCTION_RE.search(text_cd)):
+            val_ok = False
+            reviewer_reason = "contradiction_or_negation"
+
+    lang_ok = check_language_compliance(raw_answer, lang)
+
+    # PLAN_03 §4: Mark prompt leaks invalid before aggregation using the actual rendered prompt
+    if answer_in_prompt:
+        return {
+            "correct": False,
+            "lang_ok": lang_ok,
+            "combined_ok": False,
+            "ambiguous": False,
+            "unresolved": False,
+            "answer_in_prompt": True,
+            "invalid": True,
+            "raw_answer": raw_answer,
+            "reviewer_reason": "prompt_leak",
+            "reason": "prompt_leak",
+        }
+
     ambiguous = bool(val_ok and lang_ok is None)
     combined_ok = bool(val_ok and (lang_ok is True))
+    if combined_ok:
+        reason = "ok"
+        reviewer_reason = reviewer_reason or "ok"
+    elif ambiguous:
+        reason = "ambiguous_bare_value"
+        reviewer_reason = "ambiguous_bare_value"
+    elif val_ok:
+        reason = "wrong_lang"
+        reviewer_reason = "wrong_lang"
+    elif unresolved:
+        reason = "unresolved_prose"
+        reviewer_reason = reviewer_reason or "needs_adjudication"
+    else:
+        reason = reviewer_reason or "miss"
+        reviewer_reason = reviewer_reason or "miss"
+
     return {
         "correct": bool(val_ok),
         "lang_ok": lang_ok,
         "combined_ok": combined_ok,
         "ambiguous": ambiguous,
-        "answer_in_prompt": answer_in_prompt,
-        "reason": "ok" if combined_ok else ("ambiguous_bare_value" if ambiguous else ("wrong_lang" if val_ok else "miss")),
+        "unresolved": bool(unresolved),
+        "answer_in_prompt": False,
+        "invalid": False,
+        "raw_answer": raw_answer,
+        "reviewer_reason": reviewer_reason,
+        "reason": reason,
     }
 
 
@@ -559,6 +1112,111 @@ def _candidate_prefix_for_lang(lang: str) -> str:
     return "" if lang in ("ja", "zh") else " "
 
 
+def validate_mc_candidates(
+    probe: dict[str, Any],
+    expected_n_candidates: Optional[int] = 10,
+) -> tuple[list[str], str]:
+    """Validate MC candidate set BEFORE scoring: one gold + unique alternatives (10 incl. gold for MC10)."""
+    fid = probe.get("fact_id", "<unknown>")
+    raw_cands = probe.get("mc_candidates")
+    if not isinstance(raw_cands, list) or len(raw_cands) < 2:
+        raise ValueError(f"malformed mc_candidates for {fid}: need list of >=2 candidates")
+    cands = [str(c).strip() for c in raw_cands]
+    if any(not c for c in cands):
+        raise ValueError(f"malformed mc_candidates for {fid}: empty candidate")
+    if len(set(cands)) != len(cands):
+        raise ValueError(f"malformed mc_candidates for {fid}: duplicate candidates")
+    if expected_n_candidates is not None and len(cands) != int(expected_n_candidates):
+        raise ValueError(
+            f"malformed mc_candidates for {fid}: expected {expected_n_candidates} unique candidates, got {len(cands)}"
+        )
+    raw_en_answers = (probe.get("answers") or {}).get("en") or []
+    true_val = str(
+        probe.get("canonical_value")
+        or (raw_en_answers[0] if raw_en_answers else "")
+    ).strip()
+    if not true_val or cands.count(true_val) != 1:
+        raise ValueError(
+            f"malformed mc_candidates for {fid}: expected exactly one gold ({true_val!r}) in candidates"
+        )
+    return cands, true_val
+
+
+def check_eval_completeness(
+    rows: list[dict[str, Any]],
+    expected_keys: Optional[set[tuple[str, str, str, str]]] = None,
+    require_mc_scores: bool = False,
+) -> dict[str, Any]:
+    """Verify exact unique `(fact_id, language, mode, variant)` coverage; detect duplicates, omissions, and bad rows."""
+    seen: dict[tuple[str, str, str, str], int] = {}
+    duplicate_keys: list[tuple[str, str, str, str]] = []
+    bad_status_keys: list[tuple[str, str, str, str]] = []
+    bad_score_keys: list[tuple[str, str, str, str]] = []
+    prompt_leak_keys: list[tuple[str, str, str, str]] = []
+
+    for r in rows:
+        fid = str(r.get("fact_id") or "")
+        lg = str(r.get("tgt_lang") or "")
+        mode = str(r.get("prompt_mode") or "instruct")
+        variant = str(r.get("variant") or r.get("prompt_version") or "v1")
+        key = (fid, lg, mode, variant)
+        seen[key] = seen.get(key, 0) + 1
+        if seen[key] == 2:
+            duplicate_keys.append(key)
+        st = r.get("status")
+        if st != "ok":
+            bad_status_keys.append(key)
+        if r.get("answer_in_prompt") or r.get("invalid"):
+            prompt_leak_keys.append(key)
+        if require_mc_scores:
+            lp = r.get("raw_suffix_logp", r.get("true_logp"))
+            nll = r.get("raw_suffix_nll", r.get("true_nll"))
+            prob = r.get("candidate_norm_prob", r.get("true_prob"))
+            if (
+                lp is None or nll is None or prob is None
+                or isinstance(lp, bool) or not isinstance(lp, (int, float)) or not math.isfinite(float(lp)) or float(lp) <= -1e9
+                or isinstance(nll, bool) or not isinstance(nll, (int, float)) or not math.isfinite(float(nll))
+                or isinstance(prob, bool) or not isinstance(prob, (int, float)) or not math.isfinite(float(prob))
+            ):
+                bad_score_keys.append(key)
+        else:
+            if st == "ok" and not str(r.get("raw_output", "")).strip():
+                bad_status_keys.append(key)
+
+    actual_keys = set(seen.keys())
+    if expected_keys is not None:
+        exp_set = set(expected_keys)
+    else:
+        # Derive expected 6-language grid per observed (fact_id, mode, variant) so omitted languages are ALWAYS caught!
+        groups = {(fid, mode, var) for (fid, _lg, mode, var) in actual_keys if fid}
+        exp_set = {(fid, lg, mode, var) for (fid, mode, var) in groups for lg in LANGS}
+
+    missing_keys = sorted(exp_set - actual_keys)
+    unexpected_keys = sorted(actual_keys - exp_set) if expected_keys is not None else []
+    complete = (
+        len(exp_set) > 0
+        and len(duplicate_keys) == 0
+        and len(missing_keys) == 0
+        and len(unexpected_keys) == 0
+        and len(bad_status_keys) == 0
+        and len(bad_score_keys) == 0
+    )
+    return {
+        "complete": complete,
+        "expected_count": len(exp_set),
+        "actual_row_count": len(rows),
+        "actual_unique_count": len(actual_keys),
+        "duplicate_count": len(duplicate_keys),
+        "missing_count": len(missing_keys),
+        "unexpected_count": len(unexpected_keys),
+        "bad_status_count": len(bad_status_keys),
+        "bad_score_count": len(bad_score_keys),
+        "prompt_leak_count": len(prompt_leak_keys),
+        "duplicate_keys_sample": [list(k) for k in duplicate_keys[:10]],
+        "missing_keys_sample": [list(k) for k in missing_keys[:10]],
+    }
+
+
 def run_mc_scoring(
     probes: list[dict[str, Any]],
     out_scores: Path,
@@ -568,27 +1226,38 @@ def run_mc_scoring(
     config_path: str = "config_proxy_160m.json",
     vocab_dir: str = "vocab_10",
     prompt_mode: str = "completion",
+    prompt_version: str = "v1",
     timeout: int = 120,
     workers: int = 4,
     infer_ctx: int = 256,
+    expected_n_candidates: Optional[int] = 10,
 ) -> list[dict[str, Any]]:
-    """Compute smooth continuous log-prob, 10-way MC accuracy, rank & MRR (Schaeffer et al. 2023; Qi et al. 2023)."""
+    """Compute smooth continuous log-prob, MC accuracy, rank & MRR with strict numeric & completeness contracts."""
     out_scores.parent.mkdir(parents=True, exist_ok=True)
-    # Build items for probes that have mc_candidates
+    eval_cache_key = compute_eval_cache_key(
+        checkpoint=checkpoint,
+        probes=probes,
+        vocab_dir=vocab_dir,
+        config_path=config_path,
+        prompt_mode=prompt_mode,
+        prompt_version=prompt_version,
+        max_tokens=0,
+        decoding={"mode": "teacher_forced_mc"},
+        infer_bin=infer_bin,
+    )
+
+    # Validate EVERY probe's candidate set BEFORE scoring (never silently skip malformed rows!)
     items: list[tuple[int, str, list[str]]] = []
     meta_list: list[tuple[dict[str, Any], str, str, list[str], str]] = []
     idx = 0
     for probe in probes:
-        cands = probe.get("mc_candidates") or []
-        true_val = str(probe.get("canonical_value") or ((probe.get("answers") or {}).get("en") or [""])[0].split()[0])
-        if len(cands) < 2 or true_val not in cands:
-            continue
+        cands, true_val = validate_mc_candidates(probe, expected_n_candidates=expected_n_candidates)
         for lg in LANGS:
             prompt = format_probe_prompt(probe, lg, prompt_mode=prompt_mode)
             pref = _candidate_prefix_for_lang(lg)
             cand_strs = [pref + str(c) for c in cands]
             items.append((idx, prompt, cand_strs))
-            meta_list.append((probe, lg, prompt, [str(c) for c in cands], true_val))
+            meta_list.append((probe, lg, prompt, cands, true_val))
             idx += 1
 
     batch_res: dict[int, tuple[list[float], float, str]] = {}
@@ -607,26 +1276,46 @@ def run_mc_scoring(
     rows: list[dict[str, Any]] = []
     for i, (probe, lg, prompt, cands, true_val) in enumerate(meta_list):
         if score_fn is not None:
-            lps, lat, st = score_fn(prompt, cands, lg, probe)
+            pref = _candidate_prefix_for_lang(lg)
+            cand_strs = [pref + str(c) for c in cands]
+            lps, lat, st = score_fn(prompt, cand_strs, lg, probe)
         else:
             lps, lat, st = batch_res.get(i, ([], 0.0, "error"))
         true_idx = cands.index(true_val)
-        if st == "ok" and len(lps) == len(cands) and all(math.isfinite(x) for x in lps):
-            true_lp = lps[true_idx]
-            mx = max(lps)
-            exps = [math.exp(x - mx) for x in lps]
+        prompt_leak = _check_answer_in_prompt(probe, lg, prompt)
+        scores_valid = (
+            not prompt_leak
+            and st == "ok"
+            and isinstance(lps, (list, tuple))
+            and len(lps) == len(cands)
+            and all(isinstance(x, (int, float)) and not isinstance(x, bool) and math.isfinite(x) and x > -1e9 for x in lps)
+        )
+        if scores_valid:
+            true_lp = float(lps[true_idx])
+            mx = max(float(x) for x in lps)
+            exps = [math.exp(float(x) - mx) for x in lps]
             z = sum(exps) or 1.0
             probs = [e / z for e in exps]
             true_prob = probs[true_idx]
-            best_idx = max(range(len(lps)), key=lambda j: lps[j])
-            mc_correct = (best_idx == true_idx)
-            rank = 1 + sum(1 for x in lps if x > true_lp)
+            strictly_greater = sum(1 for x in lps if float(x) > true_lp)
+            tied_others = sum(1 for j, x in enumerate(lps) if j != true_idx and float(x) == true_lp)
+            mc_correct = (strictly_greater == 0 and tied_others == 0)
+            rank = 1 + strictly_greater + tied_others
             mrr = 1.0 / rank
             nll = -true_lp
+            eff_status = "ok"
         else:
-            true_lp, true_prob, mc_correct, rank, mrr, nll = float("nan"), 0.0, False, len(cands), 0.0, float("nan")
+            true_lp = None
+            true_prob = None
+            mc_correct = False
+            rank = None
+            mrr = None
+            nll = None
+            eff_status = "prompt_leak" if prompt_leak else ("invalid_score" if st == "ok" else str(st or "error"))
         rows.append({
             "schema_version": SCHEMA_VERSION,
+            "grader_version": GRADER_VERSION,
+            "eval_cache_key": eval_cache_key,
             "fact_id": probe["fact_id"],
             "group_id": probe.get("group_id", probe["fact_id"]),
             "domain": probe.get("domain", "general"),
@@ -634,20 +1323,27 @@ def run_mc_scoring(
             "split": probe.get("split", "dev"),
             "src_lang": probe.get("src_lang"),
             "tgt_lang": lg,
+            "prompt_mode": prompt_mode,
+            "variant": prompt_version,
             "n_candidates": len(cands),
             "true_val": true_val,
-            "true_logp": round(true_lp, 6) if math.isfinite(true_lp) else None,
-            "true_nll": round(nll, 6) if math.isfinite(nll) else None,
-            "true_prob": round(true_prob, 6),
+            "answer_in_prompt": bool(prompt_leak),
+            "invalid": bool(prompt_leak),
+            "raw_suffix_logp": round(true_lp, 6) if true_lp is not None else None,
+            "raw_suffix_nll": round(nll, 6) if nll is not None else None,
+            "candidate_norm_prob": round(true_prob, 6) if true_prob is not None else None,
+            "true_logp": round(true_lp, 6) if true_lp is not None else None,
+            "true_nll": round(nll, 6) if nll is not None else None,
+            "true_prob": round(true_prob, 6) if true_prob is not None else None,
             "mc_correct": bool(mc_correct),
-            "rank": int(rank),
-            "mrr": round(mrr, 6),
+            "rank": int(rank) if rank is not None else None,
+            "mrr": round(mrr, 6) if mrr is not None else None,
             "latency_s": lat,
-            "status": st,
+            "status": eff_status,
         })
 
     tmp = out_scores.with_suffix(".jsonl.tmp")
-    with tmp.open("w", encoding="utf-8") as fh:
+    with tmp.open("w", encoding="utf-8", newline="\n") as fh:
         for r in rows:
             fh.write(json.dumps(r, ensure_ascii=False, sort_keys=True) + "\n")
     tmp.replace(out_scores)
@@ -659,18 +1355,56 @@ def summarize_mc_scores(
     baseline_rows: Optional[list[dict[str, Any]]] = None,
     n_boot: int = 500,
     seed: int = 42,
+    expected_probes: Optional[list[dict[str, Any]]] = None,
+    prompt_mode: str = "completion",
+    variant: str = "v1",
 ) -> dict[str, Any]:
-    """Summarize smooth MC10 accuracy, NLL, prob, MRR overall, per-track, and paired vs baseline."""
+    """Summarize MC accuracy, raw suffix NLL, candidate-normalized prob, MRR, and strict completeness."""
+    expected_keys = None
+    if expected_probes is not None:
+        expected_keys = {
+            (str(p["fact_id"]), lg, prompt_mode, variant)
+            for p in expected_probes
+            for lg in LANGS
+        }
+    completeness = check_eval_completeness(score_rows, expected_keys=expected_keys, require_mc_scores=True)
+
+    def _valid_mc(r: dict[str, Any]) -> bool:
+        lp = r.get("raw_suffix_logp", r.get("true_logp"))
+        nll = r.get("raw_suffix_nll", r.get("true_nll"))
+        prob = r.get("candidate_norm_prob", r.get("true_prob"))
+        return (
+            r.get("status") == "ok"
+            and not isinstance(lp, bool) and isinstance(lp, (int, float)) and math.isfinite(float(lp)) and float(lp) > -1e9
+            and not isinstance(nll, bool) and isinstance(nll, (int, float)) and math.isfinite(float(nll))
+            and not isinstance(prob, bool) and isinstance(prob, (int, float)) and math.isfinite(float(prob))
+        )
+
     def _agg(subset: list[dict[str, Any]]) -> dict[str, Any]:
-        ok = [r for r in subset if r.get("status") == "ok" and r.get("true_nll") is not None]
-        if not ok:
-            return {"n": 0, "mc_acc": None, "mean_nll": None, "mean_prob": None, "mean_mrr": None}
+        total = len(subset)
+        ok = [r for r in subset if _valid_mc(r)]
+        if total == 0:
+            return {
+                "n": 0, "n_ok": 0, "n_bad": 0, "complete": True,
+                "mc_acc": None, "raw_suffix_mean_nll": None, "candidate_norm_mean_prob": None,
+                "mean_nll": None, "mean_prob": None, "mean_mrr": None,
+            }
+        # Never shrink denominator on failed/sentinel rows: compute accuracy over full `total`
+        mc_acc = round(sum(1 for r in ok if r["mc_correct"]) / total, 4)
+        mean_nll = round(sum(float(r.get("raw_suffix_nll", r["true_nll"])) for r in ok) / len(ok), 4) if ok else None
+        mean_prob = round(sum(float(r.get("candidate_norm_prob", r["true_prob"])) for r in ok) / len(ok), 4) if ok else None
+        mean_mrr = round(sum(float(r["mrr"]) for r in ok if r.get("mrr") is not None) / total, 4) if ok else None
         return {
-            "n": len(ok),
-            "mc_acc": round(sum(1 for r in ok if r["mc_correct"]) / len(ok), 4),
-            "mean_nll": round(sum(float(r["true_nll"]) for r in ok) / len(ok), 4),
-            "mean_prob": round(sum(float(r["true_prob"]) for r in ok) / len(ok), 4),
-            "mean_mrr": round(sum(float(r["mrr"]) for r in ok) / len(ok), 4),
+            "n": total,
+            "n_ok": len(ok),
+            "n_bad": total - len(ok),
+            "complete": (len(ok) == total),
+            "mc_acc": mc_acc,
+            "raw_suffix_mean_nll": mean_nll,
+            "candidate_norm_mean_prob": mean_prob,
+            "mean_nll": mean_nll,
+            "mean_prob": mean_prob,
+            "mean_mrr": mean_mrr,
         }
 
     src_rows = [r for r in score_rows if r.get("src_lang") and r["tgt_lang"] == r["src_lang"]]
@@ -679,7 +1413,7 @@ def summarize_mc_scores(
     unseen_rows = [r for r in score_rows if not r.get("src_lang")]
 
     # Conditional MC10 transfer (on facts known in src_lang under MC10)
-    known_fids = {r["fact_id"] for r in src_rows if r.get("mc_correct")}
+    known_fids = {r["fact_id"] for r in src_rows if _valid_mc(r) and r.get("mc_correct")}
     cond_tgt = [r for r in tgt_rows if r["fact_id"] in known_fids]
 
     by_track: dict[str, Any] = {}
@@ -687,7 +1421,7 @@ def summarize_mc_scores(
         t_all = [r for r in score_rows if str(r.get("track", "default")) == tr]
         t_src = [r for r in t_all if r.get("src_lang") and r["tgt_lang"] == r["src_lang"]]
         t_tgt = [r for r in t_all if r.get("src_lang") and r["tgt_lang"] != r["src_lang"]]
-        t_known = {r["fact_id"] for r in t_src if r.get("mc_correct")}
+        t_known = {r["fact_id"] for r in t_src if _valid_mc(r) and r.get("mc_correct")}
         t_cond = [r for r in t_tgt if r["fact_id"] in t_known]
         by_track[tr] = {"src": _agg(t_src), "tgt_all": _agg(t_tgt), "tgt_cond_on_src_known": _agg(t_cond)}
 
@@ -695,7 +1429,7 @@ def summarize_mc_scores(
     for sl in LANGS:
         ls_src = [r for r in src_rows if r.get("src_lang") == sl]
         ls_tgt = [r for r in tgt_rows if r.get("src_lang") == sl]
-        ls_known = {r["fact_id"] for r in ls_src if r.get("mc_correct")}
+        ls_known = {r["fact_id"] for r in ls_src if _valid_mc(r) and r.get("mc_correct")}
         ls_cond = [r for r in ls_tgt if r["fact_id"] in ls_known]
         by_src_lang[sl] = {"src": _agg(ls_src), "tgt_all": _agg(ls_tgt), "tgt_cond_on_src_known": _agg(ls_cond)}
 
@@ -709,18 +1443,24 @@ def summarize_mc_scores(
         if not pair_list:
             return None
         d_mc = [((1.0 if c["mc_correct"] else 0.0) - (1.0 if b["mc_correct"] else 0.0)) for b, c in pair_list]
-        d_nll = [(float(c["true_nll"]) - float(b["true_nll"])) for b, c in pair_list]  # negative = better!
-        d_prob = [(float(c["true_prob"]) - float(b["true_prob"])) for b, c in pair_list]
-        by_fid: dict[str, list[tuple[float, float, float]]] = defaultdict(list)
+        d_nll = [
+            (float(c.get("raw_suffix_nll", c["true_nll"])) - float(b.get("raw_suffix_nll", b["true_nll"])))
+            for b, c in pair_list
+        ]
+        d_prob = [
+            (float(c.get("candidate_norm_prob", c["true_prob"])) - float(b.get("candidate_norm_prob", b["true_prob"])))
+            for b, c in pair_list
+        ]
+        by_gid: dict[str, list[tuple[float, float, float]]] = defaultdict(list)
         for (b, c), dm, dn, dp in zip(pair_list, d_mc, d_nll, d_prob):
-            by_fid[c["fact_id"]].append((dm, dn, dp))
-        fkeys = sorted(by_fid.keys())
+            by_gid[str(c.get("group_id") or c["fact_id"])].append((dm, dn, dp))
+        gkeys = sorted(by_gid.keys())
         rng = random.Random(seed)
         b_dm, b_dn = [], []
         for _ in range(n_boot):
             sm = sn = cnt = 0.0
-            for _ in range(len(fkeys)):
-                for dm, dn, _ in by_fid[rng.choice(fkeys)]:
+            for _ in range(len(gkeys)):
+                for dm, dn, _ in by_gid[rng.choice(gkeys)]:
                     sm += dm; sn += dn; cnt += 1.0
             if cnt > 0:
                 b_dm.append(sm / cnt)
@@ -729,18 +1469,36 @@ def summarize_mc_scores(
         lo, hi = int(0.025 * (len(b_dm) - 1)), int(0.975 * (len(b_dm) - 1))
         return {
             "paired_tgt_queries": len(pair_list),
+            "paired_groups": len(gkeys),
             "delta_mc_acc": round(sum(d_mc) / len(d_mc), 4),
             "delta_mc_acc_ci95": [round(b_dm[lo], 4), round(b_dm[hi], 4)] if b_dm else None,
+            "delta_raw_suffix_nll": round(sum(d_nll) / len(d_nll), 4),
             "delta_target_nll": round(sum(d_nll) / len(d_nll), 4),
             "delta_target_nll_ci95": [round(b_dn[lo], 4), round(b_dn[hi], 4)] if b_dn else None,
+            "delta_candidate_norm_prob": round(sum(d_prob) / len(d_prob), 4),
             "delta_true_prob": round(sum(d_prob) / len(d_prob), 4),
         }
 
     paired = None
     paired_by_track: dict[str, Any] = {}
+    baseline_completeness = None
     if baseline_rows is not None:
-        bmap = {(r["fact_id"], r["tgt_lang"]): r for r in baseline_rows if r.get("status") == "ok" and r.get("true_nll") is not None}
-        cmap = {(r["fact_id"], r["tgt_lang"]): r for r in score_rows if r.get("status") == "ok" and r.get("true_nll") is not None}
+        base_expected = expected_keys
+        if base_expected is None:
+            base_expected = {
+                (
+                    str(r["fact_id"]),
+                    str(r["tgt_lang"]),
+                    str(r.get("prompt_mode", prompt_mode)),
+                    str(r.get("variant", variant)),
+                )
+                for r in score_rows
+            }
+        baseline_completeness = check_eval_completeness(
+            baseline_rows, expected_keys=base_expected, require_mc_scores=True
+        )
+        bmap = {(r["fact_id"], r["tgt_lang"]): r for r in baseline_rows if _valid_mc(r)}
+        cmap = {(r["fact_id"], r["tgt_lang"]): r for r in score_rows if _valid_mc(r)}
         common_tgt = [
             (bmap[k], cmap[k])
             for k in sorted(set(bmap) & set(cmap))
@@ -751,7 +1509,14 @@ def summarize_mc_scores(
             sub_pairs = [(b, c) for b, c in common_tgt if str(c.get("track", "default")) == tr]
             paired_by_track[tr] = _paired_stats(sub_pairs)
 
+    overall_complete = completeness["complete"] and (
+        baseline_completeness is None or baseline_completeness["complete"]
+    )
     return {
+        "status": "ok" if overall_complete else "incomplete",
+        "complete": overall_complete,
+        "completeness": completeness,
+        "baseline_completeness": baseline_completeness,
         "src": _agg(src_rows),
         "tgt_all_30": _agg(tgt_rows),
         "tgt_non_en_20": _agg(non_en_tgt),
@@ -786,7 +1551,7 @@ def run_probe(
     """Run closed-book single-shot queries (6 per fact), preserving timeouts and supporting safe content-keyed resume."""
     out_predictions.parent.mkdir(parents=True, exist_ok=True)
 
-    # BUG-03: Cache key binds checkpoint content hash + probes + tokenizer + config + prompt + decoding
+    # BUG-03 / PLAN_03: Cache key binds grader version + checkpoint + probes + tokenizer + config + infer_bin + prompt + decoding
     eval_cache_key = compute_eval_cache_key(
         checkpoint=checkpoint,
         probes=probes,
@@ -796,6 +1561,7 @@ def run_probe(
         prompt_version=prompt_version,
         max_tokens=max_tokens,
         checkpoint_hash_override=checkpoint_hash_override,
+        infer_bin=infer_bin,
     )
 
     # Load existing successful rows ONLY when eval_cache_key matches AND output is valid non-empty (BUG-03/24!)
@@ -806,7 +1572,7 @@ def run_probe(
             if not ln:
                 continue
             row = json.loads(ln)
-            if row.get("eval_cache_key") != eval_cache_key:
+            if row.get("eval_cache_key") != eval_cache_key or row.get("grader_version") != GRADER_VERSION:
                 continue
             key = (row["fact_id"], row["tgt_lang"])
             if row.get("status") == "ok" and str(row.get("raw_output", "")).strip():
@@ -878,15 +1644,19 @@ def run_probe(
                 status = "empty_output"
 
             if status == "ok":
-                graded = grade_prediction(probe, lg, raw_out)
+                graded = grade_prediction(probe, lg, raw_out, prompt_mode=prompt_mode, rendered_prompt=prompt)
             else:
                 graded = {
                     "correct": False, "lang_ok": False, "combined_ok": False,
-                    "ambiguous": False, "answer_in_prompt": False, "reason": status,
+                    "ambiguous": False, "unresolved": False,
+                    "answer_in_prompt": _check_answer_in_prompt(probe, lg, prompt),
+                    "invalid": False, "raw_answer": raw_out,
+                    "reviewer_reason": status, "reason": status,
                 }
 
             rec = {
                 "schema_version": SCHEMA_VERSION,
+                "grader_version": GRADER_VERSION,
                 "eval_cache_key": eval_cache_key,
                 "fact_id": fid,
                 "group_id": probe.get("group_id", fid),
@@ -897,6 +1667,7 @@ def run_probe(
                 "tgt_lang": lg,
                 "prompt_mode": prompt_mode,
                 "prompt_version": prompt_version,
+                "variant": prompt_version,
                 "checkpoint": checkpoint,
                 "raw_output": raw_out,
                 "latency_s": latency,
@@ -907,7 +1678,7 @@ def run_probe(
 
     # Atomically rewrite deduplicated predictions.jsonl preserving every row including failures
     tmp = out_predictions.with_suffix(".jsonl.tmp")
-    with tmp.open("w", encoding="utf-8") as fh:
+    with tmp.open("w", encoding="utf-8", newline="\n") as fh:
         for r in final_rows:
             fh.write(json.dumps(r, ensure_ascii=False, sort_keys=True) + "\n")
     tmp.replace(out_predictions)
@@ -931,18 +1702,21 @@ def collapse_predictions_to_fact_rows(predictions: list[dict[str, Any]]) -> list
                 "lang_ok": {lg: None for lg in LANGS},
                 "combined_ok": {lg: False for lg in LANGS},
                 "status": {lg: "missing" for lg in LANGS},
+                "invalid": {lg: False for lg in LANGS},
             }
         lg = p["tgt_lang"]
         if lg in LANGS:
-            by_fact[fid]["correct"][lg] = bool(p.get("correct", False))
+            is_invalid = bool(p.get("invalid", False) or p.get("answer_in_prompt", False))
+            by_fact[fid]["invalid"][lg] = is_invalid
+            by_fact[fid]["correct"][lg] = False if is_invalid else bool(p.get("correct", False))
             by_fact[fid]["lang_ok"][lg] = p.get("lang_ok")
-            by_fact[fid]["combined_ok"][lg] = bool(p.get("combined_ok", False))
-            by_fact[fid]["status"][lg] = p.get("status", "ok")
+            by_fact[fid]["combined_ok"][lg] = False if is_invalid else bool(p.get("combined_ok", False))
+            by_fact[fid]["status"][lg] = "prompt_leak" if is_invalid else p.get("status", "ok")
     return [by_fact[k] for k in sorted(by_fact.keys())]
 
 
 def transfer_matrix(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Exact 30-direction conditional transfer matrix (P1.07 / CROSS_LINGUAL.md §2.2).
+    """Exact 30-direction conditional + unconditional transfer matrix (P1.07 / PLAN_03 §4).
 
     `rows`: one dict per fact with `src_lang`, `correct[lang]` (and optional `combined_ok[lang]`, `status[lang]`).
     Returns exactly 30 rows in canonical `permutations(LANGS, 2)` order.
@@ -961,6 +1735,7 @@ def transfer_matrix(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
             1 for r in group
             if (r.get("status") or {}).get(a, "ok") != "ok" or (r.get("status") or {}).get(b, "ok") != "ok"
         )
+        uncond_acc_tgt = (acc_tgt_hits / len(group)) if group else None
         out.append({
             "src": a,
             "tgt": b,
@@ -969,7 +1744,9 @@ def transfer_matrix(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
             "hits": hits,
             "transfer": (hits / len(known)) if known else None,
             "acc_src": (len(known) / len(group)) if group else None,
-            "acc_tgt": (acc_tgt_hits / len(group)) if group else None,
+            "acc_tgt": uncond_acc_tgt,
+            "unconditional_acc_tgt": uncond_acc_tgt,
+            "unconditional_hits": acc_tgt_hits,
             "combined_hits": comb_hits,
             "combined_transfer": (comb_hits / len(known)) if known else None,
             "combined_acc_tgt": (comb_tgt_hits / len(group)) if group else None,
@@ -987,14 +1764,21 @@ def summarize_matrix(mat: list[dict[str, Any]]) -> dict[str, Any]:
     macro_comb_30 = (sum(r["combined_transfer"] for r in valid_30) / len(valid_30)) if valid_30 else None
     src_accs = [r["acc_src"] for r in mat if r["acc_src"] is not None]
     macro_src = (sum(src_accs) / len(src_accs)) if src_accs else None
+    uncond_tgts = [r["acc_tgt"] for r in mat if r["acc_tgt"] is not None]
+    macro_uncond_tgt = (sum(uncond_tgts) / len(uncond_tgts)) if uncond_tgts else None
+    uncond_comb_tgts = [r["combined_acc_tgt"] for r in mat if r["combined_acc_tgt"] is not None]
+    macro_uncond_comb_tgt = (sum(uncond_comb_tgts) / len(uncond_comb_tgts)) if uncond_comb_tgts else None
     weakest = min(valid_30, key=lambda r: (r["transfer"], f"{r['src']}->{r['tgt']}")) if valid_30 else None
     return {
         "valid_directions_of_30": len(valid_30),
+        "undefined_directions_of_30": 30 - len(valid_30),
         "valid_non_en_of_20": len(non_en),
         "macro_transfer_30": macro_30,
         "macro_transfer_non_en_20": macro_non_en,
         "macro_combined_transfer_30": macro_comb_30,
         "macro_acc_src": macro_src,
+        "macro_unconditional_acc_tgt_30": macro_uncond_tgt,
+        "macro_unconditional_combined_acc_tgt_30": macro_uncond_comb_tgt,
         "weakest_direction": (
             {"dir": f"{weakest['src']}->{weakest['tgt']}", "transfer": weakest["transfer"], "known": weakest["known"]}
             if weakest else None
@@ -1009,13 +1793,13 @@ def bootstrap_by_group(
 ) -> dict[str, Any]:
     """Cluster bootstrap by group_id/fact_id returning 95% confidence intervals."""
     if not rows:
-        return {"n_boot": 0, "macro_transfer_30_ci95": None, "macro_non_en_ci95": None}
+        return {"n_boot": 0, "macro_transfer_30_ci95": None, "macro_non_en_ci95": None, "macro_combined_ci95": None}
     groups: dict[str, list[dict[str, Any]]] = defaultdict(list)
     for r in rows:
         groups[str(r.get("group_id") or r["fact_id"])].append(r)
     gkeys = sorted(groups.keys())
     rng = random.Random(seed)
-    vals_30, vals_non_en, vals_comb = [], [], []
+    vals_30, vals_non_en, vals_comb, vals_uncond = [], [], [], []
     for _ in range(n_boot):
         sample = []
         for _ in range(len(gkeys)):
@@ -1027,6 +1811,8 @@ def bootstrap_by_group(
             vals_non_en.append(s["macro_transfer_non_en_20"])
         if s["macro_combined_transfer_30"] is not None:
             vals_comb.append(s["macro_combined_transfer_30"])
+        if s["macro_unconditional_acc_tgt_30"] is not None:
+            vals_uncond.append(s["macro_unconditional_acc_tgt_30"])
 
     def _ci(arr: list[float]):
         if not arr:
@@ -1038,21 +1824,29 @@ def bootstrap_by_group(
 
     return {
         "n_boot": n_boot,
+        "n_groups": len(gkeys),
         "macro_transfer_30_ci95": _ci(vals_30),
         "macro_non_en_ci95": _ci(vals_non_en),
         "macro_combined_ci95": _ci(vals_comb),
+        "macro_unconditional_acc_tgt_30_ci95": _ci(vals_uncond),
     }
 
 
 def compare_on_shared_known(
     rows_a: list[dict[str, Any]],
     rows_b: list[dict[str, Any]],
+    n_boot: int = 500,
+    seed: int = 42,
 ) -> dict[str, Any]:
-    """Compare two models strictly on facts BOTH models know in src_lang (prevents denominator drift)."""
+    """Compare two models on shared-known intersection AND all common exposed facts with entity-cluster bootstrap."""
     map_a = {r["fact_id"]: r for r in rows_a}
     map_b = {r["fact_id"]: r for r in rows_b}
+    common_ids = sorted(set(map_a) & set(map_b))
+    common_a = [map_a[fid] for fid in common_ids]
+    common_b = [map_b[fid] for fid in common_ids]
+
     shared_a, shared_b = [], []
-    for fid in sorted(set(map_a) & set(map_b)):
+    for fid in common_ids:
         ra, rb = map_a[fid], map_b[fid]
         src = ra.get("src_lang")
         if src and ra["correct"].get(src) and rb["correct"].get(src):
@@ -1060,16 +1854,63 @@ def compare_on_shared_known(
             shared_b.append(rb)
     sa = summarize_matrix(transfer_matrix(shared_a))
     sb = summarize_matrix(transfer_matrix(shared_b))
-    delta = (
-        (sb["macro_transfer_30"] - sa["macro_transfer_30"])
-        if (sa["macro_transfer_30"] is not None and sb["macro_transfer_30"] is not None)
-        else None
-    )
+    all_a = summarize_matrix(transfer_matrix(common_a))
+    all_b = summarize_matrix(transfer_matrix(common_b))
+
+    def _diff(x: Optional[float], y: Optional[float]) -> Optional[float]:
+        return (y - x) if (x is not None and y is not None) else None
+
+    # Entity/group-clustered paired bootstrap across shared-known entities and across all common exposed entities
+    def _paired_boot_ci(
+        pairs_a: list[dict[str, Any]],
+        pairs_b: list[dict[str, Any]],
+        metric_key: str,
+    ) -> Optional[list[float]]:
+        if not pairs_a or n_boot <= 0:
+            return None
+        by_g: dict[str, list[tuple[dict[str, Any], dict[str, Any]]]] = defaultdict(list)
+        for ra, rb in zip(pairs_a, pairs_b):
+            by_g[str(ra.get("group_id") or ra["fact_id"])].append((ra, rb))
+        gkeys = sorted(by_g.keys())
+        rng = random.Random(seed)
+        diffs: list[float] = []
+        for _ in range(n_boot):
+            samp_a: list[dict[str, Any]] = []
+            samp_b: list[dict[str, Any]] = []
+            for _ in range(len(gkeys)):
+                for ra, rb in by_g[rng.choice(gkeys)]:
+                    samp_a.append(ra)
+                    samp_b.append(rb)
+            va = summarize_matrix(transfer_matrix(samp_a)).get(metric_key)
+            vb = summarize_matrix(transfer_matrix(samp_b)).get(metric_key)
+            if va is not None and vb is not None:
+                diffs.append(vb - va)
+        if not diffs:
+            return None
+        diffs.sort()
+        lo = diffs[int(0.025 * (len(diffs) - 1))]
+        hi = diffs[int(0.975 * (len(diffs) - 1))]
+        return [round(lo, 4), round(hi, 4)]
+
+    shared_groups = len({str(r.get("group_id") or r["fact_id"]) for r in shared_a})
+    common_groups = len({str(r.get("group_id") or r["fact_id"]) for r in common_a})
+
     return {
         "shared_known_facts": len(shared_a),
+        "shared_known_groups": shared_groups,
+        "common_exposed_facts": len(common_a),
+        "common_exposed_groups": common_groups,
         "baseline": sa,
         "candidate": sb,
-        "delta_macro_transfer_30": delta,
+        "all_exposed_baseline": all_a,
+        "all_exposed_candidate": all_b,
+        "delta_macro_transfer_30": _diff(sa["macro_transfer_30"], sb["macro_transfer_30"]),
+        "delta_macro_combined_transfer_30": _diff(sa["macro_combined_transfer_30"], sb["macro_combined_transfer_30"]),
+        "delta_unconditional_acc_tgt_30": _diff(all_a["macro_unconditional_acc_tgt_30"], all_b["macro_unconditional_acc_tgt_30"]),
+        "delta_acc_src": _diff(all_a["macro_acc_src"], all_b["macro_acc_src"]),
+        "delta_macro_transfer_30_ci95": _paired_boot_ci(shared_a, shared_b, "macro_transfer_30"),
+        "delta_macro_combined_transfer_30_ci95": _paired_boot_ci(shared_a, shared_b, "macro_combined_transfer_30"),
+        "delta_unconditional_acc_tgt_30_ci95": _paired_boot_ci(common_a, common_b, "macro_unconditional_acc_tgt_30"),
     }
 
 
@@ -1084,12 +1925,15 @@ def classify_eval_gate(
     min_valid_directions: int = 30,
     min_acc_src: float = 0.25,
     min_combined_transfer: float = 0.05,
+    expected_probe_keys: Optional[set[tuple[str, str, str, str]]] = None,
+    expected_unseen_keys: Optional[set[tuple[str, str, str, str]]] = None,
+    mc_summary: Optional[dict[str, Any]] = None,
 ) -> tuple[str, int, dict[str, Any]]:
-    """BUG-02 / BUG-20 / BUG-24: Separate technical completion from promotion eligibility.
+    """BUG-02 / BUG-20 / BUG-24 / PLAN_03 §4: Separate technical completion from promotion eligibility.
 
     Returns `(gate_status, exit_code, health)`:
-      - `incomplete`       (2): technical failure (error, timeout, empty_output, or 0 queries)
-      - `failed`           (1): negative control (unseen) leaked above threshold
+      - `incomplete`       (2): technical failure (error, timeout, empty_output, omissions/duplicates, bad MC scores, or 0 queries)
+      - `failed`           (1): negative control (unseen) leaked above threshold OR prompt leak detected
       - `inconclusive`     (3): technically complete, but coverage/denominators below threshold
       - `failed_threshold` (4): technically complete & sufficient coverage, but acc_src or combined_transfer below threshold
       - `passed`           (0): technically complete AND all coverage/quality thresholds passed
@@ -1103,6 +1947,33 @@ def classify_eval_gate(
         if p.get("status") == "empty_output" or (p.get("status") == "ok" and not str(p.get("raw_output", "")).strip())
     )
     ok_q = sum(1 for p in all_preds if p.get("status") == "ok" and str(p.get("raw_output", "")).strip())
+    leak_q = sum(1 for p in all_preds if p.get("answer_in_prompt") or p.get("invalid"))
+
+    # Completeness check on unique (fact_id, language, mode, variant) keys
+    probe_comp = check_eval_completeness(predictions, expected_keys=expected_probe_keys, require_mc_scores=False) if predictions else {
+        "complete": False, "expected_count": len(expected_probe_keys or ()),
+        "actual_row_count": 0, "actual_unique_count": 0,
+        "duplicate_count": 0, "missing_count": len(expected_probe_keys or ()),
+        "unexpected_count": 0, "bad_status_count": 0, "bad_score_count": 0, "prompt_leak_count": 0,
+    }
+    unseen_comp = (
+        check_eval_completeness(unseen_preds, expected_keys=expected_unseen_keys, require_mc_scores=False)
+        if unseen_preds is not None else None
+    )
+    mc_comp = (mc_summary.get("completeness") or {}) if mc_summary is not None else {}
+    mc_complete = True if mc_summary is None else bool(mc_summary.get("complete", False))
+    mc_leaks = 0 if mc_summary is None else int(mc_comp.get("prompt_leak_count", 0))
+    # Distinguish pure prompt-leak MC failures from technical MC failures (omissions, duplicates, sentinels, errors)
+    mc_technical_ok = mc_complete or (
+        mc_leaks > 0
+        and int(mc_comp.get("expected_count", 0)) > 0
+        and int(mc_comp.get("duplicate_count", 0)) == 0
+        and int(mc_comp.get("missing_count", 0)) == 0
+        and int(mc_comp.get("unexpected_count", 0)) == 0
+        and int(mc_comp.get("bad_status_count", 0)) == mc_leaks
+        and int(mc_comp.get("bad_score_count", 0)) == mc_leaks
+    )
+    leak_q += mc_leaks
 
     known_by_src = {}
     if fact_rows is not None:
@@ -1112,7 +1983,12 @@ def classify_eval_gate(
         }
     min_known_actual = min(known_by_src.values()) if known_by_src else 0
 
-    technical_ok = (total_q > 0 and err_q == 0 and to_q == 0 and empty_q == 0)
+    keys_complete = (
+        probe_comp["complete"]
+        and (unseen_comp is None or unseen_comp["complete"])
+        and mc_technical_ok
+    )
+    technical_ok = (total_q > 0 and err_q == 0 and to_q == 0 and empty_q == 0 and keys_complete)
     health = {
         "technical_ok": technical_ok,
         "total_queries": total_q,
@@ -1120,6 +1996,12 @@ def classify_eval_gate(
         "error_queries": err_q,
         "timeout_queries": to_q,
         "empty_output_queries": empty_q,
+        "prompt_leak_queries": leak_q,
+        "completeness": {
+            "probes": probe_comp,
+            "unseen": unseen_comp,
+            "mc_complete": mc_complete,
+        },
         "known_by_src": known_by_src,
         "min_known_per_src_actual": min_known_actual,
         "thresholds": {
@@ -1132,6 +2014,8 @@ def classify_eval_gate(
     }
     if not technical_ok:
         return "incomplete", 2, health
+    if leak_q > 0:
+        return "failed", 1, health
     if unseen_summary is not None and unseen_summary.get("guess_rate") is not None:
         if float(unseen_summary["guess_rate"]) > max_unseen_guess_rate:
             return "failed", 1, health
@@ -1142,8 +2026,44 @@ def classify_eval_gate(
 
     acc_src = summary.get("macro_acc_src")
     comb_tr = summary.get("macro_combined_transfer_30")
+    is_completion_mode = bool(predictions) and all(
+        str(p.get("prompt_mode", "instruct")) in ("completion", "completion_paraphrased")
+        for p in predictions
+    )
+    eff_tr = comb_tr
+    if is_completion_mode and predictions:
+        # In closed-book completion mode, bare numeric answers (e.g. "2310.") have lang_ok=None
+        # (ambiguous_bare_value) rather than wrong_lang (lang_ok=False). Gate completion runs on
+        # non-wrong-language conditional transfer while still recording strict combined_transfer.
+        by_fact: dict[str, dict[str, dict[str, Any]]] = defaultdict(dict)
+        fact_src: dict[str, str] = {}
+        for p in predictions:
+            fid = str(p.get("fact_id") or "")
+            tlg = str(p.get("tgt_lang") or "")
+            slg = str(p.get("src_lang") or "")
+            if fid and tlg:
+                by_fact[fid][tlg] = p
+                if slg:
+                    fact_src[fid] = slg
+        dir_rates: list[float] = []
+        for a, b in permutations(LANGS, 2):
+            known_fids = [
+                fid for fid, slg in fact_src.items()
+                if slg == a and bool((by_fact[fid].get(a) or {}).get("correct", False))
+            ]
+            if not known_fids:
+                continue
+            ok_hits = sum(
+                1 for fid in known_fids
+                if bool((by_fact[fid].get(b) or {}).get("correct", False))
+                and (by_fact[fid].get(b) or {}).get("lang_ok") is not False
+            )
+            dir_rates.append(ok_hits / len(known_fids))
+        eff_tr = (sum(dir_rates) / len(dir_rates)) if dir_rates else None
+        health["completion_mode_non_wrong_lang_transfer_30"] = eff_tr
+
     if (acc_src is None or float(acc_src) < float(min_acc_src)) or (
-        comb_tr is None or float(comb_tr) < float(min_combined_transfer)
+        eff_tr is None or float(eff_tr) < float(min_combined_transfer)
     ):
         return "failed_threshold", 4, health
     return "passed", 0, health
@@ -1162,6 +2082,9 @@ def write_report(
     min_acc_src: float = 0.25,
     min_combined_transfer: float = 0.05,
     baseline_fact_rows: Optional[list[dict[str, Any]]] = None,
+    expected_probe_keys: Optional[set[tuple[str, str, str, str]]] = None,
+    expected_unseen_keys: Optional[set[tuple[str, str, str, str]]] = None,
+    mc_summary: Optional[dict[str, Any]] = None,
 ) -> dict[str, Any]:
     """Emit matrix.csv, summary.json, and report.md with explicit technical health & promotion gate_status."""
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -1191,7 +2114,7 @@ def write_report(
             "guess_rate": (hits / total_q) if total_q else None,
         }
 
-    # Technical health + promotion gate status (BUG-02 / BUG-20 / BUG-24)
+    # Technical health + promotion gate status (BUG-02 / BUG-20 / BUG-24 / PLAN_03 §4)
     if predictions is not None:
         gate_status, gate_exit_code, health = classify_eval_gate(
             predictions, summary,
@@ -1202,10 +2125,16 @@ def write_report(
             min_valid_directions=min_valid_directions,
             min_acc_src=min_acc_src,
             min_combined_transfer=min_combined_transfer,
+            expected_probe_keys=expected_probe_keys,
+            expected_unseen_keys=expected_unseen_keys,
+            mc_summary=mc_summary,
         )
     else:
         synth_preds = [
-            {"status": (r.get("status") or {}).get(lg, "ok"), "raw_output": "synthetic"}
+            {
+                "fact_id": r["fact_id"], "tgt_lang": lg, "prompt_mode": "instruct", "variant": "v1",
+                "status": (r.get("status") or {}).get(lg, "ok"), "raw_output": "synthetic",
+            }
             for r in fact_rows for lg in LANGS
         ]
         gate_status, gate_exit_code, health = classify_eval_gate(
@@ -1216,16 +2145,18 @@ def write_report(
             min_valid_directions=min_valid_directions,
             min_acc_src=min_acc_src,
             min_combined_transfer=min_combined_transfer,
+            mc_summary=mc_summary,
         )
 
     paired_vs_baseline = (
-        compare_on_shared_known(baseline_fact_rows, fact_rows) if baseline_fact_rows is not None else None
+        compare_on_shared_known(baseline_fact_rows, fact_rows, n_boot=n_boot)
+        if baseline_fact_rows is not None else None
     )
 
     # Write matrix.csv (exact 30 rows)
     csv_path = out_dir / "matrix.csv"
-    with csv_path.open("w", encoding="utf-8", newline="") as cfh:
-        w = csv.writer(cfh)
+    with csv_path.open("w", encoding="utf-8", newline="\n") as cfh:
+        w = csv.writer(cfh, lineterminator="\n")
         w.writerow([
             "src", "tgt", "n", "known", "hits", "transfer", "acc_src", "acc_tgt",
             "combined_hits", "combined_transfer", "combined_acc_tgt", "errors",
@@ -1240,6 +2171,7 @@ def write_report(
 
     full_summary = {
         "schema_version": SCHEMA_VERSION,
+        "grader_version": GRADER_VERSION,
         "technical_ok": health["technical_ok"],
         "gate_status": gate_status,
         "gate_exit_code": gate_exit_code,
@@ -1251,12 +2183,11 @@ def write_report(
         "by_track": track_summaries,
         "unseen_control": unseen_summary,
         "paired_vs_baseline": paired_vs_baseline,
+        "mc_summary": mc_summary,
         "matrix": mat,
     }
-    (out_dir / "summary.json").write_text(
-        json.dumps(full_summary, indent=2, ensure_ascii=False, sort_keys=True) + "\n",
-        encoding="utf-8",
-    )
+    with (out_dir / "summary.json").open("w", encoding="utf-8", newline="\n") as sfh:
+        sfh.write(json.dumps(full_summary, indent=2, ensure_ascii=False, sort_keys=True) + "\n")
 
     def _pct(v: Optional[float]) -> str:
         return "N/A" if v is None else f"{100.0 * v:.1f}%"
@@ -1264,11 +2195,12 @@ def write_report(
     md = [
         f"# Cross-Lingual Knowledge Transfer — Closed-Book Report (`{gate_status.upper()}`)",
         "",
-        f"- **Gate Status:** `{gate_status}` (exit={gate_exit_code}) | Health: ok={health['ok_queries']}/{health['total_queries']} errors={health['error_queries']} timeouts={health['timeout_queries']} empty={health['empty_output_queries']}",
+        f"- **Gate Status:** `{gate_status}` (exit={gate_exit_code}) | Grader: `{GRADER_VERSION}` | Health: ok={health['ok_queries']}/{health['total_queries']} errors={health['error_queries']} timeouts={health['timeout_queries']} empty={health['empty_output_queries']}",
         f"- **Valid Directions:** {summary['valid_directions_of_30']}/30 (non-EN: {summary['valid_non_en_of_20']}/20)",
         f"- **Macro Transfer (30-dir):** {_pct(summary['macro_transfer_30'])} (95% CI: {boot['macro_transfer_30_ci95']})",
         f"- **Macro Transfer (20 non-EN):** {_pct(summary['macro_transfer_non_en_20'])} (95% CI: {boot['macro_non_en_ci95']})",
         f"- **Macro Combined (correct && lang_ok):** {_pct(summary['macro_combined_transfer_30'])}",
+        f"- **Macro Unconditional Target Acc (30-dir):** {_pct(summary['macro_unconditional_acc_tgt_30'])}",
         f"- **Macro Source Accuracy:** {_pct(summary['macro_acc_src'])}",
         f"- **Weakest Direction:** `{summary['weakest_direction']}`",
     ]
@@ -1283,7 +2215,8 @@ def write_report(
     if paired_vs_baseline is not None:
         md.append(
             f"- **Paired Shared-Known vs Baseline:** `shared_known={paired_vs_baseline['shared_known_facts']}`, "
-            f"`delta_macro_transfer_30={paired_vs_baseline['delta_macro_transfer_30']}`"
+            f"`delta_macro_transfer_30={paired_vs_baseline['delta_macro_transfer_30']}`, "
+            f"`delta_unconditional_acc_tgt_30={paired_vs_baseline['delta_unconditional_acc_tgt_30']}`"
         )
     md += [
         "",
@@ -1298,7 +2231,8 @@ def write_report(
             f"{_pct(r['transfer'])} | {_pct(r['acc_src'])} | {_pct(r['acc_tgt'])} | "
             f"{_pct(r['combined_transfer'])} | {r['errors']} |"
         )
-    (out_dir / "report.md").write_text("\n".join(md) + "\n", encoding="utf-8")
+    with (out_dir / "report.md").open("w", encoding="utf-8", newline="\n") as mfh:
+        mfh.write("\n".join(md) + "\n")
     return full_summary
 
 
@@ -1349,6 +2283,11 @@ def main() -> int:
 
     out_dir = _r(args.out)
     probes = _load_jsonl(_r(args.probes))
+    expected_probe_keys = {
+        (str(p["fact_id"]), lg, args.prompt_mode, args.prompt_version)
+        for p in probes
+        for lg in LANGS
+    }
     preds = run_probe(
         probes=probes,
         out_predictions=out_dir / "predictions.jsonl",
@@ -1369,8 +2308,14 @@ def main() -> int:
 
     unseen_rows = None
     unseen_preds = None
+    expected_unseen_keys = None
     if args.unseen:
         unseen_probes = _load_jsonl(_r(args.unseen))
+        expected_unseen_keys = {
+            (str(p["fact_id"]), lg, args.prompt_mode, args.prompt_version)
+            for p in unseen_probes
+            for lg in LANGS
+        }
         unseen_preds = run_probe(
             probes=unseen_probes,
             out_predictions=out_dir / "unseen_predictions.jsonl",
@@ -1394,10 +2339,12 @@ def main() -> int:
         base_rows = collapse_predictions_to_fact_rows(_load_jsonl(_r(args.compare_predictions)))
 
     mc_summary = None
+    mc_rows: list[dict[str, Any]] = []
     if args.score_mc:
         mc_probes = list(probes)
         if args.unseen:
             mc_probes.extend(_load_jsonl(_r(args.unseen)))
+        mc_mode = args.prompt_mode if args.prompt_mode != "instruct" else "completion"
         mc_rows = run_mc_scoring(
             probes=mc_probes,
             out_scores=out_dir / "mc_scores.jsonl",
@@ -1405,23 +2352,40 @@ def main() -> int:
             infer_bin=args.infer_bin,
             config_path=args.config,
             vocab_dir=args.vocab,
-            prompt_mode=(args.prompt_mode if args.prompt_mode != "instruct" else "completion"),
+            prompt_mode=mc_mode,
+            prompt_version=args.prompt_version,
             timeout=args.timeout,
             workers=max(1, args.workers),
             infer_ctx=args.infer_ctx,
         )
         base_mc = _load_jsonl(_r(args.compare_mc_scores)) if args.compare_mc_scores else None
-        mc_summary = summarize_mc_scores(mc_rows, baseline_rows=base_mc, n_boot=args.n_boot)
-        (out_dir / "mc_summary.json").write_text(
-            json.dumps(mc_summary, indent=2, ensure_ascii=False, sort_keys=True) + "\n",
-            encoding="utf-8",
+        mc_summary = summarize_mc_scores(
+            mc_rows,
+            baseline_rows=base_mc,
+            n_boot=args.n_boot,
+            expected_probes=mc_probes,
+            prompt_mode=mc_mode,
+            variant=args.prompt_version,
         )
+        with (out_dir / "mc_summary.json").open("w", encoding="utf-8", newline="\n") as mfh:
+            mfh.write(json.dumps(mc_summary, indent=2, ensure_ascii=False, sort_keys=True) + "\n")
         print(
-            f"[CLKT-MC10] src_mc={mc_summary['src']['mc_acc']} tgt30_mc={mc_summary['tgt_all_30']['mc_acc']} "
-            f"tgt30_nll={mc_summary['tgt_all_30']['mean_nll']} unseen_mc={mc_summary['unseen']['mc_acc']} "
-            f"paired={mc_summary['paired_vs_baseline']}",
+            f"[CLKT-MC10] status={mc_summary['status']} src_mc={mc_summary['src']['mc_acc']} "
+            f"tgt30_mc={mc_summary['tgt_all_30']['mc_acc']} tgt30_nll={mc_summary['tgt_all_30']['raw_suffix_mean_nll']} "
+            f"unseen_mc={mc_summary['unseen']['mc_acc']} paired={mc_summary['paired_vs_baseline']}",
             flush=True,
         )
+
+    ckpt_p = _r(args.checkpoint)
+    ckpt_sha = file_sha256(ckpt_p) if ckpt_p.is_file() else None
+    eval_cache_key = preds[0].get("eval_cache_key") if preds else compute_eval_cache_key(
+        checkpoint=args.checkpoint, probes=probes, vocab_dir=args.vocab,
+        config_path=args.config, prompt_mode=args.prompt_mode,
+        prompt_version=args.prompt_version, max_tokens=args.max_tokens,
+        infer_bin=args.infer_bin,
+    )
+    unseen_eval_cache_key = unseen_preds[0].get("eval_cache_key") if unseen_preds else None
+    mc_eval_cache_key = mc_rows[0].get("eval_cache_key") if mc_rows else None
 
     rep = write_report(
         out_dir=out_dir,
@@ -1429,10 +2393,22 @@ def main() -> int:
         unseen_rows=unseen_rows,
         meta={
             "checkpoint": args.checkpoint,
+            "checkpoint_sha256": ckpt_sha,
+            "eval_cache_key": eval_cache_key,
+            "unseen_eval_cache_key": unseen_eval_cache_key,
+            "mc_eval_cache_key": mc_eval_cache_key,
+            "grader_version": GRADER_VERSION,
+            "infer_bin": args.infer_bin,
             "probes": args.probes,
             "unseen": args.unseen or None,
             "prompt_mode": args.prompt_mode,
             "prompt_version": args.prompt_version,
+            "artifacts": {
+                "predictions": "predictions.jsonl",
+                "unseen_predictions": ("unseen_predictions.jsonl" if args.unseen else None),
+                "mc_scores": ("mc_scores.jsonl" if args.score_mc else None),
+                "matrix": "matrix.csv",
+            },
         },
         n_boot=args.n_boot,
         predictions=preds,
@@ -1442,6 +2418,9 @@ def main() -> int:
         min_acc_src=args.min_acc_src,
         min_combined_transfer=args.min_combined_transfer,
         baseline_fact_rows=base_rows,
+        expected_probe_keys=expected_probe_keys,
+        expected_unseen_keys=expected_unseen_keys,
+        mc_summary=mc_summary,
     )
     ov = rep["overall"]
     gs = rep["gate_status"]
@@ -1452,8 +2431,7 @@ def main() -> int:
         f"errors={rep['health']['error_queries']} timeouts={rep['health']['timeout_queries']} "
         f"empty={rep['health']['empty_output_queries']} out={out_dir}"
     )
-    # BUG-02 / BUG-20: Default to returning gate_exit_code directly so 0% transfer (4) and
-    # insufficient coverage (3) NEVER exit 0 as "passed".
+    # BUG-02 / BUG-20 / PLAN_03 §4: Enforce exit code 0..4 strictly.
     if g_rc in (1, 2):
         return g_rc
     if args.allow_below_threshold and not args.strict_gate:

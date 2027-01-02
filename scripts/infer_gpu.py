@@ -174,10 +174,12 @@ class TierATransformerGPU:
         device: torch.device,
         dtype: torch.dtype,
         max_ctx_override: int = 0,
+        clone_swa_kv: bool = False,
     ) -> None:
         self.cfg = cfg
         self.device = device
         self.dtype = dtype
+        self.clone_swa_kv = bool(clone_swa_kv)
 
         self.vocab_size = int(cfg["vocab_size"])
         self.d_model = int(cfg["d_model"])
@@ -342,13 +344,20 @@ class TierATransformerGPU:
                 v_use = v_all
             kv_start_pos = (start_pos + T) - k_use.size(2)
 
-            # Keep bounded KV cache for next decode steps (at most `win` for SWA)
+            # Keep bounded KV cache for next decode steps (at most `win` for SWA).
+            # Opt-in --clone_swa_kv clones trimmed SWA slices so older backing storage can be freed.
             if win > 0 and k_all.size(2) > win:
-                new_kv.append((k_all[:, :, -win:, :], v_all[:, :, -win:, :]))
+                k_keep = k_all[:, :, -win:, :]
+                v_keep = v_all[:, :, -win:, :]
+                if self.clone_swa_kv:
+                    k_keep = k_keep.clone()
+                    v_keep = v_keep.clone()
+                new_kv.append((k_keep, v_keep))
             else:
                 new_kv.append((k_all, v_all))
 
             # Repeat KV heads for GQA
+            S = k_use.size(2)
             if self.n_rep > 1:
                 k_rep = k_use.repeat_interleave(self.n_rep, dim=1)
                 v_rep = v_use.repeat_interleave(self.n_rep, dim=1)
@@ -356,7 +365,6 @@ class TierATransformerGPU:
                 k_rep, v_rep = k_use, v_use
 
             # Exact causal + sliding-window attention
-            S = k_rep.size(2)
             scores = torch.matmul(q.float(), k_rep.float().transpose(-2, -1)) * self.attn_scale
             if T > 1 or win > 0:
                 q_pos = torch.arange(start_pos, start_pos + T, device=self.device)[:, None]
@@ -469,6 +477,33 @@ def _sample_next(
 
 
 @torch.inference_mode()
+def prefill(
+    model: TierATransformerGPU,
+    ids: list[int],
+    block: int = 64,
+) -> tuple[torch.Tensor, list[tuple[torch.Tensor, torch.Tensor]]]:
+    """Ordered chunked prefill capping query rows per forward pass (PLAN_05 §6)."""
+    if not ids or block < 1:
+        raise ValueError("invalid prefill")
+    if len(ids) > model.max_ctx:
+        raise ValueError(f"Sequence length {len(ids)} exceeds max_ctx={model.max_ctx}")
+    past = None
+    logits = None
+    for pos in range(0, len(ids), block):
+        chunk = torch.tensor([ids[pos : pos + block]], device=model.device, dtype=torch.long)
+        logits, past = model.forward(
+            chunk, start_pos=pos, past_kv=past, return_all_logits=False
+        )
+    assert logits is not None and past is not None
+    return logits, past
+
+
+def _decode_generated_tokens(enc: BPEReference, generated: list[int]) -> str:
+    """Decode generated tokens matching tools/infer.cpp (`skip_special=false`, preserving <|think|> tags)."""
+    return enc.decode(generated, skip_special=False)
+
+
+@torch.inference_mode()
 def generate_one(
     model: TierATransformerGPU,
     enc: BPEReference,
@@ -486,6 +521,7 @@ def generate_one(
     eot_marker: bool,
     strict_context: bool,
     rng_gen: torch.Generator,
+    prefill_block: int = 0,
 ) -> int:
     if not prompt_ids:
         print("[infer_gpu] WARN: empty prompt", file=sys.stderr)
@@ -512,9 +548,12 @@ def generate_one(
     if len(prompt_ids) >= max_ctx:
         prompt_ids = prompt_ids[-(max_ctx - 1) :]
 
-    # Prefill whole prompt in ONE GPU pass
-    ids_t = torch.tensor([prompt_ids], dtype=torch.long, device=model.device)
-    logits, past_kv = model.forward(ids_t, start_pos=0, past_kv=None, return_all_logits=False)
+    # Prefill prompt (whole prompt by default, or ordered chunks when prefill_block > 0)
+    if prefill_block > 0:
+        logits, past_kv = prefill(model, prompt_ids, block=prefill_block)
+    else:
+        ids_t = torch.tensor([prompt_ids], dtype=torch.long, device=model.device)
+        logits, past_kv = model.forward(ids_t, start_pos=0, past_kv=None, return_all_logits=False)
     next_logits = logits[0, 0]  # [V]
     cur_pos = len(prompt_ids)
 
@@ -542,7 +581,7 @@ def generate_one(
         next_logits = logits[0, 0]
         cur_pos += 1
 
-    out_text = enc.decode(generated, skip_special=True)
+    out_text = _decode_generated_tokens(enc, generated)
     print(out_text, flush=True)
     if eot_marker:
         print("<<<EOT>>>", flush=True)
@@ -554,6 +593,7 @@ def score_candidates_batched(
     model: TierATransformerGPU,
     prompt_ids: list[int],
     cand_full_ids: list[list[int]],
+    prefill_block: int = 0,
 ) -> list[float]:
     """Score K candidates using ONE shared prefix prefill + ONE batched GPU pass for suffixes.
 
@@ -577,9 +617,12 @@ def score_candidates_batched(
     if common_p == 0:
         return [-1e9] * K
 
-    # 1. Prefill shared common prefix ONCE (batch=1)
-    pref_t = torch.tensor([prompt_ids[:common_p]], dtype=torch.long, device=model.device)
-    pref_logits, pref_kv = model.forward(pref_t, start_pos=0, past_kv=None, return_all_logits=False)
+    # 1. Prefill shared common prefix ONCE (batch=1; ordered chunks when prefill_block > 0)
+    if prefill_block > 0:
+        pref_logits, pref_kv = prefill(model, prompt_ids[:common_p], block=prefill_block)
+    else:
+        pref_t = torch.tensor([prompt_ids[:common_p]], dtype=torch.long, device=model.device)
+        pref_logits, pref_kv = model.forward(pref_t, start_pos=0, past_kv=None, return_all_logits=False)
     first_logp = F.log_softmax(pref_logits[0, 0], dim=-1)  # predicts token at index common_p
 
     # Extract each candidate's suffix after common_p
@@ -672,9 +715,19 @@ def main() -> int:
     ap.add_argument("--hard_block", type=int, default=0, help="Accepted for CLI parity with infer.cpp")
     ap.add_argument("--device", default="auto", choices=["auto", "cuda", "mps", "cpu"])
     ap.add_argument("--dtype", default="auto", choices=["auto", "bf16", "fp16", "fp32"])
+    ap.add_argument("--prefill_block", type=int, default=0,
+                    help="Opt-in: chunked prefill query block size (0=whole prompt) [0]")
+    ap.add_argument("--clone_swa_kv", action="store_true",
+                    help="Opt-in: clone trimmed SWA KV slices to release older backing storage [off]")
     args = ap.parse_args()
     if args.greedy:
         args.temperature = 0.0
+    if args.prefill_block < 0:
+        print(
+            f"[infer_gpu] ERROR: --prefill_block ({args.prefill_block}) must be >= 0",
+            file=sys.stderr,
+        )
+        return 1
 
     modes = sum([bool(args.prompt), bool(args.prompt_file), bool(args.stdin), bool(args.score_stdin)])
     if modes > 1:
@@ -698,7 +751,11 @@ def main() -> int:
     device, dtype = resolve_device_and_dtype(args.device, args.dtype)
     print(f"[infer_gpu] Device={device} dtype={dtype} | Loading {args.model}", file=sys.stderr, flush=True)
     tensors = load_safetensors_torch(args.model)
-    model = TierATransformerGPU(cfg, tensors, device=device, dtype=dtype, max_ctx_override=args.ctx)
+    model = TierATransformerGPU(
+        cfg, tensors, device=device, dtype=dtype,
+        max_ctx_override=args.ctx,
+        clone_swa_kv=args.clone_swa_kv,
+    )
     print(
         f"[infer_gpu] Model ready. (vocab={model.vocab_size} d={model.d_model} L={model.n_layers} "
         f"ctx={model.max_ctx} swa={model.swa_window} qk_norm={model.qk_norm})",
@@ -745,6 +802,7 @@ def main() -> int:
             eot_marker=args.eot_marker,
             strict_context=args.strict_context,
             rng_gen=rng_gen,
+            prefill_block=args.prefill_block,
         )
 
     # Mode 2: Persistent --stdin generation (unbuffered readline to avoid pipe deadlocks)
@@ -773,6 +831,7 @@ def main() -> int:
                 eot_marker=args.eot_marker,
                 strict_context=args.strict_context,
                 rng_gen=rng_gen,
+                prefill_block=args.prefill_block,
             )
             if rc != 0:
                 return rc
@@ -797,7 +856,9 @@ def main() -> int:
             prompt_s = fields[0]
             prompt_ids = build_prompt_ids(prompt_s)
             cand_full_ids = [build_prompt_ids(prompt_s + c) for c in fields[1:]]
-            scores = score_candidates_batched(model, prompt_ids, cand_full_ids)
+            scores = score_candidates_batched(
+                model, prompt_ids, cand_full_ids, prefill_block=args.prefill_block
+            )
             print("\t".join(f"{s:.6f}" for s in scores))
             if args.eot_marker:
                 print("<<<EOT>>>")
@@ -830,6 +891,7 @@ def main() -> int:
             eot_marker=args.eot_marker,
             strict_context=args.strict_context,
             rng_gen=rng_gen,
+            prefill_block=args.prefill_block,
         )
     return 0
 

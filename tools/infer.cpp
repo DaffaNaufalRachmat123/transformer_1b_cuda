@@ -50,6 +50,7 @@ static void print_usage(const char* prog) {
         << "  --prompt_file PATH   read UTF-8 multiline prompt from file, generate and exit\n"
         << "  --stdin              read prompts from stdin (one per line)\n"
         << "  --score_stdin        score candidate continuations from stdin (PROMPT\\tC1\\tC2...)\n"
+        << "  --score_reuse_prefix allow shared-prefix KV reuse in --score_stdin when ring-safe\n"
         << "  --strict_context     fail nonzero before prefix truncation if prompt+max_tokens > ctx\n"
         << "  (no flag)            interactive multi-turn chat REPL\n"
         << "\n"
@@ -457,6 +458,7 @@ int main(int argc, char** argv) {
     std::string prompt_text, prompt_file, system_text;
     bool use_stdin     = false;
     bool score_stdin   = false;
+    bool score_reuse_prefix = false;
     bool chat_format   = false;
     bool show_help     = false;
     bool has_seed      = false;
@@ -508,6 +510,7 @@ int main(int argc, char** argv) {
             else if (key == "--chat_format")           chat_format = true;
             else if (key == "--stdin")                 use_stdin = true;
             else if (key == "--score_stdin")           score_stdin = true;
+            else if (key == "--score_reuse_prefix")    score_reuse_prefix = true;
             else if (key == "--eot_marker")            g_eot_marker = true;
             else if (key == "--hard_block")            g_hard_block = std::stoi(need_val(key, i));
             else if (key == "--no_bos")                g_add_bos = false;
@@ -624,7 +627,7 @@ int main(int argc, char** argv) {
         return 0;
     }
 
-    // ---- Mode: --score_stdin (fast KV-reusing candidate log-prob scoring) ---
+    // ---- Mode: --score_stdin (candidate log-prob scoring) ------------------
     if (score_stdin) {
         auto log_prob_of = [](const std::vector<float>& lg, uint32_t tok) -> double {
             if (tok >= lg.size()) return -1e9;
@@ -656,6 +659,17 @@ int main(int argc, char** argv) {
                 continue;
             }
             const std::string& prompt_s = fields[0];
+            // Reject empty prefix upstream before encoding/scoring
+            if (prompt_s.empty()) {
+                for (size_t c = 1; c < fields.size(); ++c) {
+                    if (c > 1) std::cout << "\t";
+                    std::cout << "-1e9";
+                }
+                std::cout << "\n";
+                if (g_eot_marker) std::cout << "<<<EOT>>>\n";
+                std::cout << std::flush;
+                continue;
+            }
             auto prompt_ids = build_prompt_ids(prompt_s, true);
             if (prompt_ids.empty() || (int)prompt_ids.size() >= max_ctx - 2) {
                 for (size_t c = 1; c < fields.size(); ++c) {
@@ -668,7 +682,7 @@ int main(int argc, char** argv) {
                 continue;
             }
             // Pre-encode all candidates and find their shared common prefix so all K candidates
-            // condition on the EXACT same prefix tokens (zero BPE seam bias, zero kv_dirty fallback!).
+            // condition on the EXACT same prefix tokens (zero BPE seam bias).
             std::vector<std::vector<uint32_t>> cand_full_ids;
             cand_full_ids.reserve(fields.size() - 1);
             size_t common_p = prompt_ids.size();
@@ -689,19 +703,52 @@ int main(int argc, char** argv) {
                 std::cout << std::flush;
                 continue;
             }
-            // Prefill shared prompt KV-cache [0 .. common_p - 1] ONCE
-            model.reset_kv_cache();
-            std::vector<float> base_logits;
-            for (size_t i = 0; i < common_p; ++i) {
-                model.forward_one_token(base_logits, (int)prompt_ids[i], (int)i);
+
+            // PLAN_03 §4: Reference path resets KV cache and prefills independently per candidate
+            // so local SWA ring buffers (pos % swa_window) can never leak across candidates.
+            // Shared-prefix reuse is permitted ONLY when explicitly requested AND provably ring-safe
+            // (no candidate writes a suffix token at pos >= swa_window).
+            bool can_reuse_prefix = false;
+            if (score_reuse_prefix) {
+                bool ring_overwrite_possible = false;
+                if (cfg.swa_window > 0) {
+                    for (const auto& full_ids : cand_full_ids) {
+                        if (full_ids.size() > common_p + 1 && (int)full_ids.size() < max_ctx) {
+                            const size_t max_write_pos = full_ids.size() - 2;
+                            if (max_write_pos >= (size_t)cfg.swa_window) {
+                                ring_overwrite_possible = true;
+                                break;
+                            }
+                        }
+                    }
+                }
+                can_reuse_prefix = !ring_overwrite_possible;
             }
+
+            std::vector<float> shared_base_logits;
+            if (can_reuse_prefix) {
+                model.reset_kv_cache();
+                for (size_t i = 0; i < common_p; ++i) {
+                    model.forward_one_token(shared_base_logits, (int)prompt_ids[i], (int)i);
+                }
+            }
+
             std::vector<float> step_logits;
             for (size_t ci = 0; ci < cand_full_ids.size(); ++ci) {
                 const auto& full_ids = cand_full_ids[ci];
                 double lp = -1e9;
                 if (full_ids.size() > common_p && (int)full_ids.size() < max_ctx) {
-                    // Reuse intact shared KV cache [0..common_p-1] & base_logits for every candidate
-                    lp = log_prob_of(base_logits, full_ids[common_p]);
+                    if (can_reuse_prefix) {
+                        lp = log_prob_of(shared_base_logits, full_ids[common_p]);
+                    } else {
+                        // Independent candidate prefill (reference path)
+                        model.reset_kv_cache();
+                        std::vector<float> base_logits;
+                        for (size_t i = 0; i < common_p; ++i) {
+                            model.forward_one_token(base_logits, (int)full_ids[i], (int)i);
+                        }
+                        lp = log_prob_of(base_logits, full_ids[common_p]);
+                    }
                     int kv_pos = (int)common_p;
                     for (size_t t = common_p; t + 1 < full_ids.size(); ++t) {
                         model.forward_one_token(step_logits, (int)full_ids[t], kv_pos++);

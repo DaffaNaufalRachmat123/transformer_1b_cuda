@@ -95,6 +95,11 @@ target_link_libraries(transformer_core PUBLIC
     Threads::Threads
     bpe_tokenizer
 )
+# Preserve IEEE-754 std::isfinite / std::isnan guards in Release builds (-ffast-math)
+target_compile_options(transformer_core PUBLIC
+    $<$<COMPILE_LANGUAGE:CXX>:-fno-finite-math-only>
+    $<$<COMPILE_LANGUAGE:CUDA>:-Xcompiler=-fno-finite-math-only>
+)
 
 # ─── Pretrain binary (CUDA) ────────────────────────────────────────────────
 add_executable(train_pretrain_cuda
@@ -111,6 +116,10 @@ target_link_libraries(train_pretrain_cuda PRIVATE
     CUDA::cudart
     stdc++fs
 )
+target_compile_options(train_pretrain_cuda PRIVATE
+    $<$<COMPILE_LANGUAGE:CXX>:-fno-finite-math-only>
+    $<$<COMPILE_LANGUAGE:CUDA>:-Xcompiler=-fno-finite-math-only>
+)
 
 # ─── SFT/DPO/Phone binary (CUDA) ──────────────────────────────────────────
 add_executable(train_sft_cuda
@@ -126,6 +135,10 @@ target_link_libraries(train_sft_cuda PRIVATE
     bpe_tokenizer
     CUDA::cudart
     stdc++fs
+)
+target_compile_options(train_sft_cuda PRIVATE
+    $<$<COMPILE_LANGUAGE:CXX>:-fno-finite-math-only>
+    $<$<COMPILE_LANGUAGE:CUDA>:-Xcompiler=-fno-finite-math-only>
 )
 
 # ─── Gradient/kernel correctness harness (opt-in, NOT built by default) ────
@@ -160,12 +173,30 @@ target_link_libraries(dataset_check PRIVATE
 )
 
 # ─── CLKT pair-preserving packer harness (opt-in, no CUDA, P3.08) ──────────
-#   cmake --build build --target dataset_check test_clkt_packer
+#   cmake --build build --target dataset_check test_clkt_packer test_curriculum
 #   ./build/test_clkt_packer
 add_executable(test_clkt_packer EXCLUDE_FROM_ALL
     ${CMAKE_SOURCE_DIR}/tools/test_clkt_packer.cpp
 )
 target_link_libraries(test_clkt_packer PRIVATE
+    transformer_core
+    bpe_tokenizer
+)
+
+# ─── Unified curriculum, restore & producer barrier tests (opt-in, no CUDA) ─
+add_executable(test_curriculum EXCLUDE_FROM_ALL
+    ${CMAKE_SOURCE_DIR}/tools/test_curriculum.cpp
+)
+target_link_libraries(test_curriculum PRIVATE
+    transformer_core
+    bpe_tokenizer
+)
+
+# ─── PLAN_05 host token-cache & DPO key contract tests (opt-in, no CUDA) ──
+add_executable(test_throughput_host EXCLUDE_FROM_ALL
+    ${CMAKE_SOURCE_DIR}/tools/test_throughput_host.cpp
+)
+target_link_libraries(test_throughput_host PRIVATE
     transformer_core
     bpe_tokenizer
 )

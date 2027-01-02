@@ -4,6 +4,8 @@
 
 #include "pretrain_dataset.h"
 #include <algorithm>
+#include <cerrno>
+#include <cmath>
 #include <cstring>
 #include <iomanip>
 #include <numeric>
@@ -28,19 +30,35 @@ PretrainDataset::PretrainDataset(const PretrainDatasetConfig& cfg)
     // loop sizes its batch buffer as B*max_seq while next_batch() strides by
     // cfg_.seq_len, so the last (max_seq - 256) tokens of every sequence stayed
     // at their zero-initialised value and the model trained on runs of token 0.
-    if (cfg_.seq_len == 0) cfg_.seq_len = cfg_.curriculum[0].seq_len;
-    seq_len_atomic_.store(cfg_.seq_len, std::memory_order_relaxed);
-    for (uint32_t i = 0; i < cfg_.curriculum.size(); ++i) {
-        if (cfg_.curriculum[i].seq_len == cfg_.seq_len) { stage_idx_ = i; break; }
+    if (cfg_.initial_stage.has_value()) {
+        stage_idx_ = *cfg_.initial_stage;
+        const auto& p = cfg_.curriculum.at(stage_idx_);
+        if (p.seq_len == 0)
+            throw std::invalid_argument("PretrainDataset: curriculum stage has seq_len == 0");
+        if (cfg_.seq_len && cfg_.seq_len != p.seq_len)
+            throw std::invalid_argument("stage/stride mismatch");
+        cfg_.seq_len = p.seq_len;
+    } else {
+        if (!cfg_.seq_len) cfg_.seq_len = cfg_.curriculum.front().seq_len;
+        for (uint32_t i = 0; i < cfg_.curriculum.size(); ++i) {
+            if (cfg_.curriculum[i].seq_len == cfg_.seq_len) { stage_idx_ = i; break; }
+        }
     }
+    if (cfg_.seq_len == 0)
+        throw std::invalid_argument("PretrainDataset: seq_len must be > 0");
+    seq_len_atomic_.store(cfg_.seq_len, std::memory_order_relaxed);
 }
 
 PretrainDataset::~PretrainDataset() {
-    stop_flag_.store(true);
+    {
+        std::lock_guard<std::mutex> lock(ring_mtx_);
+        stop_flag_.store(true, std::memory_order_release);
+    }
     ring_cv_not_full_.notify_all();
     ring_cv_not_empty_.notify_all();
     if (prefetch_thread_.joinable())
         prefetch_thread_.join();
+    discard_all_queued();
 }
 
 bool PretrainDataset::init() {
@@ -62,9 +80,17 @@ bool PretrainDataset::init() {
     update_lang_weights();
     rebuild_distribution();
 
-    // Start prefetch background thread
-    prefetch_thread_ = std::thread([this]{ prefetch_loop(); });
+    // Start prefetch background thread unless deferred for pre-prefetch restore
+    if (!cfg_.defer_prefetch) start_prefetch();
     return true;
+}
+
+void PretrainDataset::start_prefetch() {
+    if (files_.empty())
+        throw std::logic_error("start_prefetch() called on uninitialized dataset");
+    if (prefetch_thread_.joinable() || stop_flag_.load())
+        throw std::logic_error("invalid producer lifecycle");
+    prefetch_thread_ = std::thread([this]{ prefetch_loop(); });
 }
 
 // Minimal JSON string/uint64 extractors for companion .idx.jsonl (zero external deps)
@@ -89,6 +115,55 @@ static bool clkt_json_get_str(const std::string& line, const std::string& key, s
     return false;
 }
 
+static bool clkt_json_has_key(const std::string& text, const std::string& key) {
+    std::string pat = "\"" + key + "\":";
+    return text.find(pat) != std::string::npos;
+}
+
+// Forward top-level JSON object extractor for a delimited JSON array "[{...}, {...}]".
+// Tracks string literals & escapes so braces inside string values never corrupt framing.
+static bool clkt_json_extract_array_objects(const std::string& arr, std::vector<std::string>& out) {
+    out.clear();
+    if (arr.size() < 2 || arr.front() != '[' || arr.back() != ']') return false;
+    size_t i = 1;
+    const size_t end = arr.size() - 1;
+    auto skip_ws = [&]() {
+        while (i < end && (arr[i] == ' ' || arr[i] == '\t' || arr[i] == '\r' || arr[i] == '\n')) ++i;
+    };
+    skip_ws();
+    if (i == end) return true; // empty array []
+    while (i < end) {
+        skip_ws();
+        if (i >= end || arr[i] != '{') return false;
+        size_t os = i;
+        int depth = 0;
+        bool in_str = false;
+        size_t oe = std::string::npos;
+        for (; i < end; ++i) {
+            char c = arr[i];
+            if (in_str) {
+                if (c == '\\' && i + 1 < end) { ++i; continue; }
+                if (c == '"') in_str = false;
+                continue;
+            }
+            if (c == '"') { in_str = true; continue; }
+            if (c == '{') ++depth;
+            else if (c == '}') {
+                if (--depth == 0) { oe = i; ++i; break; }
+            }
+        }
+        if (oe == std::string::npos) return false;
+        out.push_back(arr.substr(os, oe - os + 1));
+        skip_ws();
+        if (i == end) break;
+        if (arr[i] != ',') return false;
+        ++i;
+        skip_ws();
+        if (i == end) return false; // trailing comma
+    }
+    return true;
+}
+
 static bool clkt_json_get_u64(const std::string& line, const std::string& key, uint64_t& out) {
     std::string pat = "\"" + key + "\":";
     size_t p = line.find(pat);
@@ -98,7 +173,15 @@ static bool clkt_json_get_u64(const std::string& line, const std::string& key, u
     if (p >= line.size() || (line[p] < '0' || line[p] > '9')) return false;
     uint64_t v = 0;
     while (p < line.size() && line[p] >= '0' && line[p] <= '9') {
-        v = v * 10ULL + (uint64_t)(line[p++] - '0');
+        uint64_t digit = (uint64_t)(line[p++] - '0');
+        if (v > (UINT64_MAX - digit) / 10ULL) return false;
+        v = v * 10ULL + digit;
+    }
+    // Reject trailing non-delimiter characters such as decimals or alphabetic garbage
+    if (p < line.size()) {
+        char next = line[p];
+        if (next != ',' && next != '}' && next != ']' && next != ' ' &&
+            next != '\t' && next != '\r' && next != '\n') return false;
     }
     out = v;
     return true;
@@ -182,6 +265,13 @@ static bool clkt_json_get_bool(const std::string& text, const std::string& key, 
     return false;
 }
 
+// IEEE-754 bit-level finiteness check immune to -ffast-math / -ffinite-math-only
+static bool clkt_is_finite_double(double v) {
+    uint64_t bits = 0;
+    std::memcpy(&bits, &v, sizeof(bits));
+    return ((bits >> 52) & 0x7FFULL) != 0x7FFULL;
+}
+
 static bool clkt_json_get_double(const std::string& text, const std::string& key, double& out) {
     std::string pat = "\"" + key + "\":";
     size_t p = text.find(pat);
@@ -189,10 +279,15 @@ static bool clkt_json_get_double(const std::string& text, const std::string& key
     p += pat.size();
     while (p < text.size() && (text[p] == ' ' || text[p] == '\t')) ++p;
     if (p >= text.size()) return false;
+    char c0 = text[p];
+    if (c0 != '-' && c0 != '+' && c0 != '.' && (c0 < '0' || c0 > '9')) return false;
     const char* start = text.c_str() + p;
     char* end = nullptr;
+    errno = 0;
     double v = std::strtod(start, &end);
-    if (end == start) return false;
+    if (errno != 0 || end == start || !clkt_is_finite_double(v)) return false;
+    if (*end != '\0' && *end != ',' && *end != '}' && *end != ']' &&
+        *end != ' ' && *end != '\t' && *end != '\r' && *end != '\n') return false;
     out = v;
     return true;
 }
@@ -226,27 +321,48 @@ static bool clkt_json_extract_delimited(const std::string& text, const std::stri
     return false;
 }
 
-static void clkt_json_parse_u64_map(const std::string& obj, std::unordered_map<std::string, uint64_t>& out) {
-    size_t p = 0;
-    while (p < obj.size()) {
-        size_t q1 = obj.find('"', p);
-        if (q1 == std::string::npos) break;
-        size_t q2 = obj.find('"', q1 + 1);
-        if (q2 == std::string::npos) break;
-        std::string k = obj.substr(q1 + 1, q2 - q1 - 1);
-        size_t col = obj.find(':', q2 + 1);
-        if (col == std::string::npos) break;
-        size_t vp = col + 1;
-        while (vp < obj.size() && (obj[vp] == ' ' || obj[vp] == '\t' || obj[vp] == '\r' || obj[vp] == '\n')) ++vp;
-        if (vp < obj.size() && obj[vp] >= '0' && obj[vp] <= '9') {
-            uint64_t v = 0;
-            while (vp < obj.size() && obj[vp] >= '0' && obj[vp] <= '9') {
-                v = v * 10ULL + (uint64_t)(obj[vp++] - '0');
-            }
-            out[k] = v;
+static bool clkt_json_parse_u64_map(const std::string& obj, std::unordered_map<std::string, uint64_t>& out) {
+    out.clear();
+    if (obj.size() < 2 || obj.front() != '{' || obj.back() != '}') return false;
+    size_t p = 1;
+    const size_t end = obj.size() - 1;
+    auto skip_ws = [&]() {
+        while (p < end && (obj[p] == ' ' || obj[p] == '\t' || obj[p] == '\r' || obj[p] == '\n')) ++p;
+    };
+    skip_ws();
+    if (p == end) return true; // empty object {}
+    while (p < end) {
+        skip_ws();
+        if (p >= end || obj[p] != '"') return false;
+        ++p;
+        std::string k;
+        while (p < end && obj[p] != '"') {
+            if (obj[p] == '\\' && p + 1 < end) { k.push_back(obj[p + 1]); p += 2; continue; }
+            k.push_back(obj[p++]);
         }
-        p = vp;
+        if (p >= end || obj[p] != '"' || k.empty()) return false;
+        ++p;
+        skip_ws();
+        if (p >= end || obj[p] != ':') return false;
+        ++p;
+        skip_ws();
+        if (p >= end || obj[p] < '0' || obj[p] > '9') return false;
+        uint64_t v = 0;
+        while (p < end && obj[p] >= '0' && obj[p] <= '9') {
+            uint64_t digit = (uint64_t)(obj[p++] - '0');
+            if (v > (UINT64_MAX - digit) / 10ULL) return false;
+            v = v * 10ULL + digit;
+        }
+        skip_ws();
+        if (p < end) {
+            if (obj[p] != ',') return false;
+            ++p;
+            skip_ws();
+            if (p == end) return false; // trailing comma
+        }
+        out[k] = v;
     }
+    return true;
 }
 
 static Language lang_from_iso(const std::string& iso) {
@@ -270,7 +386,8 @@ static std::string classify_file_budget_group(const CorpusFile& cf, bool has_ind
         return "code";
     }
     if (cf.lang == Language::Math) return "knowledge";
-    std::string low = cf.path;
+    // Match only filename basename (never ancestor directory names like /workspace/paper_exp/!)
+    std::string low = fs::path(cf.path).filename().string();
     std::transform(low.begin(), low.end(), low.begin(),
                    [](unsigned char c){ return (char)std::tolower(c); });
     if (low.find("wiki") != std::string::npos || low.find("science") != std::string::npos ||
@@ -282,50 +399,24 @@ static std::string classify_file_budget_group(const CorpusFile& cf, bool has_ind
 }
 
 bool PretrainDataset::parse_clkt_shard_array(const std::string& content, const std::string& array_key,
-                                             bool is_fact_stream, size_t& shards_loaded) {
+                                             bool is_fact_stream, size_t& shards_loaded,
+                                             std::unordered_set<std::string>& seen_record_ids) {
     shards_loaded = 0;
     std::string arr;
     if (!clkt_json_extract_delimited(content, array_key, '[', ']', arr)) return true;
+    std::vector<std::string> shard_objs;
+    if (!clkt_json_extract_array_objects(arr, shard_objs)) {
+        std::cerr << "[Dataset][CLKT] Malformed JSON array for '" << array_key << "'\n";
+        return false;
+    }
 
-    size_t pos = 0;
-    while ((pos = arr.find("\"text_path\"", pos)) != std::string::npos) {
-        size_t obj_start = std::string::npos;
-        {
-            int bdepth = 0;
-            for (size_t i = pos; i > 0; --i) {
-                char c = arr[i - 1];
-                if (c == '}') ++bdepth;
-                else if (c == '{') {
-                    if (bdepth == 0) { obj_start = i - 1; break; }
-                    --bdepth;
-                }
-            }
-        }
-        if (obj_start == std::string::npos) break;
-        // Find matching closing '}' for this shard object (may contain nested by_direction/by_task objects!)
-        int depth = 0;
-        bool in_str = false;
-        size_t obj_end = std::string::npos;
-        for (size_t i = obj_start; i < arr.size(); ++i) {
-            char c = arr[i];
-            if (in_str) {
-                if (c == '\\' && i + 1 < arr.size()) { ++i; continue; }
-                if (c == '"') in_str = false;
-                continue;
-            }
-            if (c == '"') { in_str = true; continue; }
-            if (c == '{') ++depth;
-            else if (c == '}') {
-                if (--depth == 0) { obj_end = i; break; }
-            }
-        }
-        if (obj_end == std::string::npos) break;
-        std::string obj = arr.substr(obj_start, obj_end - obj_start + 1);
-        pos = std::max(pos + 11, obj_end + 1);
-
+    for (const auto& obj : shard_objs) {
         std::string tpath, ipath;
-        if (!clkt_json_get_str(obj, "text_path", tpath) || !clkt_json_get_str(obj, "index_path", ipath))
-            continue;
+        if (!clkt_json_get_str(obj, "text_path", tpath) || !clkt_json_get_str(obj, "index_path", ipath)) {
+            std::cerr << "[Dataset][CLKT] Shard object in '" << array_key
+                      << "' missing text_path or index_path\n";
+            return false;
+        }
 
         std::error_code ec;
         if (!fs::is_regular_file(tpath, ec) || !fs::is_regular_file(ipath, ec)) {
@@ -367,9 +458,20 @@ bool PretrainDataset::parse_clkt_shard_array(const std::string& content, const s
                           << " len=" << e.byte_length << " file_size=" << fsize << ")\n";
                 return false;
             }
-            if (!is_fact_stream && e.target_byte_offset >= e.byte_length) {
+            if (!is_fact_stream && ((!e.tgt_lang.empty() && e.target_byte_offset == 0) || e.target_byte_offset >= e.byte_length)) {
                 std::cerr << "[Dataset][CLKT] Invalid target_byte_offset in " << ipath
                           << " (record_id=" << e.record_id << ")\n";
+                return false;
+            }
+            if (e.record_id.empty() || !seen_record_ids.insert(e.record_id).second) {
+                std::cerr << "[Dataset][CLKT] Missing or duplicate record_id in " << ipath
+                          << " (record_id=" << e.record_id << ")\n";
+                return false;
+            }
+            if (is_fact_stream && (e.fact_id.empty() || e.task != "source_only")) {
+                std::cerr << "[Dataset][CLKT] Invalid fact identity in " << ipath
+                          << " (record_id=" << e.record_id << " fact_id=" << e.fact_id
+                          << " task=" << e.task << ")\n";
                 return false;
             }
             // BUG-05: Strict SHA-256 byte-slice verification before ANY batch can be emitted!
@@ -451,18 +553,27 @@ void PretrainDataset::apply_phase_clkt_targets(uint32_t phase_idx) {
     std::lock_guard<std::mutex> qlock(clkt_quota_mtx_);
     clkt_bucket_progress_.clear();
     if (!clkt_phases_.empty()) {
-        uint32_t pi = std::min<uint32_t>(phase_idx, (uint32_t)clkt_phases_.size() - 1);
-        const auto& pt = clkt_phases_[pi];
+        if (phase_idx >= clkt_phases_.size()) {
+            throw std::out_of_range("apply_phase_clkt_targets: phase_idx out of range");
+        }
+        const auto& pt = clkt_phases_[phase_idx];
         for (const auto& kv : pt.group_targets) {
             clkt_bucket_progress_[kv.first].target_tokens = kv.second;
         }
         if (!pt.subquota_targets.empty()) {
             clkt_subquota_targets_ = pt.subquota_targets;
         }
-        // Update alignment weight override for the active phase if alignment target specified
-        auto ait = pt.group_targets.find("alignment");
-        if (ait != pt.group_targets.end() && pt.phase_tokens > 0) {
-            clkt_alignment_weight_override_ = (float)((double)ait->second / (double)pt.phase_tokens);
+        // Update alignment/fact weight overrides from the active phase's integer targets so the
+        // native credit scheduler uses the same effective share as the compiler (and never keeps stale phase weights).
+        if (!pt.group_targets.empty() && pt.phase_tokens > 0) {
+            auto ait = pt.group_targets.find("alignment");
+            clkt_alignment_weight_override_ = (ait != pt.group_targets.end())
+                ? (float)((double)ait->second / (double)pt.phase_tokens)
+                : 0.0f;
+            auto fit = pt.group_targets.find("facts");
+            clkt_fact_weight_override_ = (fit != pt.group_targets.end())
+                ? (float)((double)fit->second / (double)pt.phase_tokens)
+                : 0.0f;
         }
     } else if (clkt_total_budget_tokens_ > 0) {
         double aw = (clkt_alignment_weight_override_ >= 0.0f) ? (double)clkt_alignment_weight_override_ : 0.0;
@@ -489,6 +600,11 @@ void PretrainDataset::apply_phase_clkt_targets(uint32_t phase_idx) {
                 : 1'000'000ULL;
         }
         for (auto& kv : clkt_cell_quotas_) {
+            // Reset per-phase cell counters alongside clkt_bucket_progress_ so new phases
+            // start deficit accounting cleanly while lifetime totals persist.
+            kv.second.delivered_tokens = 0;
+            kv.second.committed_tokens = 0;
+            kv.second.records_served   = 0;
             const std::string& tk = kv.second.task;
             size_t cnt = std::max<size_t>(1, cells_per_task[tk]);
             auto sit = clkt_subquota_targets_.find(tk);
@@ -512,22 +628,54 @@ bool PretrainDataset::load_clkt_manifest_indexes() {
 
     // BUG-16: Distinguish explicit "pilot" mode from strict "full" production mode!
     std::string mode_str;
-    clkt_is_pilot_mode_ = (clkt_json_get_str(content, "mode", mode_str) && mode_str == "pilot");
+    const bool has_mode_str = clkt_json_get_str(content, "mode", mode_str);
+    clkt_is_pilot_mode_ = (has_mode_str && mode_str == "pilot");
+    const bool clkt_is_explicit_full = (has_mode_str && mode_str == "full");
+    if (has_mode_str && !clkt_is_pilot_mode_ && !clkt_is_explicit_full) {
+        std::cerr << "[Dataset][CLKT] Unknown manifest mode='" << mode_str
+                  << "' (expected 'pilot' or 'full')\n";
+        return false;
+    }
+
+    // PLAN_03 §2: Refuse manifests explicitly marked non-executable (validate_shards=False)
+    bool is_executable = true;
+    if (clkt_json_get_bool(content, "executable", is_executable) && !is_executable) {
+        std::cerr << "[Dataset][CLKT] Refusing non-executable manifest (executable=false): "
+                  << cfg_.manifest_path << "\n";
+        return false;
+    }
 
     // BUG-04 / BUG-08 / BUG-19: Parse paired_required, alignment_pct, fact_budget_pct, fact_max_repeats, max_group_repeats, total_tokens
     bool paired_req = true;
     (void)clkt_json_get_bool(content, "paired_required", paired_req);
     clkt_paired_required_ = paired_req;
 
-    uint64_t align_pct = 0;
-    if (clkt_json_get_u64(content, "alignment_pct", align_pct) && align_pct <= 50) {
-        clkt_alignment_weight_override_ = (float)align_pct / 100.0f;
+    double align_pct = 0.0;
+    if (clkt_json_has_key(content, "alignment_pct")) {
+        if (!clkt_json_get_double(content, "alignment_pct", align_pct) ||
+            !clkt_is_finite_double(align_pct) || !(align_pct >= 0.0 && align_pct < 100.0)) {
+            std::cerr << "[Dataset][CLKT] Invalid alignment_pct in manifest: " << cfg_.manifest_path << "\n";
+            return false;
+        }
+        if (align_pct <= 50.0) {
+            clkt_alignment_weight_override_ = (float)(align_pct / 100.0);
+        } else {
+            std::cerr << "[Dataset][CLKT] alignment_pct out of range [0, 50]: " << align_pct << "\n";
+            return false;
+        }
     }
     double fact_pct = 0.0;
-    if (clkt_json_get_double(content, "fact_budget_pct", fact_pct) && fact_pct > 0.0 && fact_pct < 50.0) {
+    if (clkt_json_has_key(content, "fact_budget_pct")) {
+        if (!clkt_json_get_double(content, "fact_budget_pct", fact_pct) ||
+            !clkt_is_finite_double(fact_pct) || !(fact_pct >= 0.0 && fact_pct < 100.0)) {
+            std::cerr << "[Dataset][CLKT] Invalid fact_budget_pct in manifest: " << cfg_.manifest_path << "\n";
+            return false;
+        }
+        if (!(fact_pct + align_pct < 100.0)) {
+            std::cerr << "[Dataset][CLKT] fact_budget_pct + alignment_pct >= 100 in manifest\n";
+            return false;
+        }
         clkt_fact_weight_override_ = (float)(fact_pct / 100.0);
-        // Prime fact_credit_ so locked source facts begin appearing on shard 1 (not after 20 shards)
-        fact_credit_ = 1.0 - (double)clkt_fact_weight_override_;
     }
     uint64_t fact_max_rep = 0;
     if (clkt_json_get_u64(content, "fact_max_repeats", fact_max_rep)) {
@@ -541,57 +689,145 @@ bool PretrainDataset::load_clkt_manifest_indexes() {
 
     // BUG-22: Parse top-level alignment_subquotas_total and per-phase budget_tokens / alignment_subquotas
     std::string subq_obj;
-    if (clkt_json_extract_delimited(content, "alignment_subquotas_total", '{', '}', subq_obj)) {
-        clkt_json_parse_u64_map(subq_obj, clkt_subquota_targets_);
+    if (clkt_json_has_key(content, "alignment_subquotas_total")) {
+        if (!clkt_json_extract_delimited(content, "alignment_subquotas_total", '{', '}', subq_obj) ||
+            !clkt_json_parse_u64_map(subq_obj, clkt_subquota_targets_)) {
+            std::cerr << "[Dataset][CLKT] Malformed alignment_subquotas_total in manifest\n";
+            return false;
+        }
     }
     clkt_phases_.clear();
     std::string phases_arr;
-    if (clkt_json_extract_delimited(content, "phases", '[', ']', phases_arr)) {
-        size_t pos = 0;
-        while ((pos = phases_arr.find("\"phase_tokens\"", pos)) != std::string::npos) {
-            // Walk backward tracking brace depth to find the enclosing phase '{' (not a sibling nested '{')
-            size_t os = std::string::npos;
-            {
-                int bdepth = 0;
-                for (size_t i = pos; i > 0; --i) {
-                    char c = phases_arr[i - 1];
-                    if (c == '}') ++bdepth;
-                    else if (c == '{') {
-                        if (bdepth == 0) { os = i - 1; break; }
-                        --bdepth;
+    if (clkt_json_has_key(content, "phases")) {
+        if (!clkt_json_extract_delimited(content, "phases", '[', ']', phases_arr)) {
+            std::cerr << "[Dataset][CLKT] Manifest 'phases' key is not a JSON array\n";
+            return false;
+        }
+        std::vector<std::string> phase_objs;
+        if (!clkt_json_extract_array_objects(phases_arr, phase_objs)) {
+            std::cerr << "[Dataset][CLKT] Malformed JSON array for manifest 'phases'\n";
+            return false;
+        }
+        std::vector<ClktPhaseTargets> parsed_phases;
+        bool has_any_explicit_idx = false;
+        for (const auto& pobj : phase_objs) {
+            ClktPhaseTargets pt;
+            uint64_t sl = 0;
+            if (!clkt_json_get_u64(pobj, "seq_len", sl) || sl == 0 || sl > UINT32_MAX) {
+                std::cerr << "[Dataset][CLKT] Manifest phase entry has missing/invalid seq_len\n";
+                return false;
+            }
+            pt.seq_len = (uint32_t)sl;
+            if (!clkt_json_get_u64(pobj, "phase_tokens", pt.phase_tokens) || pt.phase_tokens == 0) {
+                std::cerr << "[Dataset][CLKT] Manifest phase entry has missing/zero phase_tokens\n";
+                return false;
+            }
+            uint64_t parsed_idx = parsed_phases.size();
+            const bool key_has_idx = clkt_json_has_key(pobj, "phase_idx");
+            const bool has_idx = clkt_json_get_u64(pobj, "phase_idx", parsed_idx);
+            if (key_has_idx && !has_idx) {
+                std::cerr << "[Dataset][CLKT] Manifest phase entry has invalid non-uint phase_idx\n";
+                return false;
+            }
+            if (parsed_phases.empty()) {
+                has_any_explicit_idx = has_idx;
+            } else if (has_idx != has_any_explicit_idx) {
+                std::cerr << "[Dataset][CLKT] Inconsistent manifest phases: phase_idx must be present on all rows or none (row "
+                          << parsed_phases.size() << ")\n";
+                return false;
+            }
+            if (has_idx && parsed_idx != parsed_phases.size()) {
+                std::cerr << "[Dataset][CLKT] Manifest phase_idx out of order or duplicate: expected="
+                          << parsed_phases.size() << " got=" << parsed_idx << "\n";
+                return false;
+            }
+            std::string bt_obj, sq_obj;
+            if (clkt_json_has_key(pobj, "budget_tokens")) {
+                if (!clkt_json_extract_delimited(pobj, "budget_tokens", '{', '}', bt_obj) ||
+                    !clkt_json_parse_u64_map(bt_obj, pt.group_targets)) {
+                    std::cerr << "[Dataset][CLKT] Malformed budget_tokens in manifest phase "
+                              << parsed_phases.size() << "\n";
+                    return false;
+                }
+                if (!pt.group_targets.empty()) {
+                    uint64_t gsum = 0;
+                    for (const auto& kv : pt.group_targets) {
+                        if (kv.second > UINT64_MAX - gsum) {
+                            std::cerr << "[Dataset][CLKT] budget_tokens sum overflow in manifest phase "
+                                      << parsed_phases.size() << "\n";
+                            return false;
+                        }
+                        gsum += kv.second;
+                    }
+                    if (gsum != pt.phase_tokens) {
+                        std::cerr << "[Dataset][CLKT] Manifest phase " << parsed_phases.size()
+                                  << " budget_tokens sum (" << gsum << ") != phase_tokens ("
+                                  << pt.phase_tokens << ")\n";
+                        return false;
                     }
                 }
             }
-            if (os == std::string::npos) break;
-            int depth = 0; bool in_str = false; size_t oe = std::string::npos;
-            for (size_t i = os; i < phases_arr.size(); ++i) {
-                char c = phases_arr[i];
-                if (in_str) { if (c == '\\' && i + 1 < phases_arr.size()) { ++i; continue; } if (c == '"') in_str = false; continue; }
-                if (c == '"') { in_str = true; continue; }
-                if (c == '{') ++depth;
-                else if (c == '}') { if (--depth == 0) { oe = i; break; } }
+            if (clkt_json_has_key(pobj, "alignment_subquotas")) {
+                if (!clkt_json_extract_delimited(pobj, "alignment_subquotas", '{', '}', sq_obj) ||
+                    !clkt_json_parse_u64_map(sq_obj, pt.subquota_targets)) {
+                    std::cerr << "[Dataset][CLKT] Malformed alignment_subquotas in manifest phase "
+                              << parsed_phases.size() << "\n";
+                    return false;
+                }
             }
-            if (oe == std::string::npos) break;
-            std::string pobj = phases_arr.substr(os, oe - os + 1);
-            pos = std::max(pos + 14, oe + 1);
-            ClktPhaseTargets pt;
-            uint64_t sl = 0;
-            if (clkt_json_get_u64(pobj, "seq_len", sl)) pt.seq_len = (uint32_t)sl;
-            (void)clkt_json_get_u64(pobj, "phase_tokens", pt.phase_tokens);
-            std::string bt_obj, sq_obj;
-            if (clkt_json_extract_delimited(pobj, "budget_tokens", '{', '}', bt_obj)) {
-                clkt_json_parse_u64_map(bt_obj, pt.group_targets);
-            }
-            if (clkt_json_extract_delimited(pobj, "alignment_subquotas", '{', '}', sq_obj)) {
-                clkt_json_parse_u64_map(sq_obj, pt.subquota_targets);
-            }
-            if (pt.phase_tokens > 0) clkt_phases_.push_back(std::move(pt));
+            parsed_phases.push_back(std::move(pt));
         }
+        clkt_phases_ = std::move(parsed_phases);
+
+        // Validate manifest phases against dataset curriculum when phases are declared
+        if (!clkt_phases_.empty()) {
+            if (clkt_phases_.size() != cfg_.curriculum.size()) {
+                std::cerr << "[Dataset][CLKT] Manifest phase count mismatch: manifest="
+                          << clkt_phases_.size() << " dataset=" << cfg_.curriculum.size() << "\n";
+                return false;
+            }
+            uint64_t sum_phase_tokens = 0;
+            for (size_t i = 0; i < clkt_phases_.size(); ++i) {
+                if (clkt_phases_[i].seq_len != cfg_.curriculum[i].seq_len ||
+                    clkt_phases_[i].phase_tokens != cfg_.curriculum[i].target_tokens) {
+                    std::cerr << "[Dataset][CLKT] Manifest phase " << i << " mismatch: manifest=("
+                              << clkt_phases_[i].seq_len << ", " << clkt_phases_[i].phase_tokens
+                              << ") dataset=(" << cfg_.curriculum[i].seq_len << ", "
+                              << cfg_.curriculum[i].target_tokens << ")\n";
+                    return false;
+                }
+                if (clkt_phases_[i].phase_tokens > UINT64_MAX - sum_phase_tokens) {
+                    std::cerr << "[Dataset][CLKT] Manifest phase_tokens sum overflow\n";
+                    return false;
+                }
+                sum_phase_tokens += clkt_phases_[i].phase_tokens;
+            }
+            if (clkt_total_budget_tokens_ > 0 && sum_phase_tokens != clkt_total_budget_tokens_) {
+                std::cerr << "[Dataset][CLKT] Manifest phase_tokens sum (" << sum_phase_tokens
+                          << ") != total_tokens (" << clkt_total_budget_tokens_ << ")\n";
+                return false;
+            }
+        } else if (clkt_is_explicit_full) {
+            std::cerr << "[Dataset][CLKT] Full manifest has empty phases array\n";
+            return false;
+        } else if (clkt_is_pilot_mode_ && cfg_.curriculum.size() != 1) {
+            std::cerr << "[Dataset][CLKT] Standalone pilot manifest with empty phases requires a 1-phase trainer config (got "
+                      << cfg_.curriculum.size() << ")\n";
+            return false;
+        }
+    } else if (clkt_is_explicit_full) {
+        std::cerr << "[Dataset][CLKT] Full manifest missing required phases array\n";
+        return false;
+    } else if (clkt_is_pilot_mode_ && cfg_.curriculum.size() != 1) {
+        std::cerr << "[Dataset][CLKT] Standalone one-phase pilot manifest requires a 1-phase trainer config (got "
+                  << cfg_.curriculum.size() << ")\n";
+        return false;
     }
 
     size_t align_shards_loaded = 0, fact_shards_loaded = 0;
-    if (!parse_clkt_shard_array(content, "indexed_shards", false, align_shards_loaded)) return false;
-    if (!parse_clkt_shard_array(content, "fact_shards",    true,  fact_shards_loaded))  return false;
+    std::unordered_set<std::string> seen_record_ids;
+    if (!parse_clkt_shard_array(content, "indexed_shards", false, align_shards_loaded, seen_record_ids)) return false;
+    if (!parse_clkt_shard_array(content, "fact_shards",    true,  fact_shards_loaded,  seen_record_ids)) return false;
 
     // BUG-04: Reject paired manifest with zero indexed shards!
     if (clkt_paired_required_ && align_shards_loaded == 0) {
@@ -600,8 +836,30 @@ bool PretrainDataset::load_clkt_manifest_indexes() {
         return false;
     }
 
+    // PLAN_03 §2: Reject disagreement between requested fact budget and declared fact_shards!
+    bool any_phase_fact_target = false;
+    for (const auto& pt : clkt_phases_) {
+        auto fit = pt.group_targets.find("facts");
+        if (fit != pt.group_targets.end() && fit->second > 0) {
+            any_phase_fact_target = true;
+            break;
+        }
+    }
+    const bool fact_budget_requested = (fact_pct > 0.0) || any_phase_fact_target;
+    if ((fact_shards_loaded > 0) != fact_budget_requested) {
+        std::cerr << "[Dataset][CLKT] Fact shards (" << fact_shards_loaded
+                  << ") and requested fact budget (fact_budget_pct=" << fact_pct
+                  << ") disagree in: " << cfg_.manifest_path << "\n";
+        return false;
+    }
+
     // Apply phase targets before validating capacity (BUG-16 / BUG-22)
     apply_phase_clkt_targets(stage_idx_);
+    // Prime fact_credit_ from the effective phase weight (facts_target / phase_tokens) so locked
+    // source facts begin appearing on shard 1 and match the compiler's exact integer target.
+    if (clkt_fact_weight_override_ > 0.0f && clkt_fact_weight_override_ < 1.0f) {
+        fact_credit_ = 1.0 - (double)clkt_fact_weight_override_;
+    }
 
     // BUG-16 / BUG-22: Strict pre-launch capacity & task-coverage validation in production ("full") mode!
     if (clkt_paired_required_ && align_shards_loaded > 0) {
@@ -680,9 +938,233 @@ uint64_t PretrainDataset::clkt_committed_bucket_tokens(const std::string& group)
     return (it != clkt_bucket_progress_.end()) ? it->second.committed_tokens : 0ULL;
 }
 
-void PretrainDataset::reconcile_committed_batch(const ClktBatchMeta& meta, uint64_t non_pad_tokens) {
-    clkt_committed_total_tokens_.fetch_add(non_pad_tokens, std::memory_order_relaxed);
+uint64_t PretrainDataset::clkt_committed_record_count(const std::string& record_id) const {
     std::lock_guard<std::mutex> lock(clkt_quota_mtx_);
+    auto it = committed_records_.find(record_id);
+    return (it != committed_records_.end()) ? it->second : 0ULL;
+}
+
+uint64_t PretrainDataset::clkt_reserved_record_count(const std::string& record_id) const {
+    std::lock_guard<std::mutex> lock(clkt_quota_mtx_);
+    auto it = reserved_.find(record_id);
+    return (it != reserved_.end()) ? it->second : 0ULL;
+}
+
+uint64_t PretrainDataset::clkt_outstanding_reservations() const {
+    std::lock_guard<std::mutex> lock(clkt_quota_mtx_);
+    return (uint64_t)reservations_.size();
+}
+
+uint64_t PretrainDataset::clkt_next_reservation_id() const {
+    std::lock_guard<std::mutex> lock(clkt_quota_mtx_);
+    return next_reservation_id_;
+}
+
+std::unordered_map<std::string, uint64_t> PretrainDataset::clkt_group_targets() const {
+    std::lock_guard<std::mutex> lock(clkt_quota_mtx_);
+    std::unordered_map<std::string, uint64_t> out;
+    for (const auto& kv : clkt_bucket_progress_) out[kv.first] = kv.second.target_tokens;
+    return out;
+}
+
+std::unordered_map<std::string, uint64_t> PretrainDataset::clkt_group_committed_nonpad() const {
+    std::lock_guard<std::mutex> lock(clkt_quota_mtx_);
+    std::unordered_map<std::string, uint64_t> out;
+    for (const auto& kv : clkt_bucket_progress_) out[kv.first] = kv.second.committed_tokens;
+    return out;
+}
+
+std::unordered_map<std::string, uint64_t> PretrainDataset::clkt_fact_committed_counts() const {
+    std::lock_guard<std::mutex> lock(clkt_quota_mtx_);
+    return clkt_fact_exposures_;
+}
+
+bool PretrainDataset::clkt_quota_gap_ok(
+    const std::unordered_map<std::string, uint64_t>& committed_by_group,
+    uint64_t tolerance_tokens, std::string* err) const {
+    std::lock_guard<std::mutex> lock(clkt_quota_mtx_);
+    for (const auto& kv : clkt_bucket_progress_) {
+        const std::string& group = kv.first;
+        const uint64_t target = kv.second.target_tokens;
+        if (target == 0) continue;
+        auto cit = committed_by_group.find(group);
+        const uint64_t actual = (cit != committed_by_group.end()) ? cit->second : 0ULL;
+        const uint64_t gap = (actual >= target) ? (actual - target) : (target - actual);
+        if (gap > tolerance_tokens) {
+            if (err) {
+                std::ostringstream os;
+                os << "group=" << group << " target=" << target << " actual=" << actual
+                   << " gap=" << gap << " tolerance=" << tolerance_tokens;
+                *err = os.str();
+            }
+            return false;
+        }
+    }
+    return true;
+}
+
+bool PretrainDataset::eligible_locked(const std::string& id) const {
+    if (!clkt_fact_max_repeats_) return true;
+    uint64_t committed = 0, reserved = 0;
+    auto ci = committed_records_.find(id);
+    if (ci != committed_records_.end()) committed = ci->second;
+    auto ri = reserved_.find(id);
+    if (ri != reserved_.end()) reserved = ri->second;
+    return committed + reserved < (uint64_t)clkt_fact_max_repeats_;
+}
+
+void PretrainDataset::register_reservation_locked(const PairSpan& sp, uint32_t tokens) {
+    if (sp.fact_id.empty()) return;
+    if (sp.record_id.empty())
+        throw std::logic_error("fact span has empty record_id");
+    if (sp.reservation_id == 0)
+        throw std::logic_error("fact span missing reservation_id");
+    if (reservations_.count(sp.reservation_id))
+        throw std::logic_error("duplicate reservation_id");
+    reservations_[sp.reservation_id] = ReservationInfo{sp.record_id, tokens};
+    reserved_[sp.record_id] += 1;
+    reserved_tokens_[sp.record_id] += tokens;
+}
+
+void PretrainDataset::settle_locked(const PairSpan& sp, bool accepted) {
+    if (sp.fact_id.empty()) return;
+    if (sp.reservation_id == 0)
+        throw std::logic_error("fact span missing reservation_id on settlement");
+    auto it = reservations_.find(sp.reservation_id);
+    if (it == reservations_.end())
+        throw std::logic_error("double or unknown reservation settlement");
+    if (it->second.record_id != sp.record_id)
+        throw std::logic_error("reservation record_id mismatch on settlement");
+    uint32_t toks = it->second.tokens;
+    reservations_.erase(it);
+    auto rit = reserved_.find(sp.record_id);
+    if (rit == reserved_.end() || rit->second == 0)
+        throw std::logic_error("reserved count underflow");
+    --rit->second;
+    auto tit = reserved_tokens_.find(sp.record_id);
+    if (tit != reserved_tokens_.end()) {
+        if (tit->second <= (uint64_t)toks) reserved_tokens_.erase(tit);
+        else tit->second -= (uint64_t)toks;
+    }
+    if (accepted) {
+        ++committed_records_[sp.record_id];
+        ++clkt_fact_exposures_[sp.fact_id];
+    }
+}
+
+void PretrainDataset::discard_spans(const std::vector<PairSpan>& spans) {
+    if (spans.empty()) return;
+    std::lock_guard<std::mutex> lock(clkt_quota_mtx_);
+    for (const auto& sp : spans) {
+        if (!sp.fact_id.empty()) {
+            uint64_t span_toks = (sp.end > sp.begin) ? (uint64_t)(sp.end - sp.begin) : 0ULL;
+            settle_locked(sp, false);
+            auto fit = clkt_bucket_progress_.find("facts");
+            if (fit != clkt_bucket_progress_.end()) {
+                fit->second.delivered_tokens = (fit->second.delivered_tokens > span_toks)
+                    ? (fit->second.delivered_tokens - span_toks) : 0ULL;
+            }
+        } else if (!sp.task.empty()) {
+            // P1-M2 / P3-M4: Roll back unread alignment exposure & delivery counts on shard discard!
+            if (!sp.group_id.empty()) {
+                auto git = clkt_group_exposures_.find(sp.group_id);
+                if (git != clkt_group_exposures_.end() && git->second > 0) --git->second;
+            }
+            uint64_t span_toks = (sp.end > sp.begin) ? (uint64_t)(sp.end - sp.begin) : 0ULL;
+            std::string ckey = sp.task + "|" + sp.src_lang + "|" + sp.tgt_lang;
+            auto cit = clkt_cell_quotas_.find(ckey);
+            if (cit != clkt_cell_quotas_.end()) {
+                cit->second.delivered_tokens = (cit->second.delivered_tokens > span_toks)
+                    ? (cit->second.delivered_tokens - span_toks) : 0ULL;
+                if (cit->second.records_served > 0) --cit->second.records_served;
+            }
+            auto bit = clkt_bucket_progress_.find("alignment");
+            if (bit != clkt_bucket_progress_.end()) {
+                bit->second.delivered_tokens = (bit->second.delivered_tokens > span_toks)
+                    ? (bit->second.delivered_tokens - span_toks) : 0ULL;
+            }
+        }
+    }
+}
+
+void PretrainDataset::discard_shard_from(const std::shared_ptr<Shard>& shard, uint32_t from_pos) {
+    if (!shard) return;
+    const uint32_t span_from = std::min<uint32_t>(from_pos, (uint32_t)shard->sample_spans.size());
+    std::vector<PairSpan> todo;
+    for (uint32_t i = span_from; i < shard->sample_spans.size(); ++i) {
+        for (auto& sp : shard->sample_spans[i]) {
+            if (!sp.fact_id.empty() || !sp.task.empty()) todo.push_back(std::move(sp));
+        }
+        shard->sample_spans[i].clear();
+    }
+    if (!todo.empty()) discard_spans(todo);
+
+    // Roll back unread delivered_tokens for non-fact, non-alignment prose shards (e.g. "general",
+    // "knowledge") so checkpoint save_sampler_state() / pause / phase-switch queue discards do not
+    // leak phantom delivered_tokens and bias cross-bucket deficit scheduling away from prose.
+    if (!cfg_.manifest_path.empty() && !shard->budget_group.empty() &&
+        shard->budget_group != "facts" && shard->budget_group != "alignment" &&
+        shard->seq_len > 0 && from_pos < shard->n_samples) {
+        const size_t begin_tok = std::min<size_t>((size_t)from_pos * shard->seq_len, shard->tokens.size());
+        const size_t end_tok   = std::min<size_t>((size_t)shard->n_samples * shard->seq_len, shard->tokens.size());
+        uint64_t np_drop = 0;
+        for (size_t t = begin_tok; t < end_tok; ++t) {
+            if (shard->tokens[t] != cfg_.pad_id) ++np_drop;
+        }
+        shard->n_samples = from_pos;
+        if (np_drop > 0) {
+            std::lock_guard<std::mutex> lock(clkt_quota_mtx_);
+            auto bit = clkt_bucket_progress_.find(shard->budget_group);
+            if (bit != clkt_bucket_progress_.end()) {
+                bit->second.delivered_tokens = (bit->second.delivered_tokens > np_drop)
+                    ? (bit->second.delivered_tokens - np_drop) : 0ULL;
+            }
+        }
+    }
+}
+
+void PretrainDataset::discard_all_queued() {
+    for (auto& as : active_shards_) discard_shard_from(as.shard, as.pos);
+    active_shards_.clear();
+    if (leftover_shard_) {
+        discard_shard_from(leftover_shard_, leftover_pos_);
+        leftover_shard_.reset();
+    }
+    leftover_pos_ = 0;
+    initial_fill_done_ = false;
+    admitted_count_ = 0;
+    std::deque<std::shared_ptr<Shard>> dropped;
+    {
+        std::lock_guard<std::mutex> lock(ring_mtx_);
+        dropped.swap(ready_shards_);
+    }
+    for (auto& sh : dropped) discard_shard_from(sh, 0);
+}
+
+void PretrainDataset::reconcile_committed_batch(const ClktBatchMeta& meta, uint64_t non_pad_tokens) {
+    std::lock_guard<std::mutex> lock(clkt_quota_mtx_);
+    // Pre-validate all fact span reservations atomically BEFORE mutating any state (P3-L4)
+    {
+        std::unordered_set<uint64_t> batch_rids;
+        for (const auto& spans : meta.sample_spans) {
+            for (const auto& sp : spans) {
+                if (sp.fact_id.empty()) continue;
+                if (sp.reservation_id == 0)
+                    throw std::logic_error("fact span missing reservation_id on settlement");
+                if (!batch_rids.insert(sp.reservation_id).second)
+                    throw std::logic_error("duplicate reservation_id within batch settlement");
+                auto it = reservations_.find(sp.reservation_id);
+                if (it == reservations_.end())
+                    throw std::logic_error("double or unknown reservation settlement");
+                if (it->second.record_id != sp.record_id)
+                    throw std::logic_error("reservation record_id mismatch on settlement");
+                auto rit = reserved_.find(sp.record_id);
+                if (rit == reserved_.end() || rit->second == 0)
+                    throw std::logic_error("reserved count underflow");
+            }
+        }
+    }
+    clkt_committed_total_tokens_.fetch_add(non_pad_tokens, std::memory_order_relaxed);
     // BUG-22: Reconcile per-sample non-PAD tokens into their exact budget_group ONLY on committed optimizer steps!
     for (size_t i = 0; i < meta.sample_budget_groups.size(); ++i) {
         const std::string& bg = meta.sample_budget_groups[i];
@@ -695,8 +1177,9 @@ void PretrainDataset::reconcile_committed_batch(const ClktBatchMeta& meta, uint6
         for (const auto& sp : spans) {
             uint64_t span_toks = (sp.end > sp.begin) ? (uint64_t)(sp.end - sp.begin) : 0ULL;
             if (!sp.fact_id.empty()) {
-                // BUG-19: Track committed per-fact exposures separately from alignment spans!
-                clkt_fact_exposures_[sp.fact_id]++;
+                // BUG-19 / PLAN_03: settle fact reservation into committed_records_ + per-fact exposures.
+                // Bucket totals are already accounted by sample_non_pad_tokens above.
+                settle_locked(sp, true);
                 continue;
             }
             clkt_committed_align_tokens_.fetch_add(span_toks, std::memory_order_relaxed);
@@ -709,7 +1192,39 @@ void PretrainDataset::reconcile_committed_batch(const ClktBatchMeta& meta, uint6
     }
 }
 
-void PretrainDataset::report_clkt_quotas(std::ostream& os) const {
+void PretrainDataset::discard_batch(const ClktBatchMeta& meta) {
+    std::lock_guard<std::mutex> lock(clkt_quota_mtx_);
+    // Pre-validate all fact span reservations atomically BEFORE mutating any state (P3-L4)
+    {
+        std::unordered_set<uint64_t> batch_rids;
+        for (const auto& spans : meta.sample_spans) {
+            for (const auto& sp : spans) {
+                if (sp.fact_id.empty()) continue;
+                if (sp.reservation_id == 0)
+                    throw std::logic_error("fact span missing reservation_id on settlement");
+                if (!batch_rids.insert(sp.reservation_id).second)
+                    throw std::logic_error("duplicate reservation_id within batch discard");
+                auto it = reservations_.find(sp.reservation_id);
+                if (it == reservations_.end())
+                    throw std::logic_error("double or unknown reservation settlement");
+                if (it->second.record_id != sp.record_id)
+                    throw std::logic_error("reservation record_id mismatch on settlement");
+                auto rit = reserved_.find(sp.record_id);
+                if (rit == reserved_.end() || rit->second == 0)
+                    throw std::logic_error("reserved count underflow");
+            }
+        }
+    }
+    for (const auto& spans : meta.sample_spans) {
+        for (const auto& sp : spans) {
+            if (!sp.fact_id.empty()) settle_locked(sp, false);
+        }
+    }
+}
+
+void PretrainDataset::report_clkt_quotas(
+    std::ostream& os,
+    const std::unordered_map<std::string, uint64_t>* committed_override) const {
     std::lock_guard<std::mutex> lock(clkt_quota_mtx_);
     uint64_t tot = clkt_committed_total_tokens_.load(std::memory_order_relaxed);
     uint64_t aln = clkt_committed_align_tokens_.load(std::memory_order_relaxed);
@@ -724,13 +1239,19 @@ void PretrainDataset::report_clkt_quotas(std::ostream& os) const {
        << " populated_cells=" << clkt_cell_quotas_.size() << "\n";
     // BUG-22: Bucket deviation report
     for (const auto& kv : clkt_bucket_progress_) {
+        uint64_t bucket_committed = kv.second.committed_tokens;
+        if (committed_override) {
+            auto oit = committed_override->find(kv.first);
+            if (oit != committed_override->end()) bucket_committed = oit->second;
+        }
         double dev_pct = (kv.second.target_tokens > 0)
-            ? (100.0 * ((double)kv.second.committed_tokens - (double)kv.second.target_tokens) / (double)kv.second.target_tokens)
+            ? (100.0 * ((double)bucket_committed - (double)kv.second.target_tokens) / (double)kv.second.target_tokens)
             : 0.0;
         os << "  bucket=" << kv.first
            << " target=" << kv.second.target_tokens
            << " delivered=" << kv.second.delivered_tokens
-           << " committed=" << kv.second.committed_tokens
+           << " committed=" << bucket_committed
+           << " committed_nonpad=" << bucket_committed
            << " dev_pct=" << dev_pct << "%\n";
     }
     // BUG-22: Per-task & per-direction cell report
@@ -760,41 +1281,138 @@ void PretrainDataset::report_clkt_quotas(std::ostream& os) const {
            << " unique_facts=" << clkt_fact_exposures_.size()
            << " min=" << fmin << " max=" << fmax
            << " mean=" << ((double)fsum / (double)clkt_fact_exposures_.size()) << "\n";
+        // Per-fact committed counts are required for paired-arm parity checks.
+        for (const auto& kv : clkt_fact_exposures_) {
+            os << "  fact_committed=" << kv.first << ":" << kv.second << "\n";
+        }
     }
 }
 
 void PretrainDataset::transition_phase(uint32_t new_stage, uint32_t new_seq) {
+    if (new_stage >= cfg_.curriculum.size() || !new_seq ||
+        cfg_.curriculum[new_stage].seq_len != new_seq)
+        throw std::invalid_argument("unknown stage or wrong stride");
+    if (stage_idx_ == new_stage && current_seq_len() == new_seq) return;
     // P4.05 / BUG-22: Synchronize phase transition even when seq_len does NOT change (same seq, new quotas).
-    pause_prefetch_.store(true, std::memory_order_release);
-    ring_cv_not_full_.notify_all();
-    for (int spin = 0; spin < 200 && !prefetch_is_paused_.load(std::memory_order_acquire) && prefetch_thread_.joinable(); ++spin) {
-        std::this_thread::sleep_for(std::chrono::milliseconds(1));
-    }
-    if (new_stage < cfg_.curriculum.size()) stage_idx_ = new_stage;
-    if (new_seq > 0) {
-        cfg_.seq_len = new_seq;
-        seq_len_atomic_.store(new_seq, std::memory_order_release);
-    }
+    ProducerPause guard(*this);
+    stage_idx_ = new_stage;
+    cfg_.seq_len = new_seq;
+    seq_len_atomic_.store(new_seq, std::memory_order_release);
     generation_.fetch_add(1, std::memory_order_acq_rel);
+    discard_all_queued();
     apply_phase_clkt_targets(stage_idx_);
     update_lang_weights();
     rebuild_distribution();
-    active_shards_.clear();
     initial_fill_done_ = false;
     admitted_count_    = 0;
-    leftover_shard_.reset();
-    leftover_pos_ = 0;
-    flush_ready_shards();
-    pause_prefetch_.store(false, std::memory_order_release);
-    ring_cv_not_full_.notify_all();
 }
 
-bool PretrainDataset::save_sampler_state(const std::string& path, int step, int world_size, uint64_t ckpt_gen) {
-    // P4.08 / BUG-10: Freeze producer while snapshotting RNG + stage + generation + quotas + cursors atomically.
-    pause_prefetch_.store(true, std::memory_order_release);
-    ring_cv_not_full_.notify_all();
-    for (int spin = 0; spin < 200 && !prefetch_is_paused_.load(std::memory_order_acquire) && prefetch_thread_.joinable(); ++spin) {
-        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+void PretrainDataset::set_single_stage_seq_len(uint32_t new_seq) {
+    if (new_seq == 0) throw std::invalid_argument("set_single_stage_seq_len: seq_len must be > 0");
+    if (!cfg_.manifest_path.empty()) {
+        throw std::logic_error("set_single_stage_seq_len: disallowed when CLKT manifest is loaded");
+    }
+    if (cfg_.curriculum.size() != 1) {
+        throw std::logic_error("set_single_stage_seq_len: only valid for single-stage legacy configs");
+    }
+    if (stage_idx_ == 0 && current_seq_len() == new_seq && cfg_.curriculum[0].seq_len == new_seq) return;
+    ProducerPause guard(*this);
+    stage_idx_ = 0;
+    cfg_.curriculum[0].seq_len = new_seq;
+    cfg_.seq_len = new_seq;
+    seq_len_atomic_.store(new_seq, std::memory_order_release);
+    generation_.fetch_add(1, std::memory_order_acq_rel);
+    discard_all_queued();
+    apply_phase_clkt_targets(stage_idx_);
+    update_lang_weights();
+    rebuild_distribution();
+    initial_fill_done_ = false;
+    admitted_count_    = 0;
+}
+
+static bool parse_strict_i64(const std::string& s, int64_t& out) {
+    if (s.empty()) return false;
+    char* end = nullptr;
+    errno = 0;
+    long long v = std::strtoll(s.c_str(), &end, 10);
+    if (errno != 0 || !end || *end != '\0') return false;
+    out = static_cast<int64_t>(v);
+    return true;
+}
+
+static bool parse_strict_u64(const std::string& s, uint64_t& out) {
+    if (s.empty() || s[0] == '-') return false;
+    char* end = nullptr;
+    errno = 0;
+    unsigned long long v = std::strtoull(s.c_str(), &end, 10);
+    if (errno != 0 || !end || *end != '\0') return false;
+    out = static_cast<uint64_t>(v);
+    return true;
+}
+
+static bool parse_strict_u32(const std::string& s, uint32_t& out) {
+    uint64_t v = 0;
+    if (!parse_strict_u64(s, v) || v > UINT32_MAX) return false;
+    out = static_cast<uint32_t>(v);
+    return true;
+}
+
+static bool parse_strict_double(const std::string& s, double& out) {
+    if (s.empty()) return false;
+    char c0 = s[0];
+    if (c0 != '-' && c0 != '+' && c0 != '.' && (c0 < '0' || c0 > '9')) return false;
+    char* end = nullptr;
+    errno = 0;
+    double v = std::strtod(s.c_str(), &end);
+    if (errno != 0 || !end || *end != '\0' || !clkt_is_finite_double(v)) return false;
+    out = v;
+    return true;
+}
+
+static bool split_strict_tabs(const std::string& s, size_t expected_cols, std::vector<std::string>& out) {
+    out.clear();
+    size_t start = 0;
+    while (true) {
+        size_t t = s.find('\t', start);
+        if (t == std::string::npos) {
+            out.push_back(s.substr(start));
+            break;
+        }
+        out.push_back(s.substr(start, t - start));
+        start = t + 1;
+    }
+    return out.size() == expected_cols;
+}
+
+std::string PretrainDataset::schedule_identity() const {
+    std::ostringstream os;
+    os.imbue(std::locale::classic());
+    for (size_t i = 0; i < cfg_.curriculum.size(); ++i) {
+        if (i) os << ',';
+        os << cfg_.curriculum[i].seq_len << ':' << cfg_.curriculum[i].target_tokens
+           << ':' << cfg_.curriculum[i].name.size() << ':' << cfg_.curriculum[i].name;
+    }
+    return clkt_sha256_str(os.str());
+}
+
+bool PretrainDataset::save_sampler_state(const std::string& path, int step, int world_size, uint64_t ckpt_gen, int rank) {
+    // P4.08 / BUG-10 / PLAN_03: Freeze producer while snapshotting RNG + stage + generation + quotas + cursors atomically.
+    ProducerPause guard(*this);
+    if (clkt_fact_max_repeats_ > 0 && world_size > 1) {
+        std::cerr << "[Dataset][CLKT] Capped fact-repeat experiment cannot run multi-rank (world_size="
+                  << world_size << "); refusing snapshot\n";
+        return false;
+    }
+    // Snapshot only at a settled step: release queued sample reservations in both the live
+    // dataset and the snapshot so uninterrupted continuation matches restored replay.
+    discard_all_queued();
+    {
+        std::lock_guard<std::mutex> qlock(clkt_quota_mtx_);
+        if (!reservations_.empty()) {
+            std::cerr << "[Dataset][CLKT] Refusing snapshot with " << reservations_.size()
+                      << " outstanding fact reservations (step metadata not settled)\n";
+            return false;
+        }
     }
     std::string tmp = path + ".tmp";
     std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
@@ -802,11 +1420,13 @@ bool PretrainDataset::save_sampler_state(const std::string& path, int step, int 
     if (out) {
         std::lock_guard<std::mutex> lock(dist_mtx_);
         std::lock_guard<std::mutex> qlock(clkt_quota_mtx_);
-        out << "CLKT_SAMPLER_V2\n";
+        out << "CLKT_SAMPLER_V3\n";
         out << "step=" << step << "\n";
         out << "ckpt_gen=" << ckpt_gen << "\n";
+        out << "rank=" << rank << "\n";
         out << "world_size=" << world_size << "\n";
         out << "manifest_sha256=" << clkt_manifest_sha256_ << "\n";
+        out << "schedule_id=" << schedule_identity() << "\n";
         out << "stage_idx=" << stage_idx_ << "\n";
         out << "seq_len=" << seq_len_atomic_.load() << "\n";
         out << "generation=" << generation_.load() << "\n";
@@ -820,6 +1440,8 @@ bool PretrainDataset::save_sampler_state(const std::string& path, int step, int 
         out << "clkt_too_long=" << clkt_too_long_.load() << "\n";
         out << "clkt_committed_align=" << clkt_committed_align_tokens_.load() << "\n";
         out << "clkt_committed_total=" << clkt_committed_total_tokens_.load() << "\n";
+        out << "next_reservation_id=" << next_reservation_id_ << "\n";
+        out << "outstanding_reservations=" << reservations_.size() << "\n";
         out << "initial_fill_done=" << (initial_fill_done_ ? 1 : 0) << "\n";
         out << "admitted_count=" << admitted_count_ << "\n";
         std::ostringstream s1, s2, s3;
@@ -847,6 +1469,10 @@ bool PretrainDataset::save_sampler_state(const std::string& path, int step, int 
         for (const auto& kv : clkt_fact_delivered_) {
             out << "fdel=" << kv.first << "\t" << kv.second << "\n";
         }
+        for (const auto& kv : committed_records_) {
+            out << "committed_rec=" << kv.first << "\t" << kv.second << "\n";
+        }
+        out << "END_CLKT_SAMPLER_V3\n";
         out.flush();
         ok = out.good();
     }
@@ -856,129 +1482,343 @@ bool PretrainDataset::save_sampler_state(const std::string& path, int step, int 
         fs::rename(tmp, path, ec);
         ok = !ec;
     }
-    pause_prefetch_.store(false, std::memory_order_release);
-    ring_cv_not_full_.notify_all();
     return ok;
 }
 
-bool PretrainDataset::load_sampler_state(const std::string& path, int expected_world_size, int expected_step) {
-    // P4.08 / BUG-10: Restore before prefetch, matching step, world_size, AND manifest content SHA-256!
+bool PretrainDataset::load_sampler_state(const std::string& path, int expected_world_size, int expected_step,
+                                         int expected_rank, uint64_t expected_ckpt_gen) {
+    // Load into a fresh, deferred, initialized dataset only: reject a running or non-deferred producer!
+    if (prefetch_thread_.joinable() || stop_flag_.load(std::memory_order_acquire) ||
+        !cfg_.defer_prefetch || files_.empty()) {
+        std::cerr << "[Dataset][CLKT] load_sampler_state() requires a fresh, initialized, deferred dataset\n";
+        return false;
+    }
+    if (clkt_fact_max_repeats_ > 0 && expected_world_size > 1) {
+        std::cerr << "[Dataset][CLKT] Capped fact-repeat experiment cannot resume multi-rank (world_size="
+                  << expected_world_size << ")\n";
+        return false;
+    }
     std::ifstream in(path);
     if (!in) return false;
     std::string hdr;
-    if (!std::getline(in, hdr) || (hdr != "CLKT_SAMPLER_V2" && hdr != "CLKT_SAMPLER_V1")) return false;
-    if (!clkt_manifest_sha256_.empty() && hdr != "CLKT_SAMPLER_V2") {
-        std::cerr << "[Dataset][CLKT] Rejecting legacy sampler state without manifest_sha256\n";
+    if (!std::getline(in, hdr)) {
+        std::cerr << "[Dataset][CLKT] Rejecting empty sampler state file\n";
         return false;
     }
+    while (!hdr.empty() && (hdr.back() == '\r' || hdr.back() == '\n')) hdr.pop_back();
+    if (hdr != "CLKT_SAMPLER_V3") {
+        std::cerr << "[Dataset][CLKT] Rejecting ambiguous/legacy sampler state version\n";
+        return false;
+    }
+
+    // Parse completely into temporaries and validate everything BEFORE publishing to *this.
+    bool seen_step = false, seen_ckpt_gen = false, seen_world = false, seen_rank = false;
+    bool seen_hash = false, seen_schedule = false, seen_stage = false, seen_seq = false, seen_gen = false;
+    bool seen_rng = false, seen_mix_rng = false, seen_fact_rng = false, seen_end = false;
+    int64_t parsed_step = -1, parsed_world = -1, parsed_rank = -1;
+    uint64_t parsed_ckpt_gen = 0;
+    std::string parsed_hash, parsed_schedule;
+    uint32_t parsed_stage = 0, parsed_seq = 0;
+    uint64_t parsed_gen = 1;
+    uint64_t parsed_indexed_cursor = indexed_cursor_;
+    uint64_t parsed_fact_cursor = fact_cursor_;
+    double   parsed_fact_credit = fact_credit_;
+    uint64_t parsed_pilot_epoch = clkt_pilot_epoch_.load(std::memory_order_relaxed);
+    uint64_t parsed_tokens_consumed = tokens_consumed_.load(std::memory_order_relaxed);
+    uint64_t parsed_clkt_consumed = clkt_consumed_.load(std::memory_order_relaxed);
+    uint64_t parsed_clkt_skipped = clkt_skipped_.load(std::memory_order_relaxed);
+    uint64_t parsed_clkt_too_long = clkt_too_long_.load(std::memory_order_relaxed);
+    uint64_t parsed_clkt_committed_align = clkt_committed_align_tokens_.load(std::memory_order_relaxed);
+    uint64_t parsed_clkt_committed_total = clkt_committed_total_tokens_.load(std::memory_order_relaxed);
+    bool     parsed_initial_fill_done = initial_fill_done_;
+    uint32_t parsed_admitted_count = admitted_count_;
+    std::mt19937_64 parsed_rng = rng_;
+    std::mt19937_64 parsed_mix_rng = mix_rng_;
+    std::mt19937_64 parsed_fact_rng = fact_rng_;
+    std::unordered_map<std::string, uint32_t> parsed_group_exposures;
+    std::vector<std::pair<std::string, ClktCellQuota>> file_cell_overrides;
+    std::unordered_map<std::string, ClktBucketProgress> parsed_bucket_progress;
+    std::unordered_map<std::string, uint64_t> parsed_fact_exposures;
+    std::unordered_map<std::string, uint32_t> parsed_fact_delivered;
+    std::unordered_map<std::string, uint64_t> parsed_committed_records;
+    uint64_t parsed_next_reservation_id = next_reservation_id_;
+    bool seen_next_reservation_id = false;
+    uint64_t parsed_outstanding_reservations = 0;
+    bool seen_outstanding_reservations = false;
+
+    auto parse_strict_rng = [](const std::string& val, std::mt19937_64& out_rng) -> bool {
+        std::istringstream ss(val);
+        if (!(ss >> out_rng)) return false;
+        std::string extra;
+        if (ss >> extra) return false;
+        return true;
+    };
+
     std::string ln;
-    bool seen_hash = false;
-    std::lock_guard<std::mutex> qlock(clkt_quota_mtx_);
-    clkt_group_exposures_.clear();
+    std::vector<std::string> cols;
     while (std::getline(in, ln)) {
+        while (!ln.empty() && (ln.back() == '\r' || ln.back() == '\n')) ln.pop_back();
+        if (ln.empty()) continue;
+        if (seen_end) return false; // trailing content after END trailer
+        if (ln == "END_CLKT_SAMPLER_V3") {
+            seen_end = true;
+            continue;
+        }
         size_t eq = ln.find('=');
-        if (eq == std::string::npos) continue;
+        if (eq == std::string::npos) return false;
         std::string k = ln.substr(0, eq);
         std::string v = ln.substr(eq + 1);
-        if (k == "world_size" && expected_world_size > 0 && std::stoi(v) != expected_world_size) {
-            std::cerr << "[Dataset][CLKT] Sampler resume world_size mismatch: saved=" << v
-                      << " current=" << expected_world_size << "\n";
-            return false;
-        }
-        if (k == "step" && expected_step >= 0 && std::stoi(v) != expected_step) {
-            std::cerr << "[Dataset][CLKT] Sampler resume step mismatch: saved=" << v
-                      << " model_step=" << expected_step << "\n";
-            return false;
-        }
-        if (k == "manifest_sha256") {
+        if (k == "world_size") {
+            if (!parse_strict_i64(v, parsed_world) || parsed_world <= 0) return false;
+            seen_world = true;
+        } else if (k == "rank") {
+            if (!parse_strict_i64(v, parsed_rank) || parsed_rank < 0) return false;
+            seen_rank = true;
+        } else if (k == "step") {
+            if (!parse_strict_i64(v, parsed_step) || parsed_step < 0) return false;
+            seen_step = true;
+        } else if (k == "ckpt_gen") {
+            if (!parse_strict_u64(v, parsed_ckpt_gen)) return false;
+            seen_ckpt_gen = true;
+        } else if (k == "manifest_sha256") {
+            parsed_hash = v;
             seen_hash = true;
-            if (!clkt_manifest_sha256_.empty() && v != clkt_manifest_sha256_) {
-                std::cerr << "[Dataset][CLKT] Sampler resume manifest_sha256 mismatch: saved=" << v
-                          << " current=" << clkt_manifest_sha256_ << "\n";
-                return false;
-            }
-        }
-        else if (k == "stage_idx") stage_idx_ = (uint32_t)std::stoul(v);
-        else if (k == "seq_len") { cfg_.seq_len = (uint32_t)std::stoul(v); seq_len_atomic_.store(cfg_.seq_len); }
-        else if (k == "generation") generation_.store(std::stoull(v));
-        else if (k == "indexed_cursor") indexed_cursor_ = std::stoull(v);
-        else if (k == "fact_cursor") fact_cursor_ = std::stoull(v);
-        else if (k == "fact_credit") fact_credit_ = std::stod(v);
-        else if (k == "pilot_epoch") clkt_pilot_epoch_.store(std::stoull(v));
-        else if (k == "tokens_consumed") tokens_consumed_.store(std::stoull(v));
-        else if (k == "clkt_consumed") clkt_consumed_.store(std::stoull(v));
-        else if (k == "clkt_skipped") clkt_skipped_.store(std::stoull(v));
-        else if (k == "clkt_too_long") clkt_too_long_.store(std::stoull(v));
-        else if (k == "clkt_committed_align") clkt_committed_align_tokens_.store(std::stoull(v));
-        else if (k == "clkt_committed_total") clkt_committed_total_tokens_.store(std::stoull(v));
-        else if (k == "initial_fill_done") initial_fill_done_ = (std::stoi(v) != 0);
-        else if (k == "admitted_count") admitted_count_ = (uint32_t)std::stoul(v);
-        else if (k == "rng") { std::istringstream ss(v); ss >> rng_; }
-        else if (k == "mix_rng") { std::istringstream ss(v); ss >> mix_rng_; }
-        else if (k == "fact_rng") { std::istringstream ss(v); ss >> fact_rng_; }
-        else if (k == "grp") {
-            size_t t = v.find('\t');
-            if (t != std::string::npos) clkt_group_exposures_[v.substr(0, t)] = (uint32_t)std::stoul(v.substr(t + 1));
-        }
-        else if (k == "cell") {
-            std::istringstream cs(v);
-            std::string ckey;
-            uint64_t tgt=0, del=0, com=0, nrec=0;
-            if (std::getline(cs, ckey, '\t') && (cs >> tgt >> del >> com >> nrec)) {
-                auto& cq = clkt_cell_quotas_[ckey];
-                cq.target_tokens = tgt; cq.delivered_tokens = del;
-                cq.committed_tokens = com; cq.records_served = nrec;
-            }
-        }
-        else if (k == "bkt") {
-            std::istringstream bs(v);
-            std::string bkey;
-            uint64_t tgt=0, del=0, com=0;
-            if (std::getline(bs, bkey, '\t') && (bs >> tgt >> del >> com)) {
-                auto& bp = clkt_bucket_progress_[bkey];
-                bp.target_tokens = tgt; bp.delivered_tokens = del; bp.committed_tokens = com;
-            }
-        }
-        else if (k == "fexp") {
-            size_t t = v.find('\t');
-            if (t != std::string::npos) clkt_fact_exposures_[v.substr(0, t)] = std::stoull(v.substr(t + 1));
-        }
-        else if (k == "fdel") {
-            size_t t = v.find('\t');
-            if (t != std::string::npos) clkt_fact_delivered_[v.substr(0, t)] = (uint32_t)std::stoul(v.substr(t + 1));
+        } else if (k == "schedule_id") {
+            parsed_schedule = v;
+            seen_schedule = true;
+        } else if (k == "stage_idx") {
+            if (!parse_strict_u32(v, parsed_stage)) return false;
+            seen_stage = true;
+        } else if (k == "seq_len") {
+            if (!parse_strict_u32(v, parsed_seq) || parsed_seq == 0) return false;
+            seen_seq = true;
+        } else if (k == "generation") {
+            if (!parse_strict_u64(v, parsed_gen) || parsed_gen == 0) return false;
+            seen_gen = true;
+        } else if (k == "indexed_cursor") {
+            if (!parse_strict_u64(v, parsed_indexed_cursor)) return false;
+        } else if (k == "fact_cursor") {
+            if (!parse_strict_u64(v, parsed_fact_cursor)) return false;
+        } else if (k == "fact_credit") {
+            if (!parse_strict_double(v, parsed_fact_credit)) return false;
+        } else if (k == "pilot_epoch") {
+            if (!parse_strict_u64(v, parsed_pilot_epoch)) return false;
+        } else if (k == "tokens_consumed") {
+            if (!parse_strict_u64(v, parsed_tokens_consumed)) return false;
+        } else if (k == "clkt_consumed") {
+            if (!parse_strict_u64(v, parsed_clkt_consumed)) return false;
+        } else if (k == "clkt_skipped") {
+            if (!parse_strict_u64(v, parsed_clkt_skipped)) return false;
+        } else if (k == "clkt_too_long") {
+            if (!parse_strict_u64(v, parsed_clkt_too_long)) return false;
+        } else if (k == "clkt_committed_align") {
+            if (!parse_strict_u64(v, parsed_clkt_committed_align)) return false;
+        } else if (k == "clkt_committed_total") {
+            if (!parse_strict_u64(v, parsed_clkt_committed_total)) return false;
+        } else if (k == "initial_fill_done") {
+            int64_t bval = 0;
+            if (!parse_strict_i64(v, bval) || (bval != 0 && bval != 1)) return false;
+            parsed_initial_fill_done = (bval != 0);
+        } else if (k == "admitted_count") {
+            if (!parse_strict_u32(v, parsed_admitted_count)) return false;
+        } else if (k == "rng") {
+            if (!parse_strict_rng(v, parsed_rng)) return false;
+            seen_rng = true;
+        } else if (k == "mix_rng") {
+            if (!parse_strict_rng(v, parsed_mix_rng)) return false;
+            seen_mix_rng = true;
+        } else if (k == "fact_rng") {
+            if (!parse_strict_rng(v, parsed_fact_rng)) return false;
+            seen_fact_rng = true;
+        } else if (k == "grp") {
+            uint32_t cnt = 0;
+            if (!split_strict_tabs(v, 2, cols) || !parse_strict_u32(cols[1], cnt)) return false;
+            parsed_group_exposures[cols[0]] = cnt;
+        } else if (k == "cell") {
+            uint64_t tgt = 0, del = 0, com = 0, nrec = 0;
+            if (!split_strict_tabs(v, 5, cols) || cols[0].empty() ||
+                !parse_strict_u64(cols[1], tgt) || !parse_strict_u64(cols[2], del) ||
+                !parse_strict_u64(cols[3], com) || !parse_strict_u64(cols[4], nrec)) return false;
+            ClktCellQuota cq;
+            cq.target_tokens = tgt; cq.delivered_tokens = del;
+            cq.committed_tokens = com; cq.records_served = nrec;
+            file_cell_overrides.emplace_back(cols[0], cq);
+        } else if (k == "bkt") {
+            uint64_t tgt = 0, del = 0, com = 0;
+            if (!split_strict_tabs(v, 4, cols) || cols[0].empty() ||
+                !parse_strict_u64(cols[1], tgt) || !parse_strict_u64(cols[2], del) ||
+                !parse_strict_u64(cols[3], com)) return false;
+            auto& bp = parsed_bucket_progress[cols[0]];
+            bp.target_tokens = tgt; bp.delivered_tokens = del; bp.committed_tokens = com;
+        } else if (k == "fexp") {
+            uint64_t cnt = 0;
+            if (!split_strict_tabs(v, 2, cols) || !parse_strict_u64(cols[1], cnt)) return false;
+            parsed_fact_exposures[cols[0]] = cnt;
+        } else if (k == "fdel") {
+            uint32_t cnt = 0;
+            if (!split_strict_tabs(v, 2, cols) || !parse_strict_u32(cols[1], cnt)) return false;
+            parsed_fact_delivered[cols[0]] = cnt;
+        } else if (k == "committed_rec") {
+            uint64_t cnt = 0;
+            if (!split_strict_tabs(v, 2, cols) || !parse_strict_u64(cols[1], cnt)) return false;
+            parsed_committed_records[cols[0]] = cnt;
+        } else if (k == "next_reservation_id") {
+            if (!parse_strict_u64(v, parsed_next_reservation_id) || parsed_next_reservation_id == 0) return false;
+            seen_next_reservation_id = true;
+        } else if (k == "outstanding_reservations") {
+            if (!parse_strict_u64(v, parsed_outstanding_reservations)) return false;
+            seen_outstanding_reservations = true;
+        } else {
+            std::cerr << "[Dataset][CLKT] Rejecting unknown sampler state key '" << k << "'\n";
+            return false;
         }
     }
-    if (!clkt_manifest_sha256_.empty() && !seen_hash) return false;
+
+    // Validate required metadata & invariants BEFORE mutating any member
+    if (!seen_end) {
+        std::cerr << "[Dataset][CLKT] Truncated sampler V3 state (missing END_CLKT_SAMPLER_V3 trailer)\n";
+        return false;
+    }
+    if (!seen_step || !seen_world || !seen_rank || !seen_stage || !seen_seq || !seen_gen) {
+        std::cerr << "[Dataset][CLKT] Sampler state missing required fields (step/world_size/rank/stage_idx/seq_len/generation)\n";
+        return false;
+    }
+    if (!seen_ckpt_gen || !seen_hash || !seen_schedule || !seen_rng || !seen_mix_rng || !seen_fact_rng) {
+        std::cerr << "[Dataset][CLKT] Sampler V3 state missing required metadata or RNG streams\n";
+        return false;
+    }
+    if (parsed_schedule != schedule_identity()) {
+        std::cerr << "[Dataset][CLKT] Sampler resume schedule_id mismatch: saved=" << parsed_schedule
+                  << " current=" << schedule_identity() << "\n";
+        return false;
+    }
+    if (!seen_next_reservation_id) {
+        std::cerr << "[Dataset][CLKT] Sampler V3 state missing next_reservation_id\n";
+        return false;
+    }
+    if (!seen_outstanding_reservations) {
+        std::cerr << "[Dataset][CLKT] Sampler V3 state missing outstanding_reservations\n";
+        return false;
+    }
+    if (parsed_outstanding_reservations != 0) {
+        std::cerr << "[Dataset][CLKT] Rejecting sampler snapshot with outstanding reservations="
+                  << parsed_outstanding_reservations << " (no owners serialized)\n";
+        return false;
+    }
+    if (expected_world_size > 0 && parsed_world != expected_world_size) {
+        std::cerr << "[Dataset][CLKT] Sampler resume world_size mismatch: saved=" << parsed_world
+                  << " current=" << expected_world_size << "\n";
+        return false;
+    }
+    if (parsed_rank >= parsed_world) {
+        std::cerr << "[Dataset][CLKT] Sampler resume invalid rank=" << parsed_rank
+                  << " for world_size=" << parsed_world << "\n";
+        return false;
+    }
+    if (expected_rank >= 0 && parsed_rank != expected_rank) {
+        std::cerr << "[Dataset][CLKT] Sampler resume rank mismatch: saved=" << parsed_rank
+                  << " expected=" << expected_rank << "\n";
+        return false;
+    }
+    if (expected_step >= 0 && parsed_step != expected_step) {
+        std::cerr << "[Dataset][CLKT] Sampler resume step mismatch: saved=" << parsed_step
+                  << " model_step=" << expected_step << "\n";
+        return false;
+    }
+    if (expected_ckpt_gen > 0 && parsed_ckpt_gen != expected_ckpt_gen) {
+        std::cerr << "[Dataset][CLKT] Sampler resume ckpt_gen mismatch: saved=" << parsed_ckpt_gen
+                  << " expected=" << expected_ckpt_gen << "\n";
+        return false;
+    }
+    if (parsed_hash != clkt_manifest_sha256_) {
+        std::cerr << "[Dataset][CLKT] Sampler resume manifest_sha256 mismatch: saved=" << parsed_hash
+                  << " current=" << clkt_manifest_sha256_ << "\n";
+        return false;
+    }
+    if (parsed_stage >= cfg_.curriculum.size() || cfg_.curriculum[parsed_stage].seq_len != parsed_seq) {
+        std::cerr << "[Dataset][CLKT] Sampler resume invalid stage/stride: stage_idx=" << parsed_stage
+                  << " seq_len=" << parsed_seq << " curriculum_size=" << cfg_.curriculum.size() << "\n";
+        return false;
+    }
+
+    // P1-M4: If restoring a previous-stage snapshot (boundary-crossing resume), rebuild target maps
+    // from parsed_stage FIRST so no targets leak from the newly initialized next phase!
+    if (parsed_stage != stage_idx_) {
+        apply_phase_clkt_targets(parsed_stage);
+    }
+
+    // Publish atomically (producer is guaranteed not running)
+    {
+        std::lock_guard<std::mutex> lock(dist_mtx_);
+        std::lock_guard<std::mutex> qlock(clkt_quota_mtx_);
+        stage_idx_ = parsed_stage;
+        cfg_.seq_len = parsed_seq;
+        seq_len_atomic_.store(parsed_seq, std::memory_order_release);
+        generation_.store(parsed_gen, std::memory_order_release);
+        indexed_cursor_ = parsed_indexed_cursor;
+        fact_cursor_ = parsed_fact_cursor;
+        fact_credit_ = parsed_fact_credit;
+        clkt_pilot_epoch_.store(parsed_pilot_epoch, std::memory_order_relaxed);
+        tokens_consumed_.store(parsed_tokens_consumed, std::memory_order_relaxed);
+        clkt_consumed_.store(parsed_clkt_consumed, std::memory_order_relaxed);
+        clkt_skipped_.store(parsed_clkt_skipped, std::memory_order_relaxed);
+        clkt_too_long_.store(parsed_clkt_too_long, std::memory_order_relaxed);
+        clkt_committed_align_tokens_.store(parsed_clkt_committed_align, std::memory_order_relaxed);
+        clkt_committed_total_tokens_.store(parsed_clkt_committed_total, std::memory_order_relaxed);
+        initial_fill_done_ = parsed_initial_fill_done;
+        admitted_count_ = parsed_admitted_count;
+        rng_ = parsed_rng;
+        mix_rng_ = parsed_mix_rng;
+        fact_rng_ = parsed_fact_rng;
+        clkt_group_exposures_ = std::move(parsed_group_exposures);
+        for (const auto& kv : file_cell_overrides) {
+            auto& dst = clkt_cell_quotas_[kv.first];
+            dst.target_tokens    = kv.second.target_tokens;
+            dst.delivered_tokens = kv.second.delivered_tokens;
+            dst.committed_tokens = kv.second.committed_tokens;
+            dst.records_served   = kv.second.records_served;
+        }
+        if (!parsed_bucket_progress.empty()) {
+            clkt_bucket_progress_ = std::move(parsed_bucket_progress);
+        }
+        clkt_fact_exposures_ = std::move(parsed_fact_exposures);
+        clkt_fact_delivered_ = std::move(parsed_fact_delivered);
+        committed_records_ = std::move(parsed_committed_records);
+        next_reservation_id_ = parsed_next_reservation_id;
+        reserved_.clear();
+        reserved_tokens_.clear();
+        reservations_.clear();
+        // Refresh alignment and fact weight overrides from restored phase without clearing counters
+        if (!clkt_phases_.empty() && stage_idx_ < clkt_phases_.size()) {
+            const auto& pt = clkt_phases_[stage_idx_];
+            if (!pt.subquota_targets.empty()) clkt_subquota_targets_ = pt.subquota_targets;
+            if (!pt.group_targets.empty() && pt.phase_tokens > 0) {
+                auto ait = pt.group_targets.find("alignment");
+                clkt_alignment_weight_override_ = (ait != pt.group_targets.end())
+                    ? (float)((double)ait->second / (double)pt.phase_tokens)
+                    : 0.0f;
+                auto fit = pt.group_targets.find("facts");
+                clkt_fact_weight_override_ = (fit != pt.group_targets.end())
+                    ? (float)((double)fit->second / (double)pt.phase_tokens)
+                    : 0.0f;
+            }
+        }
+    }
+    update_lang_weights();
+    rebuild_distribution();
     return true;
 }
 
 bool PretrainDataset::advance_curriculum() {
     if (stage_idx_ + 1 >= cfg_.curriculum.size()) return false;
-    ++stage_idx_;
-    uint32_t new_seq = cfg_.curriculum[stage_idx_].seq_len;
-    cfg_.seq_len = new_seq;
-    seq_len_atomic_.store(new_seq, std::memory_order_release);
-    std::cout << "[Dataset] Curriculum advanced to stage " << stage_idx_
-              << " (" << cfg_.curriculum[stage_idx_].name << ")"
-              << " seq_len=" << new_seq << "\n";
-    // Drop shards produced with the previous seq_len (they have a different
-    // sample stride and must not be mixed into the new stage).
-    active_shards_.clear();
-    // Restart the staggered-admission fan-out for the new seq_len, otherwise
-    // the next fill admits every shard with steady-state jitter and can land
-    // them back in lockstep.
-    initial_fill_done_ = false;
-    admitted_count_    = 0;
-    leftover_shard_.reset();
-    leftover_pos_ = 0;
-    // Refresh language sampling weights for the new phase & wake prefetch thread
-    update_lang_weights();
-    rebuild_distribution();
-    flush_ready_shards();
+    set_stage_idx(stage_idx_ + 1);
     return true;
 }
 
 bool PretrainDataset::next_batch(uint32_t* tokens_out, uint32_t n_samples, ClktBatchMeta* meta_out) {
+    if (!prefetch_thread_.joinable() && !stop_flag_.load(std::memory_order_acquire)) {
+        throw std::logic_error("next_batch() called before start_prefetch() on deferred dataset");
+    }
     if (meta_out) {
         meta_out->sample_spans.clear();
         meta_out->sample_spans.reserve(n_samples);
@@ -1012,6 +1852,10 @@ bool PretrainDataset::next_batch(uint32_t* tokens_out, uint32_t n_samples, ClktB
                 ready_shards_.pop_front();
                 ring_cv_not_full_.notify_one();
             }
+            if (!(shard && shard->n_samples > 0 && shard->seq_len == cur_seq_len && shard->generation == cur_gen)) {
+                discard_shard_from(shard, 0);
+                continue;
+            }
             if (shard && shard->n_samples > 0 && shard->seq_len == cur_seq_len && shard->generation == cur_gen) {
                 uint32_t start_pos = 0;
                 // BUG-19: Never skip leading samples on locked fact shards, pilot-mode shards, or tiny shards!
@@ -1025,12 +1869,18 @@ bool PretrainDataset::next_batch(uint32_t* tokens_out, uint32_t n_samples, ClktB
                     }
                 }
                 if (start_pos >= shard->n_samples) start_pos = shard->n_samples - 1;
-                // P3.05: Distinguish skipped leading pairs from actually consumed pairs
+                // P3.05: Distinguish skipped leading pairs from actually consumed pairs and release any fact reservations.
                 if (start_pos > 0 && !shard->sample_spans.empty()) {
                     uint64_t skipped = 0;
+                    std::vector<PairSpan> skipped_facts;
                     for (uint32_t si = 0; si < start_pos && si < shard->sample_spans.size(); ++si) {
                         skipped += shard->sample_spans[si].size();
+                        for (auto& sp : shard->sample_spans[si]) {
+                            if (!sp.fact_id.empty()) skipped_facts.push_back(std::move(sp));
+                        }
+                        shard->sample_spans[si].clear();
                     }
+                    if (!skipped_facts.empty()) discard_spans(skipped_facts);
                     clkt_skipped_.fetch_add(skipped, std::memory_order_relaxed);
                     if (meta_out) meta_out->pairs_skipped += skipped;
                 }
@@ -1064,9 +1914,13 @@ bool PretrainDataset::next_batch(uint32_t* tokens_out, uint32_t n_samples, ClktB
             }
             meta_out->sample_budget_groups.push_back(as.shard->budget_group);
             meta_out->sample_non_pad_tokens.push_back(np);
-            if (as.pos < as.shard->sample_spans.size()) {
-                const auto& sp = as.shard->sample_spans[as.pos];
-                meta_out->sample_spans.push_back(sp);
+        }
+        if (as.pos < as.shard->sample_spans.size()) {
+            std::vector<PairSpan> moved_spans = std::move(as.shard->sample_spans[as.pos]);
+            as.shard->sample_spans[as.pos].clear();
+            if (meta_out) {
+                meta_out->sample_spans.push_back(std::move(moved_spans));
+                const auto& sp = meta_out->sample_spans.back();
                 for (const auto& s_item : sp) {
                     if (!s_item.fact_id.empty()) {
                         meta_out->facts_emitted++;
@@ -1076,8 +1930,15 @@ bool PretrainDataset::next_batch(uint32_t* tokens_out, uint32_t n_samples, ClktB
                     }
                 }
             } else {
-                meta_out->sample_spans.emplace_back();
+                std::vector<PairSpan> fact_spans;
+                for (const auto& s_item : moved_spans) {
+                    if (!s_item.fact_id.empty()) fact_spans.push_back(s_item);
+                    else clkt_consumed_.fetch_add(1, std::memory_order_relaxed);
+                }
+                if (!fact_spans.empty()) discard_spans(fact_spans);
             }
+        } else if (meta_out) {
+            meta_out->sample_spans.emplace_back();
         }
         ++as.pos;
         ++filled;
@@ -1093,7 +1954,23 @@ bool PretrainDataset::next_batch(uint32_t* tokens_out, uint32_t n_samples, ClktB
             ++rr;
         }
     }
-    return filled == n_samples;
+    if (filled != n_samples) {
+        // Incomplete batch is rejected by the caller: release any fact reservations moved
+        // into the temporary metadata so they are never silently lost.
+        if (meta_out) {
+            std::vector<PairSpan> released;
+            for (auto& spans : meta_out->sample_spans) {
+                for (auto& sp : spans) {
+                    if (!sp.fact_id.empty()) released.push_back(std::move(sp));
+                }
+                spans.clear();
+            }
+            if (!released.empty()) discard_spans(released);
+            meta_out->facts_emitted = 0;
+        }
+        return false;
+    }
+    return true;
 }
 
 // ---------------------------------------------------------------------------
@@ -1543,6 +2420,40 @@ void PretrainDataset::rebuild_distribution() {
         }
         weights.push_back(w);
     }
+    // Compute normalized effective weights from local `weights` before moving into file_weights_
+    std::string eff_log;
+    {
+        double total_w = 0.0;
+        double by_lang[kNumLangs] = {0.0};
+        for (size_t i = 0; i < files_.size() && i < weights.size(); ++i) {
+            const double w = static_cast<double>(weights[i]);
+            if (w <= 0.0) continue;
+            total_w += w;
+            const size_t li = static_cast<size_t>(files_[i].lang);
+            if (li < kNumLangs) by_lang[li] += w;
+        }
+        if (total_w > 0.0) {
+            std::ostringstream os;
+            os << "[Dataset] Effective weights (stage=p" << stage_idx_ << ", seq=" << cur_seq << "):"
+               << std::fixed << std::setprecision(3);
+            for (auto [name, l] : {std::pair{"en", Language::English},
+                                   {"ja", Language::Japanese},
+                                   {"id", Language::Indonesian},
+                                   {"ko", Language::Korean},
+                                   {"zh", Language::Chinese},
+                                   {"ar", Language::Arabic},
+                                   {"code", Language::Code},
+                                   {"math", Language::Math},
+                                   {"mixed", Language::Mixed},
+                                   {"ts", Language::CodeTS},
+                                   {"go", Language::CodeGo},
+                                   {"py", Language::CodePy}}) {
+                const double share = by_lang[static_cast<size_t>(l)] / total_w;
+                if (share > 0.0) os << " " << name << "=" << share;
+            }
+            eff_log = os.str();
+        }
+    }
     {
         std::lock_guard<std::mutex> lock(dist_mtx_);
         file_weights_ = std::move(weights);
@@ -1550,6 +2461,20 @@ void PretrainDataset::rebuild_distribution() {
             file_weights_.begin(), file_weights_.end()
         );
     }
+    if (!eff_log.empty()) std::cout << eff_log << "\n";
+}
+
+double PretrainDataset::effective_lang_weight(Language l) const {
+    std::lock_guard<std::mutex> lock(dist_mtx_);
+    double lang_w = 0.0, total_w = 0.0;
+    const size_t n = std::min(files_.size(), file_weights_.size());
+    for (size_t i = 0; i < n; ++i) {
+        const double w = static_cast<double>(file_weights_[i]);
+        if (w <= 0.0) continue;
+        total_w += w;
+        if (files_[i].lang == l) lang_w += w;
+    }
+    return (total_w > 0.0) ? (lang_w / total_w) : 0.0;
 }
 
 void PretrainDataset::update_lang_weights() {
@@ -1558,6 +2483,7 @@ void PretrainDataset::update_lang_weights() {
     bool has_indexed = false, has_fact_shards = false;
     size_t n_idx_files = 0, n_fact_files = 0, n_unpaired_mixed = 0;
     for (const auto& f : files_) {
+        if (f.byte_size == 0) continue;
         if (f.is_fact_shard)   { has_fact_shards = true; n_fact_files++; continue; }
         if (f.is_indexed_pair) { has_indexed = true; n_idx_files++; continue; }
         if (f.lang == Language::Indonesian) has_indonesian = true;
@@ -1574,12 +2500,16 @@ void PretrainDataset::update_lang_weights() {
     //   3) Remaining general/knowledge/code filler scaled to (1.0 - eff_fact_w - eff_align_w)
     const bool has_code_math = has_code && has_math;
     const float clkt_w = clkt_alignment_weight_override_;
-    const float eff_fact_w = (has_fact_shards && clkt_fact_weight_override_ > 0.0f && clkt_fact_weight_override_ < 0.5f)
+    const float eff_fact_w = (has_fact_shards && clkt_fact_weight_override_ > 0.0f && clkt_fact_weight_override_ < 1.0f)
         ? clkt_fact_weight_override_ : 0.0f;
     const bool use_unpaired_mixed = (!has_indexed && n_unpaired_mixed > 0 && clkt_w > 0.0f && clkt_w < 1.0f);
     const float eff_align_w = ((has_indexed || use_unpaired_mixed) && clkt_w > 0.0f && clkt_w + eff_fact_w < 1.0f)
         ? clkt_w : 0.0f;
 
+    // Sum filler language weights ONCE per populated language (rebuild_distribution() normalizes
+    // files within each language/tier to sum to 1.0 * f.weight, independent of file count!).
+    constexpr size_t kNumLangs = static_cast<size_t>(Language::Count);
+    bool filler_lang_seen[kNumLangs] = {};
     float filler_sum = 0.0f;
     for (auto& f : files_) {
         f.budget_group = classify_file_budget_group(f, has_indexed, clkt_w);
@@ -1595,7 +2525,11 @@ void PretrainDataset::update_lang_weights() {
         f.weight = lang_sample_weight(f.lang, (int)stage_idx_, has_indonesian,
                                       has_code_math, has_korean,
                                       has_chinese, has_arabic);
-        filler_sum += f.weight;
+        const size_t li = static_cast<size_t>(f.lang);
+        if (f.byte_size > 0 && li < kNumLangs && !filler_lang_seen[li]) {
+            filler_lang_seen[li] = true;
+            filler_sum += f.weight;
+        }
     }
 
     const float rem_w = std::max(0.0f, 1.0f - eff_fact_w - eff_align_w);
@@ -1603,15 +2537,16 @@ void PretrainDataset::update_lang_weights() {
         ? (rem_w / filler_sum) : 1.0f;
     const float per_fact_w = (n_fact_files > 0) ? (eff_fact_w / (float)n_fact_files) : 0.0f;
     const float per_idx_w  = (n_idx_files > 0)  ? (eff_align_w / (float)n_idx_files) : 0.0f;
-    const float per_unp_w  = (n_unpaired_mixed > 0) ? (eff_align_w / (float)n_unpaired_mixed) : 0.0f;
 
     for (auto& f : files_) {
         if (f.is_fact_shard) {
-            f.weight = per_fact_w;
+            f.weight = (f.byte_size > 0) ? per_fact_w : 0.0f;
         } else if (f.is_indexed_pair) {
-            f.weight = per_idx_w;
+            f.weight = (f.byte_size > 0) ? per_idx_w : 0.0f;
         } else if (use_unpaired_mixed && f.lang == Language::Mixed) {
-            f.weight = per_unp_w;
+            // Unpaired mixed files go through per-language byte normalization in rebuild_distribution(),
+            // so each file receives the bucket-level eff_align_w (NOT divided by n_unpaired_mixed).
+            f.weight = eff_align_w;
         } else {
             f.weight *= scale_filler;
         }
@@ -1621,13 +2556,17 @@ void PretrainDataset::update_lang_weights() {
 void PretrainDataset::prefetch_loop() {
     static constexpr uint64_t kMaxConsecutiveEmptyShards = 50;
     uint64_t empty_count = 0;
-    while (!stop_flag_.load()) {
+    while (!stop_flag_.load(std::memory_order_acquire)) {
         if (pause_prefetch_.load(std::memory_order_acquire)) {
-            prefetch_is_paused_.store(true, std::memory_order_release);
-            std::this_thread::sleep_for(std::chrono::milliseconds(2));
+            std::unique_lock<std::mutex> lk(ring_mtx_);
+            ring_cv_not_full_.wait(lk, [this]{
+                return !pause_prefetch_.load(std::memory_order_acquire) ||
+                       stop_flag_.load(std::memory_order_acquire);
+            });
             continue;
         }
-        prefetch_is_paused_.store(false, std::memory_order_release);
+        std::unique_lock<std::mutex> producer(producer_mtx_);
+        if (pause_prefetch_.load(std::memory_order_acquire) || stop_flag_.load(std::memory_order_acquire)) continue;
 
         auto shard = load_shard();
         if (!shard || shard->n_samples == 0) {
@@ -1637,10 +2576,15 @@ void PretrainDataset::prefetch_loop() {
                           << " consecutive empty shards (unplayable corpus or exhausted non-pilot capacity) — stopping prefetch\n"
                           << std::flush;
                 fatal_error_.store(true, std::memory_order_release);
-                stop_flag_.store(true, std::memory_order_release);
+                {
+                    std::lock_guard<std::mutex> lock(ring_mtx_);
+                    stop_flag_.store(true, std::memory_order_release);
+                }
                 ring_cv_not_empty_.notify_all();
+                ring_cv_not_full_.notify_all();
                 break;
             }
+            producer.unlock();
             std::this_thread::sleep_for(std::chrono::milliseconds(5));
             continue;
         }
@@ -1648,11 +2592,23 @@ void PretrainDataset::prefetch_loop() {
 
         std::unique_lock<std::mutex> lock(ring_mtx_);
         ring_cv_not_full_.wait(lock, [this]{
-            return ready_shards_.size() < cfg_.prefetch_shards || stop_flag_.load() || pause_prefetch_.load();
+            return ready_shards_.size() < cfg_.prefetch_shards || stop_flag_.load() || pause_prefetch_.load(std::memory_order_acquire);
         });
-        if (stop_flag_.load()) break;
-        if (pause_prefetch_.load()) continue;
-        if (shard->generation != generation_.load(std::memory_order_acquire)) continue;
+        if (stop_flag_.load()) {
+            lock.unlock();
+            discard_shard_from(shard, 0);
+            break;
+        }
+        if (pause_prefetch_.load(std::memory_order_acquire)) {
+            lock.unlock();
+            discard_shard_from(shard, 0);
+            continue;
+        }
+        if (shard->generation != generation_.load(std::memory_order_acquire)) {
+            lock.unlock();
+            discard_shard_from(shard, 0);
+            continue;
+        }
         ready_shards_.push_back(shard);
         ring_cv_not_empty_.notify_one();
     }
@@ -1669,73 +2625,106 @@ size_t PretrainDataset::select_clkt_file_by_deficit() {
     }
     if (cfg_.manifest_path.empty() || fw.size() != files_.size()) return fallback_idx;
 
-    // 1) BUG-19 / CLKT-v2: Locked deterministic fact-shard cadence independent of rng_ and alignment_pct!
-    // Track deliveries per `record_id` (so all multi-paraphrase variants of each fact receive equal exposure)
-    // and pick the least-delivered language fact shard (compensating for cross-script BPE fertility!).
-    std::vector<size_t> fact_indices;
-    for (size_t i = 0; i < files_.size(); ++i) {
-        if (files_[i].is_fact_shard && !files_[i].index_entries.empty()) fact_indices.push_back(i);
-    }
-    if (!fact_indices.empty() && clkt_fact_weight_override_ > 0.0f) {
+    // 1) Collect eligible fact shards and non-fact budget groups.
+    // PLAN_03 §3.5: Schedule "facts" by exact token deficit using committed_tokens + reserved_tokens_
+    // (NOT shard-count fact_credit_, which under-delivers on partially padded fact shards and leaks
+    // credit when queued shards are discarded during save_sampler_state() or prefetch pause).
+    // Fold non-indexed "knowledge" prose into "general" when phase target for "knowledge" is 0 (P3-M5)
+    bool fold_knowledge_to_general = false;
+    {
         std::lock_guard<std::mutex> qlock(clkt_quota_mtx_);
-        std::vector<size_t> eligible_facts;
-        std::vector<double> shard_avg_del;
-        for (size_t fi : fact_indices) {
-            bool any_elig = false;
-            double sum_del = 0.0;
-            for (const auto& e : files_[fi].index_entries) {
-                const std::string& rk = !e.record_id.empty() ? e.record_id : e.fact_id;
-                uint32_t d = clkt_fact_delivered_[rk];
-                sum_del += (double)d;
-                if (clkt_fact_max_repeats_ == 0 || d < clkt_fact_max_repeats_) {
-                    any_elig = true;
-                }
-            }
-            if (any_elig) {
-                eligible_facts.push_back(fi);
-                shard_avg_del.push_back(sum_del / (double)std::max<size_t>(1, files_[fi].index_entries.size()));
-            }
-        }
-        if (!eligible_facts.empty()) {
-            fact_credit_ += (double)clkt_fact_weight_override_;
-            if (fact_credit_ >= 1.0) {
-                fact_credit_ -= 1.0;
-                double min_avg = shard_avg_del[0];
-                for (double v : shard_avg_del) if (v < min_avg) min_avg = v;
-                std::vector<size_t> best_cands;
-                for (size_t k = 0; k < eligible_facts.size(); ++k) {
-                    if (shard_avg_del[k] <= min_avg + 1e-6) best_cands.push_back(eligible_facts[k]);
-                }
-                size_t pick = (size_t)(fact_rng_() % best_cands.size());
-                return best_cands[pick];
-            }
+        auto kit = clkt_bucket_progress_.find("knowledge");
+        auto git = clkt_bucket_progress_.find("general");
+        if (git != clkt_bucket_progress_.end() && git->second.target_tokens > 0 &&
+            (kit == clkt_bucket_progress_.end() || kit->second.target_tokens == 0)) {
+            fold_knowledge_to_general = true;
         }
     }
 
-    // 2) BUG-22: Global cross-shard deficit selection across budget groups BEFORE opening any file!
+    std::vector<size_t> fact_indices;
     std::unordered_map<std::string, std::vector<size_t>> group_files;
     for (size_t i = 0; i < files_.size(); ++i) {
-        if (files_[i].is_fact_shard) continue;
+        if (files_[i].is_fact_shard) {
+            if (!files_[i].index_entries.empty()) fact_indices.push_back(i);
+            continue;
+        }
         if (fw[i] <= 0.0f) continue;
-        const std::string& bg = files_[i].budget_group.empty() ? std::string("general") : files_[i].budget_group;
+        std::string bg = files_[i].budget_group.empty() ? std::string("general") : files_[i].budget_group;
+        if (fold_knowledge_to_general && bg == "knowledge" && !files_[i].is_indexed_pair) {
+            bg = "general";
+        }
         group_files[bg].push_back(i);
     }
-    if (group_files.empty()) return fallback_idx;
+
+    std::vector<std::string> sorted_groups;
+    sorted_groups.reserve(group_files.size());
+    for (const auto& kv : group_files) sorted_groups.push_back(kv.first);
+    std::sort(sorted_groups.begin(), sorted_groups.end());
 
     std::string best_group;
     double best_deficit = -1e30;
     size_t best_align_file = files_.size();
+    std::vector<size_t> eligible_facts;
+    std::vector<double> shard_avg_del;
     {
         std::lock_guard<std::mutex> qlock(clkt_quota_mtx_);
-        for (const auto& kv : group_files) {
-            const std::string& bg = kv.first;
+
+        // 1a) Evaluate "facts" token deficit (only when eligible records remain under repeat cap)
+        if (!fact_indices.empty()) {
+            for (size_t fi : fact_indices) {
+                bool any_elig = false;
+                double sum_del = 0.0;
+                for (const auto& e : files_[fi].index_entries) {
+                    const std::string& rk = e.record_id;
+                    uint64_t committed = 0, reserved = 0;
+                    auto ci = committed_records_.find(rk);
+                    if (ci != committed_records_.end()) committed = ci->second;
+                    auto ri = reserved_.find(rk);
+                    if (ri != reserved_.end()) reserved = ri->second;
+                    sum_del += (double)(committed + reserved);
+                    if (eligible_locked(rk)) any_elig = true;
+                }
+                if (any_elig) {
+                    eligible_facts.push_back(fi);
+                    shard_avg_del.push_back(sum_del / (double)std::max<size_t>(1, files_[fi].index_entries.size()));
+                }
+            }
+            if (!eligible_facts.empty()) {
+                uint64_t facts_target = 0;
+                uint64_t facts_committed = 0;
+                auto fit = clkt_bucket_progress_.find("facts");
+                if (fit != clkt_bucket_progress_.end()) {
+                    facts_target = fit->second.target_tokens;
+                    facts_committed = fit->second.committed_tokens;
+                }
+                if (facts_target == 0 && clkt_fact_weight_override_ > 0.0f) {
+                    facts_target = std::max<uint64_t>(
+                        1ULL, (uint64_t)(1000000.0 * (double)clkt_fact_weight_override_));
+                }
+                if (facts_target > 0) {
+                    uint64_t total_fact_res_tok = 0;
+                    for (const auto& kv : reserved_tokens_) total_fact_res_tok += kv.second;
+                    // Exact 1.0x in-flight accounting (matching non-fact buckets below, now that
+                    // discard_shard_from() rolls back unread delivered_tokens accurately on
+                    // queue discard / save / phase-switch — eliminates 4x prefetch overshoot!).
+                    double eff_done = (double)facts_committed + (double)total_fact_res_tok;
+                    double deficit = ((double)facts_target - eff_done)
+                                   / (double)std::max<uint64_t>(1ULL, facts_target);
+                    if (deficit > best_deficit) {
+                        best_deficit = deficit;
+                        best_group = "facts";
+                    }
+                }
+            }
+        }
+
+        // 2) BUG-22: Global cross-shard deficit selection across non-fact budget groups BEFORE opening any file!
+        for (const std::string& bg : sorted_groups) {
             auto bit = clkt_bucket_progress_.find(bg);
             if (bit == clkt_bucket_progress_.end() || bit->second.target_tokens == 0) continue;
-            // Reconcile against committed tokens with mild pending-delivery damping (0.25x in-flight)
-            double eff_done = (double)bit->second.committed_tokens;
-            if (bit->second.delivered_tokens > bit->second.committed_tokens) {
-                eff_done += 0.25 * (double)(bit->second.delivered_tokens - bit->second.committed_tokens);
-            }
+            // Exact 1.0x in-flight accounting (delivered_tokens is accurately rolled back on
+            // discard_shard_from(), keeping all buckets proportional on every prefix).
+            double eff_done = (double)std::max(bit->second.committed_tokens, bit->second.delivered_tokens);
             double deficit = ((double)bit->second.target_tokens - eff_done)
                            / (double)std::max<uint64_t>(1ULL, bit->second.target_tokens);
             if (deficit > best_deficit) {
@@ -1752,10 +2741,7 @@ size_t PretrainDataset::select_clkt_file_by_deficit() {
                     std::string ckey = e.task + "|" + e.src_lang + "|" + e.tgt_lang;
                     auto cit = clkt_cell_quotas_.find(ckey);
                     if (cit == clkt_cell_quotas_.end() || cit->second.target_tokens == 0) continue;
-                    double cdone = (double)cit->second.committed_tokens;
-                    if (cit->second.delivered_tokens > cit->second.committed_tokens) {
-                        cdone += 0.25 * (double)(cit->second.delivered_tokens - cit->second.committed_tokens);
-                    }
+                    double cdone = (double)std::max(cit->second.committed_tokens, cit->second.delivered_tokens);
                     double cdef = ((double)cit->second.target_tokens - cdone)
                                 / (double)std::max<uint64_t>(1ULL, cit->second.target_tokens);
                     if (cdef > best_cell_def) {
@@ -1766,6 +2752,17 @@ size_t PretrainDataset::select_clkt_file_by_deficit() {
             }
         }
     }
+    if (best_group == "facts" && !eligible_facts.empty()) {
+        double min_avg = shard_avg_del[0];
+        for (double v : shard_avg_del) if (v < min_avg) min_avg = v;
+        std::vector<size_t> best_cands;
+        for (size_t k = 0; k < eligible_facts.size(); ++k) {
+            if (shard_avg_del[k] <= min_avg + 1e-6) best_cands.push_back(eligible_facts[k]);
+        }
+        size_t pick = (size_t)(fact_rng_() % best_cands.size());
+        return best_cands[pick];
+    }
+    if (group_files.empty()) return fallback_idx;
     if (best_align_file < files_.size()) return best_align_file;
     if (!best_group.empty() && group_files.count(best_group)) {
         const auto& cands = group_files[best_group];
@@ -1838,13 +2835,16 @@ std::shared_ptr<Shard> PretrainDataset::load_shard() {
             size_t chosen_idx = n_entries;
             {
                 std::lock_guard<std::mutex> qlock(clkt_quota_mtx_);
-                uint32_t min_del = UINT32_MAX;
+                uint64_t min_del = UINT64_MAX;
                 for (size_t probe = 0; probe < n_entries; ++probe) {
                     size_t cand_i = (size_t)((fact_cursor_ + probe) % n_entries);
                     const auto& cand = cf.index_entries[cand_i];
-                    const std::string& rk = !cand.record_id.empty() ? cand.record_id : cand.fact_id;
-                    uint32_t d = clkt_fact_delivered_[rk];
-                    if (clkt_fact_max_repeats_ > 0 && d >= clkt_fact_max_repeats_) continue;
+                    if (!eligible_locked(cand.record_id)) continue;
+                    uint64_t d = 0;
+                    auto di = committed_records_.find(cand.record_id);
+                    if (di != committed_records_.end()) d += di->second;
+                    auto ri = reserved_.find(cand.record_id);
+                    if (ri != reserved_.end()) d += ri->second;
                     if (d < min_del) { min_del = d; chosen_idx = cand_i; if (d == 0) break; }
                 }
                 if (chosen_idx == n_entries) break;
@@ -1861,17 +2861,26 @@ std::shared_ptr<Shard> PretrainDataset::load_shard() {
                 continue;
             }
             tokenize_line(doc, ids);
-            if (ids.empty() || ids.size() > seq_len) continue;
+            if (ids.empty()) continue;
+            if (ids.size() > seq_len) {
+                shard->too_long_rejections++;
+                clkt_too_long_.fetch_add(1, std::memory_order_relaxed);
+                continue;
+            }
 
             PairSpan span_tpl;
             span_tpl.record_id    = e.record_id;
             span_tpl.group_id     = e.group_id;
-            span_tpl.fact_id      = !e.fact_id.empty() ? e.fact_id : e.record_id;
+            span_tpl.fact_id      = e.fact_id;
             span_tpl.domain       = e.domain;
             span_tpl.task         = "source_only";
             span_tpl.src_lang     = e.src_lang;
             span_tpl.tgt_lang     = "";
             span_tpl.target_begin = 1;
+            {
+                std::lock_guard<std::mutex> qlock(clkt_quota_mtx_);
+                span_tpl.reservation_id = next_reservation_id_++;
+            }
 
             PairFit fit = packer.try_feed_pair(ids, span_tpl);
             if (fit == PairFit::NeedFiller) {
@@ -1886,7 +2895,8 @@ std::shared_ptr<Shard> PretrainDataset::load_shard() {
             }
             if (fit == PairFit::Added) {
                 std::lock_guard<std::mutex> qlock(clkt_quota_mtx_);
-                const std::string& rk = !span_tpl.record_id.empty() ? span_tpl.record_id : span_tpl.fact_id;
+                register_reservation_locked(span_tpl, (uint32_t)ids.size());
+                const std::string& rk = span_tpl.record_id;
                 clkt_fact_delivered_[rk]++;
                 clkt_bucket_progress_["facts"].delivered_tokens += ids.size();
             }
@@ -1905,6 +2915,12 @@ std::shared_ptr<Shard> PretrainDataset::load_shard() {
                 shard->sample_spans.push_back(std::move(spans));
                 ++shard->n_samples;
             }
+        }
+        // Release any reserved fact spans that never transferred into shard metadata.
+        if (!packer.pending_spans().empty()) {
+            std::vector<PairSpan> leftover_spans = packer.pending_spans();
+            discard_spans(leftover_spans);
+            packer.reset();
         }
         return shard;
     }
@@ -2072,6 +3088,12 @@ std::shared_ptr<Shard> PretrainDataset::load_shard() {
                 shard->sample_spans.push_back(std::move(spans));
                 ++shard->n_samples;
             }
+        }
+        // Roll back any pending alignment spans that never emitted into a popped sample
+        if (!packer.pending_spans().empty()) {
+            std::vector<PairSpan> leftover_spans = packer.pending_spans();
+            discard_spans(leftover_spans);
+            packer.reset();
         }
         // P3.05: Shuffle tokens AND sample_spans with the exact same permutation!
         if (shard->n_samples > 1) {
@@ -2275,9 +3297,8 @@ std::shared_ptr<Shard> PretrainDataset::load_shard() {
     }
 
     // Debug: one-time print showing prefetch is working
-    static bool showed_nlines = false;
-    if (n_lines > 0 && !showed_nlines) {
-        showed_nlines = true;
+    static std::atomic<bool> showed_nlines{false};
+    if (n_lines > 0 && !showed_nlines.exchange(true, std::memory_order_relaxed)) {
         auto slash = cf.path.find_last_of("/\\");
         std::string fname = (slash == std::string::npos) ? cf.path : cf.path.substr(slash + 1);
         std::cout << "[prefetch] file=" << fname
@@ -2306,6 +3327,26 @@ std::shared_ptr<Shard> PretrainDataset::load_shard() {
 }
 
 void PretrainDataset::tokenize_line(const std::string& text, std::vector<uint32_t>& ids) {
+    if (cfg_.enable_token_cache && tokenize_fn_) {
+        if (text.size() <= cfg_.token_cache_max_text_bytes) {
+            const auto it = token_cache_.find(text);
+            if (it != token_cache_.end()) {
+                ids = it->second;
+                token_cache_hits_.fetch_add(1, std::memory_order_relaxed);
+                return;
+            }
+            ids.clear();
+            tokenize_fn_(text, ids);
+            token_cache_misses_.fetch_add(1, std::memory_order_relaxed);
+            if (cfg_.token_cache_max_entries > 0) {
+                if (token_cache_.size() >= cfg_.token_cache_max_entries) token_cache_.clear();
+                token_cache_.emplace(text, ids);
+                token_cache_entries_.store(token_cache_.size(), std::memory_order_relaxed);
+            }
+            return;
+        }
+        token_cache_bypassed_.fetch_add(1, std::memory_order_relaxed);
+    }
     ids.clear();
     if (tokenize_fn_) {
         tokenize_fn_(text, ids);

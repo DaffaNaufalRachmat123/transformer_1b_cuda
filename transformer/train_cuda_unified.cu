@@ -25,6 +25,7 @@
 #include <sstream>
 #include <string>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 #include <csignal>
 #include <random>
@@ -115,6 +116,10 @@ static int    g_upload_every          = 0;      // 0 = disabled (fallback for al
 static int    g_sft_upload_every      = -1;     // -1 = use g_upload_every; >=0 overrides for SFT
 static int    g_dpo_upload_every      = -1;     // -1 = use g_upload_every; >=0 overrides for DPO
 static std::string g_upload_script    = "";     // path to upload_gdrive.py
+static int    g_sft_ce_chunk          = 0;      // PLAN_05 Package C: SFT chunked CE rows (0=unchunked)
+static bool   g_ddp_event_handoff     = false;  // PLAN_05 Package D: event-ordered compute<->NCCL handoff
+static bool   g_dpo_ref_cache         = false;  // PLAN_05 Package F: bounded frozen DPO ref score cache (cap 128)
+static bool   g_rl_gather_hidden      = false;  // PLAN_05 Package F: gather RL hidden rows before LM-head project
 
 // ─── Shell quoting & hard-link snapshot helpers ────────────────────────────
 static std::string shell_quote(const std::string& s) {
@@ -865,22 +870,45 @@ static void optimizer_step_fused(TrainState& st, float lr, float wd, int step) {
 static void ddp_allreduce(ts::Grads& grads) {
     if (!g_use_ddp) return;
     auto all = gather_grads(grads);
-    cuda::sync_compute(); // ensure compute_stream finishes writing grads before nccl_stream reads
-    cuda::ddp::allreduce_grads(all);
-    cuda::ddp::sync();
+    if (g_ddp_event_handoff) {
+        cuda::ddp::reduce_then_wait(all);
+    } else {
+        cuda::sync_compute(); // ensure compute_stream finishes writing grads before nccl_stream reads
+        cuda::ddp::allreduce_grads(all);
+        cuda::ddp::sync();
+    }
     for (auto* g : all)
         if (g && g->data && g->numel() > 0) cuda::ddp::average_grad(*g);
 }
 #endif
 
 // ─── One masked-CE training step (SFT / Phone) ──────────────────────────────
-// Returns the mean loss over non-masked tokens. Runs forward → CE → backward →
-// (DDP allreduce) → fused clip+AdamW. Weight-tying handled correctly.
+// Returns the mean loss over non-masked tokens. Runs forward → (chunked) CE →
+// backward → (DDP allreduce) → fused clip+AdamW. Weight-tying handled correctly.
+// Skips optimizer advance unanimously when supervised labels are globally empty.
 static float train_step_ce(TrainState& st,
                            const std::vector<int>& tokens_cpu,
                            const std::vector<int>& targets_cpu,
                            const std::vector<float>& mask_cpu,
-                           int B, int S, float lr, float wd, int step) {
+                           int B, int S, float lr, float wd, int step,
+                           bool* step_applied = nullptr) {
+    int BS = B * S;
+    int tok_count = 0;
+    for (int i = 0; i < BS; i++) {
+        if (mask_cpu[i] > 0.0f) tok_count++;
+    }
+    uint64_t global_tok_count = (uint64_t)tok_count;
+#ifdef USE_DDP
+    if (g_use_ddp) {
+        global_tok_count = cuda::ddp::allreduce_u64_sum((uint64_t)tok_count);
+    }
+#endif
+    if (global_tok_count == 0ULL) {
+        // PLAN_05 §4: Require no optimizer advance on globally empty supervised data
+        if (step_applied) *step_applied = false;
+        return 0.0f;
+    }
+
     cuda::arena.reset();
     auto& params = *st.params;
     st.dims.B = B; st.dims.S = S;
@@ -895,32 +923,38 @@ static float train_step_ce(TrainState& st,
                                            st.rope_cos, st.rope_sin, cache);
 
     // Logits (weight-tied) + fused online-softmax CE with direct 1/tok_count scaling
-    int BS = B * S;
-    int tok_count = 0;
-    for (int i = 0; i < BS; i++) {
-        if (mask_cpu[i] > 0.0f) tok_count++;
-    }
+    // SFT is one micro per call; if accumulation is ever added, only the first chunk of
+    // the first micro uses embed_accum beta=0.0f. Pretraining z-loss stays disabled in SFT.
     const float ce_grad_scale = (tok_count > 0) ? (1.0f / (float)tok_count) : 0.0f;
 
     cuda::CudaTensor d_loss_sum({1}, cuda::DType::F32);
     d_loss_sum.fill_zero(cuda::ctx.compute_stream);
-    cuda::CudaTensor d_logits({(int64_t)BS, (int64_t)MODEL_VOCAB}, cuda::kActDType);
+    const int C = g_sft_ce_chunk > 0 ? std::min(BS, g_sft_ce_chunk) : BS;
+    cuda::CudaTensor dx_final({(int64_t)BS, (int64_t)D_MODEL}, cuda::kActDType);
     {
-        cuda::ArenaScope logits_scope;
-        auto logits = cuda::matmul_transb(x_final, params[0]);   // [B*S, V]
-        launch_ce_fwd_bwd_scaled((const act_t*)logits.data, (const int*)d_targets.data,
-                                 (const float*)d_mask.data,
-                                 ce_grad_scale, nullptr,
-                                 nullptr, (float*)d_loss_sum.data, (act_t*)d_logits.data,
-                                 BS, MODEL_VOCAB, cuda::ctx.compute_stream);
+        cuda::ArenaScope scope;
+        cuda::CudaTensor z({(int64_t)C, (int64_t)MODEL_VOCAB}, cuda::kActDType);
+        cuda::CudaTensor dz({(int64_t)C, (int64_t)MODEL_VOCAB}, cuda::kActDType);
+        for (int off = 0; off < BS; off += C) {
+            int n = std::min(C, BS - off);
+            auto x  = cuda::slice_rows_2d(x_final, off, n);
+            auto dx = cuda::slice_rows_2d(dx_final, off, n);
+            auto a  = cuda::slice_rows_2d(z, 0, n);
+            auto da = cuda::slice_rows_2d(dz, 0, n);
+            cuda::matmul_into(a, x, params[0], false, true, 0.0f);
+            launch_ce_fwd_bwd_scaled((const act_t*)a.data, (const int*)d_targets.data + off,
+                                     (const float*)d_mask.data + off, ce_grad_scale, nullptr, nullptr,
+                                     (float*)d_loss_sum.data, (act_t*)da.data,
+                                     n, MODEL_VOCAB, cuda::ctx.compute_stream);
+            cuda::matmul_into(dx, da, params[0], false, false, 0.0f);
+            cuda::matmul_into(st.grads.embed_accum, da, x, true, false, off ? 1.0f : 0.0f);
+        }
     }
 
     float* staged_loss = cuda::ctx.stage_loss_d2h_async(
         (const float*)d_loss_sum.data, 1);
 
     // Backward (enqueued immediately without draining compute_stream!)
-    auto dx_final = cuda::matmul(d_logits, params[0]);                                  // [B*S, D]
-    cuda::matmul_into(st.grads.embed_accum, d_logits, x_final, true, false, 0.0f);      // [V, D] FP32
     ts::backward(params, d_tokens, x_final, dx_final, st.dims,
                  st.rope_cos, st.rope_sin, cache, st.grads);
 
@@ -939,6 +973,7 @@ static float train_step_ce(TrainState& st,
     ddp_allreduce(st.grads);
 #endif
     optimizer_step_fused(st, lr, wd, step);
+    if (step_applied) *step_applied = true;
     return loss_val;
 }
 
@@ -1002,6 +1037,8 @@ int main(int argc, char** argv) {
         else if (arg == "--lr" && i+1 < argc)        g_lr = std::stof(argv[++i]);
         else if (arg == "--dpo_beta" && i+1 < argc)  g_dpo_beta = std::stof(argv[++i]);
         else if (arg == "--dpo_max_margin" && i+1 < argc) g_dpo_max_margin = std::stof(argv[++i]);
+        else if (arg == "--dpo_ref_cache")           g_dpo_ref_cache = true;
+        else if (arg == "--rl_gather_hidden")        g_rl_gather_hidden = true;
         else if (arg == "--grad_clip" && i+1 < argc) g_grad_clip = std::stof(argv[++i]);
         else if (arg == "--log_every" && i+1 < argc) g_log_every = std::stoi(argv[++i]);
         else if (arg == "--save_every" && i+1 < argc) g_save_every = std::stoi(argv[++i]);
@@ -1009,8 +1046,10 @@ int main(int argc, char** argv) {
         else if (arg == "--sft_upload_every" && i+1 < argc) g_sft_upload_every = std::stoi(argv[++i]);
         else if (arg == "--dpo_upload_every" && i+1 < argc) g_dpo_upload_every = std::stoi(argv[++i]);
         else if (arg == "--upload_script" && i+1 < argc) g_upload_script = argv[++i];
+        else if (arg == "--sft_ce_chunk" && i+1 < argc) g_sft_ce_chunk = std::stoi(argv[++i]);
         else if (arg == "--warmup" && i+1 < argc)    g_warmup = std::stoi(argv[++i]);
         else if (arg == "--ddp")                     g_use_ddp = true;
+        else if (arg == "--ddp_event_handoff")       g_ddp_event_handoff = true;
         else if (arg == "--num_gpus" && i+1 < argc)  g_num_gpus = std::stoi(argv[++i]);
         else if (arg == "--resume")                  g_resume = true;
         else if (arg == "--init_chat_tokens")        g_init_chat_tokens = true;
@@ -1040,11 +1079,13 @@ int main(int argc, char** argv) {
             printf("  --rl_dir <path>      RL data directory [rl_data/ceiling_enja]\n");
             printf("  --dpo_beta <float>   DPO beta [0.1]\n");
             printf("  --dpo_max_margin <f> DPO reward margin clip [4.0]\n");
+            printf("  --dpo_ref_cache      Opt-in: bounded in-process cache for frozen DPO ref scores [off]\n");
             printf("  --n_samples <N>      RL completions sampled per prompt [6]\n");
             printf("  --rl_max_new <N>     RL max new tokens per completion [384]\n");
             printf("  --rl_beta <float>    RL KL penalty coefficient [0.1]\n");
             printf("  --rl_temp <float>    RL sampling temperature [0.8]\n");
             printf("  --rl_top_k <N>       RL top-k sampling [50]\n");
+            printf("  --rl_gather_hidden   Opt-in: gather RL hidden rows before LM-head projection [off]\n");
             printf("  --verifier_cmd <cmd> Verifier command [python3 scripts/rl_verifier.py]\n");
             printf("  --rl_workdir <path>  RL scratch dir for verifier I/O [rl_work]\n");
             printf("  --batch_size <N>     Batch size per GPU [4]\n");
@@ -1058,10 +1099,12 @@ int main(int argc, char** argv) {
             printf("  --save_every <N>     Save checkpoint every N steps [200]\n");
             printf("  --upload_every <N>   Upload checkpoint every N steps [0=off]\n");
             printf("  --sft_upload_every N Override upload interval for SFT\n");
+            printf("  --sft_ce_chunk <N>   Opt-in: chunked LM-head/CE rows for SFT/Phone (0=unchunked) [0]\n");
             printf("  --dpo_upload_every N Override upload interval for DPO\n");
             printf("  --upload_script <p>  Path to upload_gdrive.py (empty=disabled unless interval>0)\n");
             printf("  --init_chat_tokens   Opt-in: warm-start SYSTEM/USER/ASSISTANT/PAD from BOS/EOS (Stage 2)\n");
             printf("  --ddp                Enable multi-GPU DDP (NCCL)\n");
+            printf("  --ddp_event_handoff  Opt-in: event-ordered compute<->NCCL handoff [off]\n");
             printf("  --num_gpus <N>       Number of GPUs for DDP [2]\n");
             printf("  --resume             Resume from checkpoint (weights + optim + FP32 master + step)\n");
             return 0;
@@ -1078,13 +1121,14 @@ int main(int argc, char** argv) {
         return 1;
     }
     if (g_batch_size <= 0 || g_max_seq <= 1 || g_epochs <= 0 ||
-        g_log_every <= 0 || g_save_every <= 0 ||
+        g_log_every <= 0 || g_save_every <= 0 || g_sft_ce_chunk < 0 ||
         g_rl_n_samples <= 0 || g_rl_max_new <= 0 ||
         !std::isfinite(g_lr) || g_lr <= 0.0f ||
         !std::isfinite(g_grad_clip) || g_grad_clip < 0.0f) {
         fprintf(stderr, "[ERR] Invalid CLI parameters: batch_size=%d max_seq=%d epochs=%d "
-                        "log_every=%d save_every=%d lr=%g grad_clip=%g n_samples=%d rl_max_new=%d\n",
-                g_batch_size, g_max_seq, g_epochs, g_log_every, g_save_every,
+                        "log_every=%d save_every=%d sft_ce_chunk=%d "
+                        "lr=%g grad_clip=%g n_samples=%d rl_max_new=%d\n",
+                g_batch_size, g_max_seq, g_epochs, g_log_every, g_save_every, g_sft_ce_chunk,
                 g_lr, g_grad_clip, g_rl_n_samples, g_rl_max_new);
         return 1;
     }
@@ -1667,8 +1711,10 @@ int main(int argc, char** argv) {
                 }
 
                 float lr = sched_lr(step, total_steps);
+                bool step_applied = false;
                 float loss_val = train_step_ce(st, batch_tokens, batch_targets, batch_mask,
-                                                B, S, lr, 0.01f, step);
+                                                B, S, lr, 0.01f, step, &step_applied);
+                if (!step_applied) continue;
                 running_loss += loss_val;
                 steps_since_log++;
                 toks_since_log += (uint64_t)global_bs * (uint64_t)S;
@@ -1756,6 +1802,20 @@ int main(int argc, char** argv) {
         int   steps_since_log = 0;
         uint64_t toks_since_log = 0;
 
+        // PLAN_05 Package F: bounded in-process cache scoped to this frozen reference & config.
+        // Never caches trainable policy scores across optimizer updates.
+        std::unordered_map<std::string, std::pair<std::vector<float>, std::vector<float>>> ref_cache;
+        uint64_t ref_cache_hits = 0, ref_cache_misses = 0;
+
+        auto checked_dpo_d2h = [](float* dst, const void* src, size_t count, const char* label) {
+            cudaError_t err = cudaMemcpy(dst, src, count * sizeof(float), cudaMemcpyDeviceToHost);
+            if (err != cudaSuccess) {
+                fprintf(stderr, "[FATAL][DPO] cudaMemcpy D2H (%s) failed: %s\n",
+                        label, cudaGetErrorString(err));
+                std::abort();
+            }
+        };
+
         // Helper: forward + logits only (no grad) for reference/log-prob use.
         // Caller wraps each call in cuda::ArenaScope after consuming logits on compute_stream.
         auto forward_logits = [&](std::vector<cuda::CudaTensor>& p,
@@ -1828,15 +1888,31 @@ int main(int argc, char** argv) {
                 cuda::CudaTensor d_lp_r({(int64_t)B}, cuda::DType::F32);
                 cuda::CudaTensor d_rlp_c({(int64_t)B}, cuda::DType::F32);
                 cuda::CudaTensor d_rlp_r({(int64_t)B}, cuda::DType::F32);
-                {
-                    cuda::ArenaScope scope;
-                    auto ref_lc = forward_logits(ref_params, d_chosen_tok, B, S);
-                    cuda::masked_log_probs_batch_into(ref_lc, d_chosen_tgt, d_chosen_mask, B, S, d_rlp_c);
+
+                std::string ref_key;
+                auto ref_hit_it = ref_cache.end();
+                if (g_dpo_ref_cache) {
+                    ref_key = std::to_string(B) + ":" + std::to_string(S) + ":";
+                    auto append_bytes = [&](const auto& v) {
+                        ref_key.append(reinterpret_cast<const char*>(v.data()), v.size() * sizeof(v[0]));
+                    };
+                    append_bytes(chosen_tok);   append_bytes(chosen_tgt);   append_bytes(chosen_mask);
+                    append_bytes(rejected_tok); append_bytes(rejected_tgt); append_bytes(rejected_mask);
+                    ref_hit_it = ref_cache.find(ref_key);
                 }
-                {
-                    cuda::ArenaScope scope;
-                    auto ref_lr = forward_logits(ref_params, d_rejected_tok, B, S);
-                    cuda::masked_log_probs_batch_into(ref_lr, d_rejected_tgt, d_rejected_mask, B, S, d_rlp_r);
+                const bool ref_hit = (g_dpo_ref_cache && ref_hit_it != ref_cache.end());
+
+                if (!ref_hit) {
+                    {
+                        cuda::ArenaScope scope;
+                        auto ref_lc = forward_logits(ref_params, d_chosen_tok, B, S);
+                        cuda::masked_log_probs_batch_into(ref_lc, d_chosen_tgt, d_chosen_mask, B, S, d_rlp_c);
+                    }
+                    {
+                        cuda::ArenaScope scope;
+                        auto ref_lr = forward_logits(ref_params, d_rejected_tok, B, S);
+                        cuda::masked_log_probs_batch_into(ref_lr, d_rejected_tgt, d_rejected_mask, B, S, d_rlp_r);
+                    }
                 }
                 {
                     cuda::ArenaScope scope;
@@ -1850,10 +1926,21 @@ int main(int argc, char** argv) {
                 }
 
                 std::vector<float> h_lp_c(B), h_lp_r(B), h_rlp_c(B), h_rlp_r(B);
-                cudaMemcpy(h_lp_c.data(),  d_lp_c.data,  B * sizeof(float), cudaMemcpyDeviceToHost);
-                cudaMemcpy(h_lp_r.data(),  d_lp_r.data,  B * sizeof(float), cudaMemcpyDeviceToHost);
-                cudaMemcpy(h_rlp_c.data(), d_rlp_c.data, B * sizeof(float), cudaMemcpyDeviceToHost);
-                cudaMemcpy(h_rlp_r.data(), d_rlp_r.data, B * sizeof(float), cudaMemcpyDeviceToHost);
+                checked_dpo_d2h(h_lp_c.data(), d_lp_c.data, (size_t)B, "pol_c");
+                checked_dpo_d2h(h_lp_r.data(), d_lp_r.data, (size_t)B, "pol_r");
+                if (ref_hit) {
+                    h_rlp_c = ref_hit_it->second.first;
+                    h_rlp_r = ref_hit_it->second.second;
+                    ref_cache_hits++;
+                } else {
+                    checked_dpo_d2h(h_rlp_c.data(), d_rlp_c.data, (size_t)B, "ref_c");
+                    checked_dpo_d2h(h_rlp_r.data(), d_rlp_r.data, (size_t)B, "ref_r");
+                    if (g_dpo_ref_cache) {
+                        ref_cache_misses++;
+                        if (ref_cache.size() >= 128) ref_cache.clear();
+                        ref_cache.emplace(std::move(ref_key), std::make_pair(h_rlp_c, h_rlp_r));
+                    }
+                }
 
                 int BS = B * S;
                 std::vector<float> scale_c(BS, 0.0f), scale_r(BS, 0.0f);
@@ -1979,6 +2066,12 @@ int main(int argc, char** argv) {
         }
         save_stage_checkpoint("_dpo_final", step, g_epochs, 0);
         printf("\n[DONE] DPO complete. %d steps.\n", step);
+        if (g_dpo_ref_cache) {
+            printf("[DPO][REF-CACHE] hits=%llu misses=%llu entries=%zu (cap=128)\n",
+                   (unsigned long long)ref_cache_hits,
+                   (unsigned long long)ref_cache_misses,
+                   ref_cache.size());
+        }
         cuda::arena.print_stats();
         if (dpo_upload_interval > 0 || !g_upload_script.empty())
             trigger_upload(step, "dpo", /*async_mode=*/false);
@@ -2038,7 +2131,24 @@ int main(int argc, char** argv) {
         int   steps_since_log = 0;
         uint64_t toks_since_log = 0;
 
-        // Forward + logits (no grad) for reference log-prob & rollout sampling.
+        // PLAN_05 Package F: hidden-only forward returning an owning [B*S, D] tensor
+        // allocated outside any rewound sub-scope (safe under both arena and cudaMalloc fallback).
+        auto forward_hidden = [&](std::vector<cuda::CudaTensor>& p,
+                                  const cuda::CudaTensor& d_tok_in, int B, int S) {
+            ts::FwdCache cache;
+            st.dims.B = B; st.dims.S = S;
+            (void)ts::forward(p, d_tok_in, st.dims, rope_cos, rope_sin, cache);
+            cuda::CudaTensor hidden = std::move(cache.x_final);
+            hidden.ndim = 2;
+            hidden.shape[0] = (int64_t)B * (int64_t)S;
+            hidden.shape[1] = (int64_t)D_MODEL;
+            hidden.shape[2] = 1;
+            hidden.shape[3] = 1;
+            hidden.init_contiguous_strides();
+            return hidden;
+        };
+
+        // Forward + logits (no grad) for reference log-prob & baseline rollout sampling.
         auto forward_logits = [&](std::vector<cuda::CudaTensor>& p,
                                   const cuda::CudaTensor& d_tok_in, int B, int S) {
             ts::FwdCache cache;
@@ -2115,13 +2225,27 @@ int main(int argc, char** argv) {
                             sub_row_idx[j] = (j * L) + plen[g] + t - 1;
                         }
                         auto d_tok_rs  = cuda::CudaTensor::from_host(tok_slice.data(), {mg, L});
-                        auto logits    = forward_logits(params, d_tok_rs, mg, L);
-                        auto d_row_idx = cuda::CudaTensor::from_host(sub_row_idx.data(), {mg});
-                        launch_gather_logits_rows((const act_t*)logits.data,
-                                                  (const int*)d_row_idx.data,
-                                                  ((act_t*)d_rows.data) + (size_t)g0 * MODEL_VOCAB,
-                                                  mg, MODEL_VOCAB,
-                                                  cuda::ctx.compute_stream);
+                        if (g_rl_gather_hidden) {
+                            // PLAN_05 §7: gather selected hidden states [mg, D] BEFORE LM-head projection
+                            auto hidden  = forward_hidden(params, d_tok_rs, mg, L);
+                            auto indices = cuda::CudaTensor::from_host(sub_row_idx.data(), {mg});
+                            cuda::CudaTensor picked({(int64_t)mg, (int64_t)D_MODEL}, cuda::kActDType);
+                            launch_gather_logits_rows((const act_t*)hidden.data,
+                                                      (const int*)indices.data,
+                                                      (act_t*)picked.data,
+                                                      mg, D_MODEL,
+                                                      cuda::ctx.compute_stream);
+                            auto out = cuda::slice_rows_2d(d_rows, g0, mg);
+                            cuda::matmul_into(out, picked, params[0], false, true, 0.0f);
+                        } else {
+                            auto logits    = forward_logits(params, d_tok_rs, mg, L);
+                            auto d_row_idx = cuda::CudaTensor::from_host(sub_row_idx.data(), {mg});
+                            launch_gather_logits_rows((const act_t*)logits.data,
+                                                      (const int*)d_row_idx.data,
+                                                      ((act_t*)d_rows.data) + (size_t)g0 * MODEL_VOCAB,
+                                                      mg, MODEL_VOCAB,
+                                                      cuda::ctx.compute_stream);
+                        }
                     }
                     d_rows.copy_to_host(gathered_logits);
 
@@ -2427,7 +2551,9 @@ int main(int argc, char** argv) {
             trigger_upload(step, "rl", /*async_mode=*/false);
     }
 
-    // Explicit deterministic GPU teardown before static destructor phase
+    // Explicit deterministic GPU teardown before static destructor phase.
+    // Sync all GPU streams first (essential for non-main DDP ranks under --ddp_event_handoff).
+    cuda::sync();
     st.mt_opt.destroy();
     st.grads = ts::Grads{};
     opt_v.clear();

@@ -617,7 +617,7 @@ def generate_general_filler_corpus(
         ldir.mkdir(parents=True, exist_ok=True)
         out_f = ldir / "general_filler.txt"
         sents = _FILLER_TOPICS[lg]
-        with out_f.open("w", encoding="utf-8") as fh:
+        with out_f.open("w", encoding="utf-8", newline="\n") as fh:
             for d_idx in range(docs_per_lang):
                 paras = []
                 for p_idx in range(paragraphs_per_doc):
@@ -746,7 +746,7 @@ def write_splits(
         return view
 
     def _write_jsonl(path: Path, items: list[dict[str, Any]]) -> None:
-        with path.open("w", encoding="utf-8") as fh:
+        with path.open("w", encoding="utf-8", newline="\n") as fh:
             for item in items:
                 fh.write(json.dumps(item, ensure_ascii=False, sort_keys=True) + "\n")
 
@@ -792,7 +792,7 @@ def write_splits(
         ldir.mkdir(parents=True, exist_ok=True)
         out_txt = ldir / "source.txt"
         docs = by_lang_docs.get(lg, [])
-        with out_txt.open("w", encoding="utf-8") as fh:
+        with out_txt.open("w", encoding="utf-8", newline="\n") as fh:
             for d in docs:
                 fh.write(d + "\n" + DOC_SEP + "\n")
 
@@ -821,10 +821,8 @@ def write_splits(
         "exposures_path": _portable_rel(manifest_out / "exposures.jsonl"),
         "train_out": _portable_rel(train_out),
     }
-    (manifest_out / "holdout_manifest.json").write_text(
-        json.dumps(summary, indent=2, ensure_ascii=False, sort_keys=True) + "\n",
-        encoding="utf-8",
-    )
+    with (manifest_out / "holdout_manifest.json").open("w", encoding="utf-8", newline="\n") as fh:
+        fh.write(json.dumps(summary, indent=2, ensure_ascii=False, sort_keys=True) + "\n")
     return summary
 
 

@@ -58,6 +58,7 @@ struct DDPState {
     ncclComm_t comm = nullptr;
     cudaStream_t nccl_stream = nullptr;
     cudaEvent_t compute_to_nccl_event = nullptr;
+    cudaEvent_t reduced = nullptr;
     float* scalar_dbuf = nullptr;
     float* scalar_hbuf = nullptr;
     uint64_t* u64_dbuf = nullptr;
@@ -258,6 +259,7 @@ inline bool init_nccl() {
 
     DDP_CUDA_CHECK(cudaStreamCreate(&s.nccl_stream));
     DDP_CUDA_CHECK(cudaEventCreateWithFlags(&s.compute_to_nccl_event, cudaEventDisableTiming));
+    DDP_CUDA_CHECK(cudaEventCreateWithFlags(&s.reduced, cudaEventDisableTiming));
     DDP_CUDA_CHECK(cudaMalloc((void**)&s.scalar_dbuf, sizeof(float)));
     DDP_CUDA_CHECK(cudaMallocHost((void**)&s.scalar_hbuf, sizeof(float)));
     DDP_CUDA_CHECK(cudaMalloc((void**)&s.u64_dbuf, sizeof(uint64_t)));
@@ -281,6 +283,10 @@ inline void shutdown() {
     if (s.compute_to_nccl_event) {
         if (driver_ok) cudaEventDestroy(s.compute_to_nccl_event);
         s.compute_to_nccl_event = nullptr;
+    }
+    if (s.reduced) {
+        if (driver_ok) cudaEventDestroy(s.reduced);
+        s.reduced = nullptr;
     }
     if (s.scalar_dbuf) {
         if (driver_ok) cudaFree(s.scalar_dbuf);
@@ -367,6 +373,31 @@ inline void allreduce_grads(std::vector<CudaTensor*>& grad_tensors) {
 // ─── Synchronize NCCL stream ──────────────────────────────────────────────
 inline void sync() {
     DDP_CUDA_CHECK(cudaStreamSynchronize(state().nccl_stream));
+}
+
+// ─── PLAN_05 Package D: Event-ordered compute -> NCCL -> compute handoff ──
+// Replaces host-wide sync_compute() + ddp::sync() ONLY when all events and
+// streams are initialized; falls back to the synchronized path otherwise.
+// All subsequent consumers (average_grad, grad_norm, optimizer) MUST run on
+// cuda::ctx.compute_stream.
+inline void reduce_then_wait(std::vector<CudaTensor*>& grads) {
+    auto& s = state();
+    if (!s.initialized || !s.comm || !s.nccl_stream) {
+        if (s.world_size > 1) {
+            fprintf(stderr, "[ERR][DDP] reduce_then_wait called with uninitialized NCCL comm/stream\n");
+            std::abort();
+        }
+        return;
+    }
+    if (!s.compute_to_nccl_event || !s.reduced || !::cuda::ctx.compute_stream) {
+        ::cuda::sync_compute();
+        allreduce_grads(grads);
+        sync();
+        return;
+    }
+    allreduce_grads(grads);
+    DDP_CUDA_CHECK(cudaEventRecord(s.reduced, s.nccl_stream));
+    DDP_CUDA_CHECK(cudaStreamWaitEvent(::cuda::ctx.compute_stream, s.reduced, 0));
 }
 
 // ─── AllReduce one scalar with MAX, for decisions that must match on every rank ─

@@ -1,8 +1,8 @@
 """Layer 3: Deterministic Observation Compaction for tool outputs.
 
-Shrinks raw ripgrep results, tsc/vitest/jest/go test/pytest logs, and edit
-confirmations down to <= ~150-200 tokens while preserving exact file:line anchors
-and assertion diffs.
+Shrinks raw search results, tsc/vitest/jest/go test/pytest/unittest logs, and edit
+confirmations down to compact observations while preserving exact file:line diagnostic
+anchors, spaces in file paths, first actionable errors, and external observation IDs.
 """
 from __future__ import annotations
 
@@ -21,28 +21,32 @@ def compact_search(
     query: str = "",
     max_hits: int = 8,
     max_chars: int = 650,
+    *,
+    obs_id: str = "",
 ) -> str:
-    """Compact ripgrep/search output into `path:line (symbol): snippet` lines."""
+    """Compact ripgrep/git-grep/grep output into `path:line: snippet` lines preserving path spaces."""
     rows: List[str] = []
     seen = set()
 
     if isinstance(matches, str):
         clean = _strip_ansi(matches)
         for line in clean.splitlines():
-            s = line.strip()
-            if not s:
+            raw_line = line.rstrip("\r\n")
+            if not raw_line.strip():
                 continue
-            # Support `path:line:code` or `path`
-            m = re.match(r"^([^:\s][^:]*):(\d+):(.*)$", s)
+            # Support `path with spaces:line:code` or bare `path`
+            m = re.match(r"^([^:]+):(\d+):(.*)$", raw_line)
             if m:
-                path, lno, snippet = m.group(1).removeprefix("./"), m.group(2), m.group(3).strip()
+                path = m.group(1).removeprefix("./")
+                lno = m.group(2)
+                snippet = m.group(3).strip()
                 key = (path, lno)
                 if key in seen:
                     continue
                 seen.add(key)
                 rows.append(f"{path}:{lno}: {snippet[:85]}")
             else:
-                path = s.removeprefix("./")
+                path = raw_line.strip().removeprefix("./")
                 if path in seen:
                     continue
                 seen.add(path)
@@ -62,9 +66,16 @@ def compact_search(
             snip_s = f": {snippet[:80]}" if snippet else ""
             rows.append(f"{loc}{sym_s}{snip_s}")
 
-    header = f"Search `{query}` returned {len(rows)} match(es):" if query else f"Search returned {len(rows)} match(es):"
+    id_tag = f" [obs:{obs_id}]" if obs_id else ""
     if not rows:
-        return f"Search `{query}` returned 0 matches." if query else "Search returned 0 matches."
+        base = f"Search `{query}` returned 0 matches." if query else "Search returned 0 matches."
+        return f"{base}{id_tag}"
+
+    header = (
+        f"Search `{query}` returned {len(rows)} match(es){id_tag}:"
+        if query
+        else f"Search returned {len(rows)} match(es){id_tag}:"
+    )
 
     out = [header]
     used = len(header) + 1
@@ -80,8 +91,15 @@ def compact_search(
     return "\n".join(out)
 
 
-def compact_test_error(lang: str, output: str, test_name: str = "", max_chars: int = 650) -> str:
-    """Extract only failing test name, first local file:line error, and assertion diff."""
+def compact_test_error(
+    lang: str,
+    output: str,
+    test_name: str = "",
+    max_chars: int = 650,
+    *,
+    obs_id: str = "",
+) -> str:
+    """Extract failing test name, exact local file:line reference, first actionable error, and obs_id."""
     text = _strip_ansi(output)
     lines = [ln.rstrip() for ln in text.splitlines()]
     l = (lang or "").strip().lower()
@@ -95,7 +113,6 @@ def compact_test_error(lang: str, output: str, test_name: str = "", max_chars: i
         picked = _extract_py_errors(lines)
 
     if not picked:
-        # Generic fallback: error/fail lines + tail
         err_lines = [
             ln.strip()
             for ln in lines
@@ -105,19 +122,24 @@ def compact_test_error(lang: str, output: str, test_name: str = "", max_chars: i
         ]
         picked = err_lines[:8] if err_lines else [ln.strip() for ln in lines if ln.strip()][-8:]
 
-    # Deduplicate adjacent identical lines and fit max_chars
+    # Deduplicate preserving order; keep full diagnostic path:line references intact (up to 240 chars).
     dedup: List[str] = []
     for ln in picked:
-        if ln and (not dedup or dedup[-1] != ln):
-            dedup.append(ln[:160])
+        s = ln.strip()
+        if not s:
+            continue
+        clipped = s if len(s) <= 240 else s[:237] + "..."
+        if not dedup or dedup[-1] != clipped:
+            dedup.append(clipped)
 
-    head = f"Test failed (`{test_name}`):" if test_name else "Test/check failed:"
+    id_tag = f" [obs:{obs_id}]" if obs_id else ""
+    head = f"Test failed (`{test_name}`){id_tag}:" if test_name else f"Test/check failed{id_tag}:"
     out = [head]
     used = len(head) + 1
     for ln in dedup:
         if used + len(ln) + 1 > max_chars:
             if len(out) == 1:
-                out.append(ln[: max(40, max_chars - used - 4)] + "...")
+                out.append(ln[: max(60, max_chars - used - 4)] + "...")
             break
         out.append(ln)
         used += len(ln) + 1
@@ -127,16 +149,16 @@ def compact_test_error(lang: str, output: str, test_name: str = "", max_chars: i
 def _extract_ts_errors(lines: List[str]) -> List[str]:
     out: List[str] = []
     # 1) TypeScript compiler diagnostics: src/a.ts(42,10): error TS2345: ...
-    tsc_re = re.compile(r"^\s*([^\s(]+?\.(?:ts|tsx))[:(](\d+)[,:](\d+)\)?\s*[-:]\s*error\s+(TS\d+:\s*.+)$")
+    tsc_re = re.compile(r"^\s*([^(:\n]+?\.(?:ts|tsx))[:(](\d+)[,:](\d+)\)?\s*[-:]\s*error\s+(TS\d+:\s*.+)$")
     for ln in lines:
         m = tsc_re.match(ln)
         if m and "node_modules/" not in m.group(1):
-            out.append(f"{m.group(1)}:{m.group(2)}:{m.group(3)} {m.group(4).strip()}")
+            out.append(f"{m.group(1).strip()}:{m.group(2)}:{m.group(3)} {m.group(4).strip()}")
             if len(out) >= 5:
                 return out
 
-    # 2) Vitest / Jest failures
-    for i, ln in enumerate(lines):
+    # 2) Vitest / Jest / Playwright failures
+    for ln in lines:
         s = ln.strip()
         if not s:
             continue
@@ -159,7 +181,7 @@ def _extract_go_errors(lines: List[str]) -> List[str]:
             continue
         if s.startswith("--- FAIL:") or s.startswith("FAIL\t") or s.startswith("panic:"):
             out.append(s)
-        elif re.match(r"^[^\s]+\.go:\d+(?::\d+)?:", s):
+        elif re.match(r"^[^:\n]+\.go:\d+(?::\d+)?:", s):
             out.append(s)
         elif re.match(r"^(?:Error Trace:|Error:|Messages:|expected|actual|got\b|want\b)", s, re.I):
             out.append(s)
@@ -169,30 +191,57 @@ def _extract_go_errors(lines: List[str]) -> List[str]:
 
 
 def _extract_py_errors(lines: List[str]) -> List[str]:
-    out: List[str] = []
-    last_local_frame = None
+    headers: List[str] = []
+    local_frames: List[str] = []
+    errors: List[str] = []
+
     for ln in lines:
         s = ln.strip()
         if not s:
             continue
-        if s.startswith("FAILED ") or s.startswith("ERROR "):
-            out.append(s)
+        if s.startswith(("FAILED ", "ERROR ", "FAIL:", "ERROR:")):
+            headers.append(s)
         elif s.startswith("E   "):
-            out.append(s)
-        elif re.match(r'^File "([^"]+\.py)", line (\d+)', s) and "site-packages/" not in s:
-            last_local_frame = s
-        elif re.match(r"^[^\s:]+\.py:\d+:", s) and "site-packages/" not in s:
-            last_local_frame = s
-        elif re.match(r"^(?:AssertionError|TypeError|ValueError|AttributeError|KeyError|IndexError|RuntimeError|ImportError):", s):
-            out.append(s)
-    if last_local_frame and last_local_frame not in out:
-        out.insert(0, last_local_frame)
+            errors.append(s)
+        elif (
+            re.match(r'^File "([^"]+\.py)", line (\d+)', s)
+            and "site-packages/" not in s
+            and "/lib/python" not in s
+        ):
+            if s not in local_frames:
+                local_frames.append(s)
+        elif re.match(r"^[^:\n]+\.py:\d+:", s) and "site-packages/" not in s:
+            if s not in local_frames:
+                local_frames.append(s)
+        elif re.match(
+            r"^[A-Za-z_][\w.]*(?:Error|Exception|Warning):",
+            s,
+        ):
+            errors.append(s)
+
+    # Order: exact local path:line references first, then first actionable error, then failure headers.
+    out: List[str] = []
+    for item in local_frames[-3:] + errors[:4] + headers[:3]:
+        if item not in out:
+            out.append(item)
     return out[:9]
 
 
-def compact_edit_result(path: str, start: int, end: int, ok: bool, detail: str = "") -> str:
+def compact_edit_result(
+    path: str,
+    start: int,
+    end: int,
+    ok: bool,
+    detail: str = "",
+    *,
+    obs_id: str = "",
+) -> str:
     """Layer 3 compaction for edit confirmations."""
+    id_tag = f" [obs:{obs_id}]" if obs_id else ""
     if ok:
         suffix = f" ({detail[:120]})" if detail else ""
-        return f"Applied edit to {path} (L{start}-L{end}).{suffix}"
-    return f"Edit failed on {path}: {detail[:180] or 'target snippet not found; re-read the exact lines.'}"
+        return f"Applied edit to {path} (L{start}-L{end}).{suffix}{id_tag}"
+    return (
+        f"Edit failed on {path}{id_tag}: "
+        f"{detail[:180] or 'target snippet not found; re-read the exact lines.'}"
+    )

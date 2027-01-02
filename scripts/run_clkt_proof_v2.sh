@@ -135,7 +135,6 @@ run_fork_arm() {
     local ckpt_dir="$OUT_DIR/ckpt_arm_${code}_seed${seed}"
     rm -rf "$ckpt_dir"
     mkdir -p "$ckpt_dir"
-    cp -f "$WARM_CKPT/ckpt_pretrain_final.safetensors" "$ckpt_dir/ckpt_pretrain.safetensors"
     local mpath="$arm_dir/manifest.json"
     local arm_toks
     arm_toks=$(python3 -c "import json; print(json.load(open('$mpath'))['total_tokens'])")
@@ -148,13 +147,14 @@ run_fork_arm() {
         --data_dir "$arm_dir/corpus" \
         --vocab_dir "$VOCAB_DIR" \
         --checkpoint_dir "$ckpt_dir" \
+        --init_from "$WARM_CKPT/ckpt_pretrain_final.safetensors" \
         --clkt_manifest "$mpath" \
         --optimizer muon --lr_schedule wsd \
         --seq 4096 --batch_size "$BATCH_SIZE" --global_batch_tokens 65536 \
         --grad_ckpt auto --ce_chunk_size 2048 --z_loss 1e-4 \
         --lr 2.5e-4 --grad_clip 0.5 --safety light \
         --max_tokens "$arm_toks" --curriculum "$arm_cur" \
-        --seed "$seed" --resume --log_every 20 --save_every 500 \
+        --seed "$seed" --log_every 20 --save_every 500 \
         --no_upload_on_phase_end --eval_every_tokens 0 --eval_infer_bin /nonexistent | tee "$OUT_DIR/train_arm_${code}_seed${seed}.log"
     log_budget "stage3_arm_${code}_seed${seed}"
 }
@@ -163,95 +163,195 @@ run_fork_arm "A" 42
 run_fork_arm "C" 42
 
 echo "=== [V2 STAGE 4] Dual-Metric Eval (MC10 + NLL + Greedy EM Matched & Paraphrased + Evidence-QA + NTP) ==="
-python3 scripts/eval_crosslingual_transfer.py \
-    --checkpoint "$OUT_DIR/ckpt_arm_A_seed42/ckpt_pretrain_final.safetensors" \
-    --probes "$WORK_DATA/eval_v2/dev_probes.jsonl" \
-    --unseen "$WORK_DATA/eval_v2/unseen.jsonl" \
-    --prompt_mode completion \
-    --max_tokens 16 --allow_below_threshold \
-    --persistent_infer --score_mc --workers "$EVAL_WORKERS" --infer_ctx 256 \
-    --out "$OUT_DIR/eval_arm_A_seed42" \
-    --infer_bin ./build_infer/infer --config "$ARCH_CFG" --vocab "$VOCAB_DIR" | tee "$OUT_DIR/eval_A.log" || true
+failed=0
+run_required() {
+    local log=$1
+    shift
+    local -a rc
+    if "$@" 2>&1 | tee "$log"; then
+        return 0
+    else
+        rc=("${PIPESTATUS[@]}")
+    fi
+    printf 'evaluation rc=%s, log rc=%s (%s)\n' "${rc[0]}" "${rc[1]}" "$log" >&2
+    failed=1
+}
 
-python3 scripts/eval_crosslingual_transfer.py \
-    --checkpoint "$OUT_DIR/ckpt_arm_C_seed42/ckpt_pretrain_final.safetensors" \
-    --probes "$WORK_DATA/eval_v2/dev_probes.jsonl" \
-    --unseen "$WORK_DATA/eval_v2/unseen.jsonl" \
-    --compare_predictions "$OUT_DIR/eval_arm_A_seed42/predictions.jsonl" \
-    --compare_mc_scores "$OUT_DIR/eval_arm_A_seed42/mc_scores.jsonl" \
-    --prompt_mode completion \
-    --max_tokens 16 --allow_below_threshold \
-    --persistent_infer --score_mc --workers "$EVAL_WORKERS" --infer_ctx 256 \
-    --out "$OUT_DIR/eval_arm_C_vs_A_seed42" \
-    --infer_bin ./build_infer/infer --config "$ARCH_CFG" --vocab "$VOCAB_DIR" | tee "$OUT_DIR/eval_C.log" || true
+require_nonempty_file() {
+    local path=$1
+    if [[ ! -s "$path" ]]; then
+        printf 'missing or empty required artifact: %s\n' "$path" >&2
+        failed=1
+    fi
+}
+
+require_nonempty_glob() {
+    local dir=$1
+    local pattern=$2
+    local found=0
+    local f
+    shopt -s nullglob
+    for f in "$dir"/$pattern; do
+        if [[ -s "$f" ]]; then
+            found=1
+            break
+        fi
+    done
+    shopt -u nullglob
+    if (( found == 0 )); then
+        printf 'missing or empty required artifact matching: %s/%s\n' "$dir" "$pattern" >&2
+        failed=1
+    fi
+}
+
+run_required "$OUT_DIR/eval_A.log" \
+    python3 scripts/eval_crosslingual_transfer.py \
+        --strict_gate \
+        --checkpoint "$OUT_DIR/ckpt_arm_A_seed42/ckpt_pretrain_final.safetensors" \
+        --probes "$WORK_DATA/eval_v2/dev_probes.jsonl" \
+        --unseen "$WORK_DATA/eval_v2/unseen.jsonl" \
+        --prompt_mode completion \
+        --max_tokens 16 \
+        --persistent_infer --score_mc --workers "$EVAL_WORKERS" --infer_ctx 256 \
+        --out "$OUT_DIR/eval_arm_A_seed42" \
+        --infer_bin ./build_infer/infer --config "$ARCH_CFG" --vocab "$VOCAB_DIR"
+
+cmp_args_C=()
+[[ -s "$OUT_DIR/eval_arm_A_seed42/predictions.jsonl" ]] && cmp_args_C+=(--compare_predictions "$OUT_DIR/eval_arm_A_seed42/predictions.jsonl")
+[[ -s "$OUT_DIR/eval_arm_A_seed42/mc_scores.jsonl" ]] && cmp_args_C+=(--compare_mc_scores "$OUT_DIR/eval_arm_A_seed42/mc_scores.jsonl")
+
+run_required "$OUT_DIR/eval_C.log" \
+    python3 scripts/eval_crosslingual_transfer.py \
+        --strict_gate \
+        --checkpoint "$OUT_DIR/ckpt_arm_C_seed42/ckpt_pretrain_final.safetensors" \
+        --probes "$WORK_DATA/eval_v2/dev_probes.jsonl" \
+        --unseen "$WORK_DATA/eval_v2/unseen.jsonl" \
+        ${cmp_args_C[@]+"${cmp_args_C[@]}"} \
+        --prompt_mode completion \
+        --max_tokens 16 \
+        --persistent_infer --score_mc --workers "$EVAL_WORKERS" --infer_ctx 256 \
+        --out "$OUT_DIR/eval_arm_C_vs_A_seed42" \
+        --infer_bin ./build_infer/infer --config "$ARCH_CFG" --vocab "$VOCAB_DIR"
 
 # Paraphrased prompt evaluation (Allen-Zhu & Li extraction test!)
-python3 scripts/eval_crosslingual_transfer.py \
-    --checkpoint "$OUT_DIR/ckpt_arm_A_seed42/ckpt_pretrain_final.safetensors" \
-    --probes "$WORK_DATA/eval_v2/dev_probes.jsonl" \
-    --unseen "$WORK_DATA/eval_v2/unseen.jsonl" \
-    --prompt_mode completion_paraphrased \
-    --max_tokens 16 --allow_below_threshold \
-    --persistent_infer --score_mc --workers "$EVAL_WORKERS" --infer_ctx 256 \
-    --out "$OUT_DIR/eval_arm_A_para_seed42" \
-    --infer_bin ./build_infer/infer --config "$ARCH_CFG" --vocab "$VOCAB_DIR" | tee "$OUT_DIR/eval_A_para.log" || true
+run_required "$OUT_DIR/eval_A_para.log" \
+    python3 scripts/eval_crosslingual_transfer.py \
+        --strict_gate \
+        --checkpoint "$OUT_DIR/ckpt_arm_A_seed42/ckpt_pretrain_final.safetensors" \
+        --probes "$WORK_DATA/eval_v2/dev_probes.jsonl" \
+        --unseen "$WORK_DATA/eval_v2/unseen.jsonl" \
+        --prompt_mode completion_paraphrased \
+        --max_tokens 16 \
+        --persistent_infer --score_mc --workers "$EVAL_WORKERS" --infer_ctx 256 \
+        --out "$OUT_DIR/eval_arm_A_para_seed42" \
+        --infer_bin ./build_infer/infer --config "$ARCH_CFG" --vocab "$VOCAB_DIR"
 
-python3 scripts/eval_crosslingual_transfer.py \
-    --checkpoint "$OUT_DIR/ckpt_arm_C_seed42/ckpt_pretrain_final.safetensors" \
-    --probes "$WORK_DATA/eval_v2/dev_probes.jsonl" \
-    --unseen "$WORK_DATA/eval_v2/unseen.jsonl" \
-    --compare_predictions "$OUT_DIR/eval_arm_A_para_seed42/predictions.jsonl" \
-    --compare_mc_scores "$OUT_DIR/eval_arm_A_para_seed42/mc_scores.jsonl" \
-    --prompt_mode completion_paraphrased \
-    --max_tokens 16 --allow_below_threshold \
-    --persistent_infer --score_mc --workers "$EVAL_WORKERS" --infer_ctx 256 \
-    --out "$OUT_DIR/eval_arm_C_para_vs_A_seed42" \
-    --infer_bin ./build_infer/infer --config "$ARCH_CFG" --vocab "$VOCAB_DIR" | tee "$OUT_DIR/eval_C_para.log" || true
+cmp_args_C_para=()
+[[ -s "$OUT_DIR/eval_arm_A_para_seed42/predictions.jsonl" ]] && cmp_args_C_para+=(--compare_predictions "$OUT_DIR/eval_arm_A_para_seed42/predictions.jsonl")
+[[ -s "$OUT_DIR/eval_arm_A_para_seed42/mc_scores.jsonl" ]] && cmp_args_C_para+=(--compare_mc_scores "$OUT_DIR/eval_arm_A_para_seed42/mc_scores.jsonl")
+
+run_required "$OUT_DIR/eval_C_para.log" \
+    python3 scripts/eval_crosslingual_transfer.py \
+        --strict_gate \
+        --checkpoint "$OUT_DIR/ckpt_arm_C_seed42/ckpt_pretrain_final.safetensors" \
+        --probes "$WORK_DATA/eval_v2/dev_probes.jsonl" \
+        --unseen "$WORK_DATA/eval_v2/unseen.jsonl" \
+        ${cmp_args_C_para[@]+"${cmp_args_C_para[@]}"} \
+        --prompt_mode completion_paraphrased \
+        --max_tokens 16 \
+        --persistent_infer --score_mc --workers "$EVAL_WORKERS" --infer_ctx 256 \
+        --out "$OUT_DIR/eval_arm_C_para_vs_A_seed42" \
+        --infer_bin ./build_infer/infer --config "$ARCH_CFG" --vocab "$VOCAB_DIR"
 
 # Held-out test_probes.jsonl (180 independent facts: matched MC10 + Greedy EM confirmation!)
-python3 scripts/eval_crosslingual_transfer.py \
-    --checkpoint "$OUT_DIR/ckpt_arm_A_seed42/ckpt_pretrain_final.safetensors" \
-    --probes "$WORK_DATA/eval_v2/test_probes.jsonl" \
-    --prompt_mode completion \
-    --max_tokens 16 --allow_below_threshold \
-    --persistent_infer --score_mc --workers "$EVAL_WORKERS" --infer_ctx 256 \
-    --out "$OUT_DIR/eval_arm_A_test_seed42" \
-    --infer_bin ./build_infer/infer --config "$ARCH_CFG" --vocab "$VOCAB_DIR" | tee "$OUT_DIR/eval_A_test.log" || true
+run_required "$OUT_DIR/eval_A_test.log" \
+    python3 scripts/eval_crosslingual_transfer.py \
+        --strict_gate \
+        --checkpoint "$OUT_DIR/ckpt_arm_A_seed42/ckpt_pretrain_final.safetensors" \
+        --probes "$WORK_DATA/eval_v2/test_probes.jsonl" \
+        --prompt_mode completion \
+        --max_tokens 16 \
+        --persistent_infer --score_mc --workers "$EVAL_WORKERS" --infer_ctx 256 \
+        --out "$OUT_DIR/eval_arm_A_test_seed42" \
+        --infer_bin ./build_infer/infer --config "$ARCH_CFG" --vocab "$VOCAB_DIR"
 
-python3 scripts/eval_crosslingual_transfer.py \
-    --checkpoint "$OUT_DIR/ckpt_arm_C_seed42/ckpt_pretrain_final.safetensors" \
-    --probes "$WORK_DATA/eval_v2/test_probes.jsonl" \
-    --compare_predictions "$OUT_DIR/eval_arm_A_test_seed42/predictions.jsonl" \
-    --compare_mc_scores "$OUT_DIR/eval_arm_A_test_seed42/mc_scores.jsonl" \
-    --prompt_mode completion \
-    --max_tokens 16 --allow_below_threshold \
-    --persistent_infer --score_mc --workers "$EVAL_WORKERS" --infer_ctx 256 \
-    --out "$OUT_DIR/eval_arm_C_test_vs_A_seed42" \
-    --infer_bin ./build_infer/infer --config "$ARCH_CFG" --vocab "$VOCAB_DIR" | tee "$OUT_DIR/eval_C_test.log" || true
+cmp_args_C_test=()
+[[ -s "$OUT_DIR/eval_arm_A_test_seed42/predictions.jsonl" ]] && cmp_args_C_test+=(--compare_predictions "$OUT_DIR/eval_arm_A_test_seed42/predictions.jsonl")
+[[ -s "$OUT_DIR/eval_arm_A_test_seed42/mc_scores.jsonl" ]] && cmp_args_C_test+=(--compare_mc_scores "$OUT_DIR/eval_arm_A_test_seed42/mc_scores.jsonl")
+
+run_required "$OUT_DIR/eval_C_test.log" \
+    python3 scripts/eval_crosslingual_transfer.py \
+        --strict_gate \
+        --checkpoint "$OUT_DIR/ckpt_arm_C_seed42/ckpt_pretrain_final.safetensors" \
+        --probes "$WORK_DATA/eval_v2/test_probes.jsonl" \
+        ${cmp_args_C_test[@]+"${cmp_args_C_test[@]}"} \
+        --prompt_mode completion \
+        --max_tokens 16 \
+        --persistent_infer --score_mc --workers "$EVAL_WORKERS" --infer_ctx 256 \
+        --out "$OUT_DIR/eval_arm_C_test_vs_A_seed42" \
+        --infer_bin ./build_infer/infer --config "$ARCH_CFG" --vocab "$VOCAB_DIR"
 
 # Evidence-QA 4K on Arm A & Arm C + NTP 6-lang on Arm C (use multi-threaded OpenMP for single-process 4K prefill!)
-OMP_NUM_THREADS="$NTP_OMP_THREADS" python3 scripts/eval_ntp_phase.py \
-    --mode clkt_evidence --suite eval_data/clkt/evidence_qa_6lang.jsonl \
-    --model "$OUT_DIR/ckpt_arm_A_seed42/ckpt_pretrain_final.safetensors" \
-    --config "$ARCH_CFG" --vocab "$VOCAB_DIR" \
-    --infer_bin ./build_infer/infer --seq 4096 --max_tokens 20 \
-    --ckpt_dir "$OUT_DIR/ckpt_arm_A_seed42" | tee "$OUT_DIR/eval_evidence_A_4k.log" || true
+run_required "$OUT_DIR/eval_evidence_A_4k.log" \
+    env OMP_NUM_THREADS="$NTP_OMP_THREADS" python3 scripts/eval_ntp_phase.py \
+        --mode clkt_evidence --suite eval_data/clkt/evidence_qa_6lang.jsonl \
+        --model "$OUT_DIR/ckpt_arm_A_seed42/ckpt_pretrain_final.safetensors" \
+        --config "$ARCH_CFG" --vocab "$VOCAB_DIR" \
+        --infer_bin ./build_infer/infer --seq 4096 --max_tokens 20 \
+        --ckpt_dir "$OUT_DIR/ckpt_arm_A_seed42"
 
-OMP_NUM_THREADS="$NTP_OMP_THREADS" python3 scripts/eval_ntp_phase.py \
-    --mode clkt_evidence --suite eval_data/clkt/evidence_qa_6lang.jsonl \
-    --model "$OUT_DIR/ckpt_arm_C_seed42/ckpt_pretrain_final.safetensors" \
-    --config "$ARCH_CFG" --vocab "$VOCAB_DIR" \
-    --infer_bin ./build_infer/infer --seq 4096 --max_tokens 20 \
-    --ckpt_dir "$OUT_DIR/ckpt_arm_C_seed42" | tee "$OUT_DIR/eval_evidence_C_4k.log" || true
+run_required "$OUT_DIR/eval_evidence_C_4k.log" \
+    env OMP_NUM_THREADS="$NTP_OMP_THREADS" python3 scripts/eval_ntp_phase.py \
+        --mode clkt_evidence --suite eval_data/clkt/evidence_qa_6lang.jsonl \
+        --model "$OUT_DIR/ckpt_arm_C_seed42/ckpt_pretrain_final.safetensors" \
+        --config "$ARCH_CFG" --vocab "$VOCAB_DIR" \
+        --infer_bin ./build_infer/infer --seq 4096 --max_tokens 20 \
+        --ckpt_dir "$OUT_DIR/ckpt_arm_C_seed42"
 
-OMP_NUM_THREADS="$NTP_OMP_THREADS" python3 scripts/eval_ntp_phase.py \
-    --mode ntp --suite eval_data/ntp_6lang_domains.jsonl \
-    --model "$OUT_DIR/ckpt_arm_C_seed42/ckpt_pretrain_final.safetensors" \
-    --config "$ARCH_CFG" --vocab "$VOCAB_DIR" \
-    --infer_bin ./build_infer/infer --seq 4096 --max_tokens 16 \
-    --ckpt_dir "$OUT_DIR/ckpt_arm_C_seed42" | tee "$OUT_DIR/eval_ntp_C_4k.log" || true
+run_required "$OUT_DIR/eval_ntp_C_4k.log" \
+    env OMP_NUM_THREADS="$NTP_OMP_THREADS" python3 scripts/eval_ntp_phase.py \
+        --mode ntp --suite eval_data/ntp_6lang_domains.jsonl \
+        --model "$OUT_DIR/ckpt_arm_C_seed42/ckpt_pretrain_final.safetensors" \
+        --config "$ARCH_CFG" --vocab "$VOCAB_DIR" \
+        --infer_bin ./build_infer/infer --seq 4096 --max_tokens 16 \
+        --ckpt_dir "$OUT_DIR/ckpt_arm_C_seed42"
 
 log_budget "stage4_eval_done"
+
+echo "=== [V2 STAGE 4b] Auditing Required Artifacts ==="
+for ed in \
+    "$OUT_DIR/eval_arm_A_seed42" \
+    "$OUT_DIR/eval_arm_C_vs_A_seed42" \
+    "$OUT_DIR/eval_arm_A_para_seed42" \
+    "$OUT_DIR/eval_arm_C_para_vs_A_seed42" \
+    "$OUT_DIR/eval_arm_A_test_seed42" \
+    "$OUT_DIR/eval_arm_C_test_vs_A_seed42"; do
+    require_nonempty_file "$ed/summary.json"
+    require_nonempty_file "$ed/predictions.jsonl"
+    require_nonempty_file "$ed/mc_scores.jsonl"
+    require_nonempty_file "$ed/mc_summary.json"
+    require_nonempty_file "$ed/matrix.csv"
+done
+for ed in \
+    "$OUT_DIR/eval_arm_A_seed42" \
+    "$OUT_DIR/eval_arm_C_vs_A_seed42" \
+    "$OUT_DIR/eval_arm_A_para_seed42" \
+    "$OUT_DIR/eval_arm_C_para_vs_A_seed42"; do
+    require_nonempty_file "$ed/unseen_predictions.jsonl"
+done
+for req in \
+    "$WORK_DATA/warmstart_leakage_audit.json" \
+    "$WORK_DATA/arm_A_seed42/leakage_audit.json" \
+    "$WORK_DATA/arm_C_seed42/leakage_audit.json" \
+    "$WORK_DATA/arm_A_seed42/manifest.json" \
+    "$WORK_DATA/arm_C_seed42/manifest.json"; do
+    require_nonempty_file "$req"
+done
+require_nonempty_glob "$OUT_DIR/ckpt_arm_A_seed42/eval_reports/clkt_evidence" "clkt_evidence_*.json"
+require_nonempty_glob "$OUT_DIR/ckpt_arm_C_seed42/eval_reports/clkt_evidence" "clkt_evidence_*.json"
+require_nonempty_glob "$OUT_DIR/ckpt_arm_C_seed42/eval_reports" "ntp_phase_*.json"
+
+(( failed == 0 )) || exit 1
 
 echo "=== [V2 STAGE 5] Packaging Proof Bundle v2 ==="
 tar -czf "$OUT_DIR/proof_bundle_v2.tar.gz" \
@@ -265,6 +365,6 @@ tar -czf "$OUT_DIR/proof_bundle_v2.tar.gz" \
     "$WORK_DATA/arm_A_seed42/leakage_audit.json" \
     "$WORK_DATA/arm_C_seed42/leakage_audit.json" \
     "$WORK_DATA/arm_A_seed42/manifest.json" \
-    "$WORK_DATA/arm_C_seed42/manifest.json" 2>/dev/null || true
+    "$WORK_DATA/arm_C_seed42/manifest.json"
 log_budget "stage5_done"
 echo "=== CLKT_V2_PROOF_COMPLETE ==="

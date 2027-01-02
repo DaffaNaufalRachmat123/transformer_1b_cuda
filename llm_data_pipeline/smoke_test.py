@@ -7,13 +7,28 @@ Usage:
 """
 
 import argparse
+import json
 import os
 import random
 import sys
 import tempfile
 import uuid
+from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+POSITIVE_SMOKE_DOC_ID = "smoke-positive-en"
+POSITIVE_SMOKE_TEXT = (
+    "A field team planted native trees along a river in early spring.\n\n"
+    "Each month the volunteers measured changes in water clarity and recorded "
+    "the birds nesting nearby.\n\n"
+    "Their final report compared the new observations with the previous winter "
+    "and explained the differences.\n\n"
+    "The report also described how the new trees changed shade and soil moisture "
+    "across the site.\n\n"
+    "Community members reviewed the findings and planned the next planting "
+    "season together."
+)
 
 
 def generate_synthetic_docs(n: int = 100) -> list:
@@ -104,6 +119,15 @@ def generate_synthetic_docs(n: int = 100) -> list:
             "text": text,
         })
 
+    docs.append({
+        "doc_id": POSITIVE_SMOKE_DOC_ID,
+        "source": "fineweb_edu",
+        "source_url": "https://example.com/doc-positive",
+        "language": "en",
+        "license": "CC-BY-4.0",
+        "text": POSITIVE_SMOKE_TEXT,
+    })
+
     return docs
 
 
@@ -127,26 +151,29 @@ def run_smoke_test(num_docs: int = 100):
         if is_valid:
             passed += 1
     validator.print_summary()
-    assert passed == len(docs), f"All docs should pass, got {passed}/{len(docs)}"
+    if passed != len(docs):
+        raise RuntimeError(f"All docs should pass, got {passed}/{len(docs)}")
 
     # Stage 2: Normalization
     from llm_data_pipeline.extraction.normalizer import TextNormalizer
     normalizer = TextNormalizer()
     docs = normalizer.normalize_documents(docs)
     for doc in docs:
-        assert "normalized_text" in doc and doc["normalized_text"].strip(), f"Empty normalized text"
+        if not (doc.get("normalized_text") and doc["normalized_text"].strip()):
+            raise RuntimeError("Empty normalized text")
     print("[SMOKE] Normalization: PASSED")
 
     # Stage 3: Language ID
     from llm_data_pipeline.language_id.classifier import LanguageClassifier
     classifier = LanguageClassifier(
         primary_threshold=0.5,  # lower for smoke test with short texts
-        target_languages={"en", "id", "ja", "ko"},
+        target_languages={"en", "id", "ja", "ko", "zh", "ar"},
         paragraph_level=False,
     )
     kept, rejected = classifier.classify_documents(docs)
     print(f"[SMOKE] Language ID: {len(kept)} kept, {len(rejected)} rejected")
-    assert len(kept) > 0, "Should keep some documents"
+    if not kept:
+        raise RuntimeError("no surviving documents")
     docs = kept
 
     # Stage 4: Cleaning
@@ -161,17 +188,21 @@ def run_smoke_test(num_docs: int = 100):
     detector = BoilerplateDetector(main_content_ratio_threshold=0.3)
     docs, rejected = detector.filter_documents(docs)
     print(f"[SMOKE] Cleaning: {len(docs)} kept, {len(rejected)} rejected")
-    assert len(docs) > 0, "Should keep some documents after cleaning"
+    if not docs:
+        raise RuntimeError("no surviving documents")
 
     # Stage 5: Quality Scoring
     from llm_data_pipeline.quality_scoring.heuristic import HeuristicQualityScorer
     heuristic = HeuristicQualityScorer()
     scores = [heuristic.score(d["text"], d.get("language", "en")) for d in docs]
-    assert len(scores) == len(docs), "All docs should have scores"
+    if len(scores) != len(docs):
+        raise RuntimeError("All docs should have scores")
     print(f"[SMOKE] Quality Scoring: {len(scores)} scored")
     for s in scores:
-        assert s["perplexity"] > 0, "Perplexity should be > 0"
-        assert 0 <= s["readability"] <= 1, "Readability should be 0-1"
+        if s["perplexity"] <= 0:
+            raise RuntimeError("Perplexity should be > 0")
+        if not 0 <= s["readability"] <= 1:
+            raise RuntimeError("Readability should be 0-1")
 
     # Stage 6: Safety
     from llm_data_pipeline.safety.pii_detector import PIIDetector
@@ -185,12 +216,16 @@ def run_smoke_test(num_docs: int = 100):
     sec = SecretsDetector()
     docs, _ = sec.filter_documents(docs)
     print(f"[SMOKE] Safety: {len(docs)} docs passed")
+    if not docs:
+        raise RuntimeError("no surviving documents")
 
     # Stage 7: Dedup
     from llm_data_pipeline.deduplication.exact_dedup import ExactDeduplicator
     dedup = ExactDeduplicator()
     docs = dedup.deduplicate(docs)
     print(f"[SMOKE] Dedup: {len(docs)} unique docs")
+    if not docs:
+        raise RuntimeError("no surviving documents")
 
     # Stage 8: Contamination
     from llm_data_pipeline.contamination.ngram_detector import NgramContaminationDetector
@@ -198,7 +233,11 @@ def run_smoke_test(num_docs: int = 100):
     detector.build_index(["hello world this is a benchmark test"], "test")
     clean, contaminated = detector.check_corpus(docs)
     print(f"[SMOKE] Contamination: {len(clean)} clean, {len(contaminated)} contaminated")
-    assert len(clean) == len(docs), "No synthetic docs should match benchmark"
+    if len(clean) != len(docs):
+        raise RuntimeError("No synthetic docs should match benchmark")
+    docs = clean
+    if not docs:
+        raise RuntimeError("no surviving documents")
 
     # Stage 9: Filtering
     from llm_data_pipeline.filtering.length_filter import LengthFilter
@@ -212,21 +251,114 @@ def run_smoke_test(num_docs: int = 100):
     cf = CompositionFilter(alpha_min_ratio=0.3, require_stopwords=False)
     docs, _ = cf.filter_documents(docs)
     print(f"[SMOKE] Filtering: {len(docs)} docs passed")
+    if not docs:
+        raise RuntimeError("no surviving documents")
+    if not any(d.get("doc_id") == POSITIVE_SMOKE_DOC_ID for d in docs):
+        raise RuntimeError("positive smoke fixture did not survive filtering")
 
     # Stage 10: Mixing
     from llm_data_pipeline.mixing.domain_proportions import DomainProportionMixer
     mixer = DomainProportionMixer()
     docs = mixer.assign_weights(docs)
+    if not docs:
+        raise RuntimeError("no surviving documents")
     for doc in docs:
-        assert "sampling_weight" in doc, "Should have sampling_weight"
-        assert doc["sampling_weight"] > 0, "Weight should be > 0"
+        if "sampling_weight" not in doc:
+            raise RuntimeError("Should have sampling_weight")
+        if doc["sampling_weight"] <= 0:
+            raise RuntimeError("Weight should be > 0")
     print(f"[SMOKE] Mixing: {len(docs)} docs weighted")
+
+    export_summary = _smoke_export(docs)
+    print(
+        f"[SMOKE] Export: {export_summary['total_sequences']} sequences, "
+        f"{export_summary['shard_count']} shards in temporary directory"
+    )
 
     print(f"\n{'='*60}")
     print(f" ALL SMOKE TESTS PASSED ({len(docs)} docs)")
     print(f"{'='*60}")
 
     return docs
+
+
+def _smoke_export(docs: list) -> dict:
+    """Run v10 tokenization plus binary/index export in a temporary directory."""
+    from llm_data_pipeline.binary_dataset.index_builder import IndexBuilder
+    from llm_data_pipeline.binary_dataset.shard_writer import ShardWriter
+    from llm_data_pipeline.tokenization.encoder import TokenizationEncoder
+    from llm_data_pipeline.tokenization.sequence_packer import SequencePacker
+
+    base = Path(__file__).resolve().parent.parent / "vocab_10"
+    size = 2048
+    special = {"bos_id": 0, "eos_id": 4, "pad_id": 15}
+    encoder = TokenizationEncoder(
+        str(base / "vocab.txt"),
+        str(base / "merges.txt"),
+        max_seq_len=size,
+        **special,
+    )
+    encoder.load_vocab()
+
+    allowed = {"en", "id", "ja", "ko", "zh", "ar"}
+    groups: dict = {}
+    for doc in docs:
+        lang = doc.get("language")
+        if lang not in allowed:
+            raise RuntimeError(f"unmapped smoke language: {lang!r}")
+        groups.setdefault(lang, []).append(doc)
+
+    packed = []
+    for lang, lang_docs in sorted(groups.items()):
+        packer = SequencePacker(
+            seq_len=size,
+            packing_algorithm="next_fit_decreasing",
+            **special,
+        )
+        rows, masks = packer.pack(encoder.encode_documents(lang_docs))
+        if masks is None or not rows or len(rows) != len(masks):
+            raise RuntimeError("missing segmented smoke output")
+        for row, mask in zip(rows, masks):
+            packed.append({
+                "language": lang,
+                "token_ids": row,
+                "attention_mask": mask,
+            })
+    if not packed:
+        raise RuntimeError("no surviving documents")
+
+    with tempfile.TemporaryDirectory(prefix="smoke_export_") as td:
+        writer = ShardWriter(output_dir=td, shard_size_mb=1, seq_len=size)
+        paths_by_lang = {}
+        expected_rows = []
+        for lang in sorted({d["language"] for d in packed}):
+            rows = [
+                (d["token_ids"], d["attention_mask"])
+                for d in packed
+                if d["language"] == lang
+            ]
+            paths_by_lang[lang] = writer.write_shards(rows, language=lang)
+            expected_rows.extend(rows)
+        builder = IndexBuilder(output_dir=td, version_prefix="smoke_v3")
+        index_bin, index_json = builder.build(paths_by_lang, writer, {"smoke_test": True})
+        with open(index_json, "r", encoding="utf-8") as f:
+            meta = json.load(f)
+        if meta.get("format_version") != 3:
+            raise RuntimeError("smoke index format version mismatch")
+        if meta.get("total_sequences") != len(packed):
+            raise RuntimeError("smoke index sequence count mismatch")
+        for global_idx in range(meta["total_sequences"]):
+            ordinal, offset = builder.lookup(global_idx, index_bin)
+            rel = meta["shard_table"][ordinal]
+            ids, seg = writer.read_shard_row(os.path.join(td, rel), offset)
+            if (ids, seg) != expected_rows[global_idx]:
+                raise RuntimeError("smoke readback content mismatch")
+            if not encoder.decode(ids).strip():
+                raise RuntimeError("smoke readback decoded empty text")
+        return {
+            "total_sequences": meta["total_sequences"],
+            "shard_count": len(meta["shard_table"]),
+        }
 
 
 def main():

@@ -188,11 +188,22 @@ class TestCompactionEngine(unittest.TestCase):
 
     def test_layer2_native_bpe_token_budget_1024_and_2048(self):
         tok_len = get_token_counter(ROOT)
-        huge_ticket = "Bug report: " + ("something fails with detailed context " * 80)
+        # Oversized pinned ticket MUST raise a budget exception rather than silently truncating pinned content.
+        huge_ticket = "Bug report: " + ("something fails with detailed context " * 180)
+        oversized_state = WorkingState(
+            repo="org/repo",
+            ticket=huge_ticket,
+            last_test="FAIL decodeShortString",
+        )
+        with self.assertRaises(ValueError):
+            render_step_prompt(oversized_state, "obs", preset=1024, reserve_output=340, token_fn=tok_len)
+
+        # Normal ticket + optional long logs / huge observation MUST fit cleanly within preset - reserve.
+        normal_ticket = "Fix decodeShortString edge case for decimal input and rerun unit tests."
         huge_obs = "Read src/big.ts (L1-L50/900):\n" + ("export const value = computeSomething(a, b, c);\n" * 120)
         state = WorkingState(
             repo="org/repo",
-            ticket=huge_ticket,
+            ticket=normal_ticket,
             plan="Reproduce failure, inspect decodeShortString, fix edge case, rerun tests.",
             found_paths=["src/a.ts", "src/b.ts", "src/c.ts"],
             inspected=["src/a.ts:outline", "src/a.ts:L1-L40"],
@@ -200,11 +211,23 @@ class TestCompactionEngine(unittest.TestCase):
             last_test="FAIL decodeShortString",
         )
         for preset, reserve in [(1024, 340), (2048, 560)]:
-            prompt, n_toks = render_step_prompt(state, huge_obs, preset=preset, reserve_output=reserve, token_fn=tok_len)
+            prompt, n_toks, meta = render_step_prompt(
+                state,
+                huge_obs,
+                preset=preset,
+                reserve_output=reserve,
+                token_fn=tok_len,
+                return_meta=True,
+            )
             self.assertLessEqual(n_toks, preset - reserve)
             self.assertEqual(n_toks, tok_len(prompt))
+            self.assertIn(normal_ticket, prompt)
+            self.assertIn("LastTest: FAIL decodeShortString", prompt)
             self.assertTrue(prompt.startswith("<|system|>"))
             self.assertTrue(prompt.endswith("<|assistant|>"))
+            if preset == 1024:
+                self.assertFalse(meta["obs_retained"])
+                self.assertIn("partial observation", prompt)
 
     def test_layer3_observation_compaction_all_langs(self):
         tok_len = get_token_counter(ROOT)
@@ -283,16 +306,28 @@ class TestCompactionEngine(unittest.TestCase):
                 json.dumps({"tool": "run_test", "test": "should decode decimal"}),
             ])
 
-            harness = CompactedRepoHarness(root, "org/starknet", lang="typescript", preset=1024, test_runner=fake_test)
+            # Pre-existing unrelated user file must not be claimed as changed by this run.
+            (src_dir / "user_notes.txt").write_text("existing user note\n", encoding="utf-8")
+
+            harness = CompactedRepoHarness(
+                root,
+                "org/starknet",
+                lang="typescript",
+                preset=1024,
+                test_runner=fake_test,
+                required_tests=("should decode decimal",),
+            )
             res = harness.run("decodeShortString fails on decimal string", lambda _p: next(scripted), max_steps=8)
 
             self.assertTrue(res.success)
-            self.assertEqual(len(res.steps), 6)
-            self.assertIn("Duplicate tool call blocked", res.steps[1].observation)
-            self.assertIn("Outline src/shortString.ts", res.steps[2].observation)
+            tools_taken = [st.tool_call["tool"] for st in res.steps if st.tool_call]
+            self.assertEqual(tools_taken, ["search", "search", "read", "read", "edit", "run_test"])
+            self.assertTrue(any("Duplicate tool call blocked" in st.observation for st in res.steps))
+            self.assertTrue(any("Outline src/shortString.ts" in st.observation for st in res.steps))
             self.assertTrue(all(st.prompt_tokens <= 1024 - 340 for st in res.steps))
             self.assertIsNotNone(parse_tool_call('```json\n{"tool": "outline", "path": "a.ts"}\n```'))
             self.assertEqual(res.changed_files, ["src/shortString.ts"])
+            self.assertNotIn("src/user_notes.txt", res.changed_files)
             self.assertIn("src/shortString.ts", res.final_report)
 
     def test_multi_condition_ui_checklist_recovery_and_git_report(self):
@@ -327,8 +362,15 @@ class TestCompactionEngine(unittest.TestCase):
                 "}\n",
                 encoding="utf-8",
             )
+            user_wip = root / "src/user_wip.ts"
+            user_wip.parent.mkdir(parents=True, exist_ok=True)
+            user_wip.write_text("export const wip = 1;\n", encoding="utf-8")
             subprocess.run(["git", "add", "."], cwd=root, check=True)
             subprocess.run(["git", "commit", "-q", "-m", "init"], cwd=root, check=True)
+
+            # Pre-existing user modification AND unrelated untracked file must NOT appear in changed_files.
+            user_wip.write_text("export const wip = 2;\n", encoding="utf-8")
+            (root / "scratch_untracked.txt").write_text("local scratch\n", encoding="utf-8")
 
             def fake_playwright_test(_name: str):
                 src = page.read_text(encoding="utf-8")
@@ -352,6 +394,8 @@ class TestCompactionEngine(unittest.TestCase):
                     "new": "      {productLine === 'RETAIL' && <label>Kode Retail<input value={retailCode} onChange={(e) => setRetailCode(e.target.value)} /></label>}\n      {productLine === 'RTO' && <label>Kode RTO<input value={rtoCode} onChange={(e) => setRtoCode(e.target.value)} /></label>}\n      <button type=\"submit\">Submit</button>",
                 }),
                 json.dumps({"tool": "run_test", "test": "disbursement.spec.ts"}),
+                # Fresh read before the second recovery edit (first edit invalidated earlier read auth!)
+                json.dumps({"tool": "read", "path": "src/pages/DisbursementDetailPage.tsx", "start": 1, "end": 15}),
                 # Recovery edit fixes the missed Submit disabled condition!
                 json.dumps({
                     "tool": "edit",
@@ -366,13 +410,25 @@ class TestCompactionEngine(unittest.TestCase):
                 seen_prompts.append(p)
                 return next(scripted)
 
-            harness = CompactedRepoHarness(root, "app/disbursement", lang="tsx", preset=2048, test_runner=fake_playwright_test)
+            harness = CompactedRepoHarness(
+                root,
+                "app/disbursement",
+                lang="tsx",
+                preset=2048,
+                test_runner=fake_playwright_test,
+                required_tests=("disbursement.spec.ts",),
+            )
             res = harness.run(ticket, model_fn, max_steps=12, report_lang="en")
 
             self.assertTrue(res.success)
             self.assertTrue(any("Checklist:" in p for p in seen_prompts))
+            tools_taken = [st.tool_call["tool"] for st in res.steps if st.tool_call]
+            self.assertEqual(tools_taken, ["search", "read", "edit", "run_test", "read", "edit", "run_test"])
             self.assertEqual(res.changed_files, ["src/pages/DisbursementDetailPage.tsx"])
+            self.assertNotIn("src/user_wip.ts", res.changed_files)
+            self.assertNotIn("scratch_untracked.txt", res.changed_files)
             self.assertIn("Changed files:\n- src/pages/DisbursementDetailPage.tsx", res.final_report)
+            self.assertIn("Required checks:\n- disbursement.spec.ts: PASS", res.final_report)
             self.assertIn("All verification tests passed.", res.final_report)
 
 

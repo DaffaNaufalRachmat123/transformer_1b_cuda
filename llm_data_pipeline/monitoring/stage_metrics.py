@@ -93,9 +93,15 @@ class StageMetrics:
 class PipelineMonitor:
     """Monitor and report metrics across all pipeline stages."""
 
-    def __init__(self, log_dir: str = "logs", track_drift: bool = True):
+    def __init__(
+        self,
+        log_dir: str = "logs",
+        track_drift: bool = True,
+        pipeline_version: str = "pretrain_v3",
+    ):
         self.log_dir = log_dir
         self.track_drift = track_drift
+        self.pipeline_version = pipeline_version
         os.makedirs(log_dir, exist_ok=True)
 
         self.start_time = time.time()
@@ -115,7 +121,7 @@ class PipelineMonitor:
         stage = self.get_stage(name)
         stage.documents_in += docs_in
         stage.documents_out += docs_out
-        stage.documents_rejected += docs_in - docs_out
+        stage.documents_rejected += max(0, docs_in - docs_out)
         stage.bytes_processed += bytes_processed
         if scores:
             stage.scores.extend(scores)
@@ -165,7 +171,7 @@ class PipelineMonitor:
         """Save monitoring report to JSON."""
         path = path or os.path.join(self.log_dir, "pipeline_report.json")
         report = {
-            "pipeline_version": "pretrain_v1",
+            "pipeline_version": self.pipeline_version,
             "total_elapsed_s": time.time() - self.start_time,
             "stages": {name: stage.to_dict() for name, stage in self.stages.items()},
             "alerts": self.alerts,

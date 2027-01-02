@@ -20,6 +20,7 @@ void clear_fp8_algo_cache();
 
 struct CudaContext {
     static constexpr int    kH2DSlots       = 8;
+    static constexpr int    kMaxH2DSlots    = 32;
     static constexpr size_t kH2DSlotBytes   = 256 * 1024; // 256 KiB/slot (2 MiB ring)
     static constexpr int    kGemmBatchSlots = 2048;       // 2048 slots * 16 void* = 256 KiB
     static constexpr int    kGemmSlotPtrs   = 16;
@@ -60,10 +61,24 @@ struct CudaContext {
     int    rmsnorm_bwd_scratch_device = -1;
 
     // Pinned host staging ring for non-blocking H2D batch uploads on compute_stream
-    void*       pinned_h2d_ring         = nullptr;
-    cudaEvent_t h2d_events[kH2DSlots]   = {};
-    bool        h2d_inflight[kH2DSlots] = {};
-    uint64_t    h2d_cursor              = 0;
+    void*       pinned_h2d_ring            = nullptr;
+    cudaEvent_t h2d_events[kMaxH2DSlots]   = {};
+    bool        h2d_inflight[kMaxH2DSlots] = {};
+    uint64_t    h2d_cursor                 = 0;
+
+    // PLAN_05 Package B: separately switchable H2D staging configuration (all default to baseline)
+    bool        h2d_split_oversize         = false;
+    size_t      h2d_slot_bytes             = kH2DSlotBytes;
+    int         h2d_num_slots              = kH2DSlots;
+    bool        h2d_disable_pinned         = false;
+
+    // PLAN_05 Package B: H2D diagnostic counters (confirm oversize fallback & wrap waits)
+    uint64_t    h2d_calls                  = 0;
+    uint64_t    h2d_bytes                  = 0;
+    uint64_t    h2d_oversize_calls         = 0;
+    uint64_t    h2d_sync_fallbacks         = 0;
+    uint64_t    h2d_split_chunks           = 0;
+    uint64_t    h2d_slot_waits             = 0;
 
     // Zero-copy mapped pointer ring for cublasGemmBatchedEx with wraparound chunk fences
     void**      pinned_gemm_ptrs_host             = nullptr;
@@ -94,8 +109,14 @@ struct CudaContext {
     // Works both after init() and in standalone unit tests (e.g. grad_check).
     float* get_rmsnorm_bwd_scratch(size_t needed_floats);
 
-    // Enqueues a race-free async H2D copy via the 8-slot pinned ring onto compute_stream.
+    // Enqueues a race-free async H2D copy via the pinned ring onto compute_stream.
     void   copy_h2d_async(void* dst_dev, const void* src_host, size_t nbytes);
+
+    // Configure (or reconfigure after draining compute_stream) H2D staging ring behavior.
+    void   configure_h2d(bool split_oversize, size_t slot_bytes = kH2DSlotBytes,
+                         int num_slots = kH2DSlots, bool disable_pinned = false);
+    void   reset_h2d_stats();
+    void   print_h2d_stats() const;
 
     // Acquires/releases a zero-copy batched GEMM pointer slot with wraparound GPU sync.
     size_t acquire_gemm_ptr_slot();
@@ -106,6 +127,9 @@ struct CudaContext {
     void   wait_loss_ready();
 
     ~CudaContext();
+
+private:
+    void   copy_h2d_async_slot(void* dst_dev, const void* src_host, size_t nbytes);
 };
 
 extern CudaContext ctx;

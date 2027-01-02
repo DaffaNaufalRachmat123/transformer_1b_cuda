@@ -173,7 +173,6 @@ run_arm() {
     local ckpt_dir="$OUT_DIR/ckpt_arm_${code}_seed42"
     rm -rf "$ckpt_dir"
     mkdir -p "$ckpt_dir"
-    cp -f "$WARM_CKPT/ckpt_pretrain_final.safetensors" "$ckpt_dir/ckpt_pretrain.safetensors"
     local mpath="$arm_dir/manifest.json"
     local arm_toks
     arm_toks=$(python3 -c "import json; print(int(json.load(open('$mpath'))['total_tokens']))")
@@ -185,13 +184,14 @@ run_arm() {
         --data_dir "$arm_dir/corpus" \
         --vocab_dir "$VOCAB_DIR" \
         --checkpoint_dir "$ckpt_dir" \
+        --init_from "$WARM_CKPT/ckpt_pretrain_final.safetensors" \
         --clkt_manifest "$mpath" \
         --optimizer muon --lr_schedule wsd \
         --seq 4096 --batch_size "$BATCH_SIZE" --global_batch_tokens 65536 \
         --grad_ckpt auto --ce_chunk_size 2048 --z_loss 1e-4 \
         --lr 2.5e-4 --grad_clip 0.5 --safety light \
         --max_tokens "$arm_toks" --curriculum "$arm_cur" \
-        --seed 42 --resume --log_every 20 --save_every 500 --no_upload_on_phase_end \
+        --seed 42 --log_every 20 --save_every 500 --no_upload_on_phase_end \
         --eval_every_tokens 0 --eval_infer_bin /nonexistent 2>&1 | tee "$OUT_DIR/train_arm_${code}_seed42.log"
     log_budget "stage3_arm_${code}_seed42"
 }
@@ -200,47 +200,91 @@ run_arm "A0"
 run_arm "A1"
 
 echo "=== [CROSSIC STAGE 4] Fast Dual-Metric Eval (MC10 + NLL + Greedy EM --max_tokens 10, backend=${RESOLVED_INFER_BACKEND}, workers=${EVAL_WORKERS}) ==="
-python3 scripts/eval_crosslingual_transfer.py \
-    --checkpoint "$OUT_DIR/ckpt_arm_A0_seed42/ckpt_pretrain_final.safetensors" \
-    --probes "$WORK_DATA/eval_v2/dev_probes.jsonl" \
-    --unseen "$WORK_DATA/eval_v2/unseen.jsonl" \
-    --prompt_mode completion \
-    --max_tokens 10 --allow_below_threshold \
-    --persistent_infer --score_mc --workers "$EVAL_WORKERS" --infer_ctx 256 \
-    --out "$OUT_DIR/eval_arm_A0_seed42" \
-    --infer_bin "$EVAL_BIN" --config "$ARCH_CFG" --vocab "$VOCAB_DIR" | tee "$OUT_DIR/eval_A0.log" || true
+failed=0
+run_required() {
+    local log=$1
+    shift
+    local -a rc
+    if "$@" 2>&1 | tee "$log"; then
+        return 0
+    else
+        rc=("${PIPESTATUS[@]}")
+    fi
+    printf 'evaluation rc=%s, log rc=%s (%s)\n' "${rc[0]}" "${rc[1]}" "$log" >&2
+    failed=1
+}
 
-python3 scripts/eval_crosslingual_transfer.py \
-    --checkpoint "$OUT_DIR/ckpt_arm_A1_seed42/ckpt_pretrain_final.safetensors" \
-    --probes "$WORK_DATA/eval_v2/dev_probes.jsonl" \
-    --unseen "$WORK_DATA/eval_v2/unseen.jsonl" \
-    --compare_predictions "$OUT_DIR/eval_arm_A0_seed42/predictions.jsonl" \
-    --compare_mc_scores "$OUT_DIR/eval_arm_A0_seed42/mc_scores.jsonl" \
-    --prompt_mode completion \
-    --max_tokens 10 --allow_below_threshold \
-    --persistent_infer --score_mc --workers "$EVAL_WORKERS" --infer_ctx 256 \
-    --out "$OUT_DIR/eval_arm_A1_vs_A0_seed42" \
-    --infer_bin "$EVAL_BIN" --config "$ARCH_CFG" --vocab "$VOCAB_DIR" | tee "$OUT_DIR/eval_A1.log" || true
+require_nonempty_file() {
+    local path=$1
+    if [[ ! -s "$path" ]]; then
+        printf 'missing or empty required artifact: %s\n' "$path" >&2
+        failed=1
+    fi
+}
 
-if [[ "$RUN_PARAPHRASE_EVAL" == "1" ]]; then
-    echo "=== [CROSSIC STAGE 4b] Paraphrase Generalization Eval (completion_paraphrased) ==="
+run_required "$OUT_DIR/eval_A0.log" \
     python3 scripts/eval_crosslingual_transfer.py \
+        --strict_gate \
+        --checkpoint "$OUT_DIR/ckpt_arm_A0_seed42/ckpt_pretrain_final.safetensors" \
+        --probes "$WORK_DATA/eval_v2/dev_probes.jsonl" \
+        --unseen "$WORK_DATA/eval_v2/unseen.jsonl" \
+        --prompt_mode completion \
+        --max_tokens 10 \
+        --persistent_infer --score_mc --workers "$EVAL_WORKERS" --infer_ctx 256 \
+        --out "$OUT_DIR/eval_arm_A0_seed42" \
+        --infer_bin "$EVAL_BIN" --config "$ARCH_CFG" --vocab "$VOCAB_DIR"
+
+cmp_args_A1=()
+[[ -s "$OUT_DIR/eval_arm_A0_seed42/predictions.jsonl" ]] && cmp_args_A1+=(--compare_predictions "$OUT_DIR/eval_arm_A0_seed42/predictions.jsonl")
+[[ -s "$OUT_DIR/eval_arm_A0_seed42/mc_scores.jsonl" ]] && cmp_args_A1+=(--compare_mc_scores "$OUT_DIR/eval_arm_A0_seed42/mc_scores.jsonl")
+
+run_required "$OUT_DIR/eval_A1.log" \
+    python3 scripts/eval_crosslingual_transfer.py \
+        --strict_gate \
         --checkpoint "$OUT_DIR/ckpt_arm_A1_seed42/ckpt_pretrain_final.safetensors" \
         --probes "$WORK_DATA/eval_v2/dev_probes.jsonl" \
         --unseen "$WORK_DATA/eval_v2/unseen.jsonl" \
-        --prompt_mode completion_paraphrased \
-        --max_tokens 10 --allow_below_threshold \
+        ${cmp_args_A1[@]+"${cmp_args_A1[@]}"} \
+        --prompt_mode completion \
+        --max_tokens 10 \
         --persistent_infer --score_mc --workers "$EVAL_WORKERS" --infer_ctx 256 \
-        --out "$OUT_DIR/eval_arm_A1_paraphrased_seed42" \
-        --infer_bin "$EVAL_BIN" --config "$ARCH_CFG" --vocab "$VOCAB_DIR" | tee "$OUT_DIR/eval_A1_paraphrased.log" || true
+        --out "$OUT_DIR/eval_arm_A1_vs_A0_seed42" \
+        --infer_bin "$EVAL_BIN" --config "$ARCH_CFG" --vocab "$VOCAB_DIR"
+
+if [[ "$RUN_PARAPHRASE_EVAL" == "1" ]]; then
+    echo "=== [CROSSIC STAGE 4b] Paraphrase Generalization Eval (completion_paraphrased) ==="
+    run_required "$OUT_DIR/eval_A1_paraphrased.log" \
+        python3 scripts/eval_crosslingual_transfer.py \
+            --strict_gate \
+            --checkpoint "$OUT_DIR/ckpt_arm_A1_seed42/ckpt_pretrain_final.safetensors" \
+            --probes "$WORK_DATA/eval_v2/dev_probes.jsonl" \
+            --unseen "$WORK_DATA/eval_v2/unseen.jsonl" \
+            --prompt_mode completion_paraphrased \
+            --max_tokens 10 \
+            --persistent_infer --score_mc --workers "$EVAL_WORKERS" --infer_ctx 256 \
+            --out "$OUT_DIR/eval_arm_A1_paraphrased_seed42" \
+            --infer_bin "$EVAL_BIN" --config "$ARCH_CFG" --vocab "$VOCAB_DIR"
 fi
 
 log_budget "stage4_eval_done"
 
-echo "=== [CROSSIC STAGE 5] Packaging Proof Bundle & Optional Model Export ==="
-tar -czf "$OUT_DIR/crossic_pt_bundle_v1.tar.gz" \
-    "$OUT_DIR"/*.log "$OUT_DIR"/*.txt \
-    "$OUT_DIR/eval_arm_A0_seed42" "$OUT_DIR/eval_arm_A1_vs_A0_seed42" \
+echo "=== [CROSSIC STAGE 4c] Auditing Required Artifacts ==="
+for ed in \
+    "$OUT_DIR/eval_arm_A0_seed42" \
+    "$OUT_DIR/eval_arm_A1_vs_A0_seed42"; do
+    require_nonempty_file "$ed/summary.json"
+    require_nonempty_file "$ed/predictions.jsonl"
+    require_nonempty_file "$ed/unseen_predictions.jsonl"
+    require_nonempty_file "$ed/mc_scores.jsonl"
+    require_nonempty_file "$ed/mc_summary.json"
+    require_nonempty_file "$ed/matrix.csv"
+done
+if [[ "$RUN_PARAPHRASE_EVAL" == "1" ]]; then
+    for f in summary.json predictions.jsonl unseen_predictions.jsonl mc_scores.jsonl mc_summary.json matrix.csv; do
+        require_nonempty_file "$OUT_DIR/eval_arm_A1_paraphrased_seed42/$f"
+    done
+fi
+for req in \
     "$OUT_DIR/ckpt_arm_A0_seed42/train_state.txt" \
     "$OUT_DIR/ckpt_arm_A1_seed42/train_state.txt" \
     "$WORK_DATA/crossic_stats.json" \
@@ -248,7 +292,29 @@ tar -czf "$OUT_DIR/crossic_pt_bundle_v1.tar.gz" \
     "$WORK_DATA/arm_A0_seed42/leakage_audit.json" \
     "$WORK_DATA/arm_A1_seed42/leakage_audit.json" \
     "$WORK_DATA/arm_A0_seed42/manifest.json" \
-    "$WORK_DATA/arm_A1_seed42/manifest.json" 2>/dev/null || true
+    "$WORK_DATA/arm_A1_seed42/manifest.json"; do
+    require_nonempty_file "$req"
+done
+
+(( failed == 0 )) || exit 1
+
+echo "=== [CROSSIC STAGE 5] Packaging Proof Bundle & Optional Model Export ==="
+BUNDLE_ITEMS=(
+    "$OUT_DIR"/*.log "$OUT_DIR"/*.txt
+    "$OUT_DIR/eval_arm_A0_seed42" "$OUT_DIR/eval_arm_A1_vs_A0_seed42"
+    "$OUT_DIR/ckpt_arm_A0_seed42/train_state.txt"
+    "$OUT_DIR/ckpt_arm_A1_seed42/train_state.txt"
+    "$WORK_DATA/crossic_stats.json"
+    "$WORK_DATA/warmstart_leakage_audit.json"
+    "$WORK_DATA/arm_A0_seed42/leakage_audit.json"
+    "$WORK_DATA/arm_A1_seed42/leakage_audit.json"
+    "$WORK_DATA/arm_A0_seed42/manifest.json"
+    "$WORK_DATA/arm_A1_seed42/manifest.json"
+)
+if [[ "$RUN_PARAPHRASE_EVAL" == "1" ]]; then
+    BUNDLE_ITEMS+=("$OUT_DIR/eval_arm_A1_paraphrased_seed42")
+fi
+tar -czf "$OUT_DIR/crossic_pt_bundle_v1.tar.gz" "${BUNDLE_ITEMS[@]}"
 
 if [[ "$SAVE_SAFETENSORS" == "1" ]]; then
     EXPORT_DIR="$OUT_DIR/export_models"
@@ -256,20 +322,24 @@ if [[ "$SAVE_SAFETENSORS" == "1" ]]; then
     cp -f "$ARCH_CFG" "$EXPORT_DIR/config.json"
     for arm_code in A0 A1; do
         src_st="$OUT_DIR/ckpt_arm_${arm_code}_seed42/ckpt_pretrain_final.safetensors"
-        if [[ -f "$src_st" ]]; then
-            cp -f "$src_st" "$EXPORT_DIR/arm_${arm_code}_final.safetensors"
-        fi
+        require_nonempty_file "$src_st"
+        (( failed == 0 )) || exit 1
+        cp -f "$src_st" "$EXPORT_DIR/arm_${arm_code}_final.safetensors"
     done
     if [[ "$EXPORT_GGUF" == "1" && -f "$EXPORT_DIR/arm_A1_final.safetensors" ]]; then
         python3 scripts/convert_to_gguf.py \
             --model "$EXPORT_DIR/arm_A1_final.safetensors" \
             --config "$ARCH_CFG" --vocab "$VOCAB_DIR" \
-            --outtype bf16 --outfile "$EXPORT_DIR/arm_A1_final-bf16.gguf" || true
+            --outtype bf16 --outfile "$EXPORT_DIR/arm_A1_final-bf16.gguf"
     fi
-    (cd "$EXPORT_DIR" && sha256sum *.safetensors *.gguf config.json 2>/dev/null > sha256sums.txt || true)
+    if [[ "$EXPORT_GGUF" == "1" && -f "$EXPORT_DIR/arm_A1_final-bf16.gguf" ]]; then
+        (cd "$EXPORT_DIR" && sha256sum *.safetensors *.gguf config.json > sha256sums.txt)
+    else
+        (cd "$EXPORT_DIR" && sha256sum *.safetensors config.json > sha256sums.txt)
+    fi
     ls -lh "$EXPORT_DIR"
     if [[ "$UPLOAD_GDRIVE" == "1" && -f "scripts/upload_gdrive.py" && -f "$EXPORT_DIR/arm_A1_final.safetensors" ]]; then
-        python3 scripts/upload_gdrive.py --file "$EXPORT_DIR/arm_A1_final.safetensors" || true
+        python3 scripts/upload_gdrive.py --file "$EXPORT_DIR/arm_A1_final.safetensors"
     fi
 fi
 

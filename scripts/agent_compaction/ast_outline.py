@@ -556,16 +556,30 @@ def read_window(
     path: str = "",
     max_lines: int = 60,
     max_chars: int = 1600,
+    *,
+    col_start: Optional[int] = None,
+    col_end: Optional[int] = None,
 ) -> dict:
-    """Read a bounded slice of a file by line range or symbol name (clean un-prefixed code)."""
+    """Read a bounded slice of a file by line range or exact symbol name (clean un-prefixed code)."""
     lines = source.splitlines()
     total = len(lines)
     if total == 0:
+        if symbol:
+            raise ValueError("symbol missing or ambiguous; specify lines")
+        if type(start) is not int or start < 1:
+            raise ValueError("start line must be a positive integer")
+        if start > 1:
+            raise ValueError(f"start line {start} beyond EOF (0 lines)")
         return {
+            "path": path,
             "start": 1,
             "end": 0,
+            "requested_start": 1,
+            "requested_end": 0,
             "total_lines": 0,
             "truncated": False,
+            "complete_lines": False,
+            "symbol": None,
             "header": f"Read {path} (empty file):",
             "content": "",
             "rendered": f"Read {path} (empty file):",
@@ -575,15 +589,27 @@ def read_window(
     if symbol:
         _, spans = extract_symbols(source, lang)
         sym_l = symbol.lower()
-        exact = [sp for sp in spans if sp.name.lower() == sym_l or sp.name.lower().endswith("." + sym_l)]
-        match = exact[0] if exact else next((sp for sp in spans if sym_l in sp.name.lower()), None)
-        if match:
-            start = match.start_line
-            end = match.end_line
-            resolved_symbol = match.name
+        exact = [
+            sp
+            for sp in spans
+            if sp.name.lower() == sym_l or sp.name.lower().endswith("." + sym_l)
+        ]
+        if len(exact) != 1:
+            raise ValueError("symbol missing or ambiguous; specify lines")
+        match = exact[0]
+        start = match.start_line
+        end = match.end_line
+        resolved_symbol = match.name
 
-    s = max(1, int(start))
-    e = total if end is None else min(total, max(s, int(end)))
+    if type(start) is not int or start < 1:
+        raise ValueError("start line must be a positive integer")
+    if start > total:
+        raise ValueError(f"start line {start} beyond EOF ({total} lines)")
+    if end is not None and (type(end) is not int or end < start):
+        raise ValueError(f"invalid line range: start={start}, end={end}")
+
+    s = start
+    e = total if end is None else min(total, end)
     requested_end = e
     truncated = False
 
@@ -591,11 +617,52 @@ def read_window(
         e = s + max_lines - 1
         truncated = True
 
+    tag = f" {resolved_symbol}" if resolved_symbol else ""
     picked: List[str] = []
     chars = 0
     actual_end = s - 1
     for ln_no in range(s, e + 1):
         line_text = lines[ln_no - 1]
+        if not picked and len(line_text) + 1 > max_chars:
+            if col_start is not None or col_end is not None:
+                cs = 1 if col_start is None else int(col_start)
+                ce = len(line_text) if col_end is None else min(len(line_text), int(col_end))
+                if cs < 1 or ce < cs or cs > len(line_text):
+                    raise ValueError(
+                        f"invalid column window C{cs}-C{ce} for line {ln_no} (length {len(line_text)})"
+                    )
+                take = min(ce - cs + 1, max(1, max_chars - 1))
+                col_slice = line_text[cs - 1 : cs - 1 + take]
+                actual_ce = cs - 1 + len(col_slice)
+                header = (
+                    f"Read {path}{tag} (L{ln_no} C{cs}-C{actual_ce}/{len(line_text)}, partial line):"
+                    if path
+                    else f"Read{tag} (L{ln_no} C{cs}-C{actual_ce}/{len(line_text)}, partial line):"
+                )
+                hint = (
+                    f"\n... [partial line L{ln_no} C{cs}-C{actual_ce}/{len(line_text)}; "
+                    f"not authorized for full-line edit]"
+                )
+                return {
+                    "path": path,
+                    "start": ln_no,
+                    "end": ln_no,
+                    "requested_start": s,
+                    "requested_end": requested_end,
+                    "total_lines": total,
+                    "truncated": True,
+                    "complete_lines": False,
+                    "col_start": cs,
+                    "col_end": actual_ce,
+                    "symbol": resolved_symbol,
+                    "header": header,
+                    "content": col_slice,
+                    "rendered": f"{header}\n{col_slice}{hint}",
+                }
+            raise ValueError(
+                f"line {ln_no} ({len(line_text)} chars) exceeds max_chars ({max_chars}); "
+                f"increase context or inspect via search/outline"
+            )
         if picked and chars + len(line_text) + 1 > max_chars:
             truncated = True
             break
@@ -606,7 +673,6 @@ def read_window(
     if actual_end < requested_end:
         truncated = True
 
-    tag = f" {resolved_symbol}" if resolved_symbol else ""
     header = f"Read {path}{tag} (L{s}-L{actual_end}/{total}):" if path else f"Read{tag} (L{s}-L{actual_end}/{total}):"
     body = "\n".join(picked)
     hint = ""
@@ -616,10 +682,14 @@ def read_window(
     rendered = f"{header}\n{body}{hint}"
 
     return {
+        "path": path,
         "start": s,
         "end": actual_end,
+        "requested_start": s,
+        "requested_end": requested_end,
         "total_lines": total,
         "truncated": truncated,
+        "complete_lines": True,
         "symbol": resolved_symbol,
         "header": header,
         "content": body,

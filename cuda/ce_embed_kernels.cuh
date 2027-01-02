@@ -697,8 +697,11 @@ __global__ void min_max_fp16_kernel(const act_t* __restrict__ d,
     for (size_t i = (size_t)blockIdx.x * blockDim.x + tid; i < n;
          i += (size_t)gridDim.x * blockDim.x) {
         float v = act2float(d[i]);
-        if (v < local_min) local_min = v;
-        if (v > local_max) local_max = v;
+        // Explicit IEEE-754 finite bit check (immune to -use_fast_math) so NaN/Inf do not pollute finite min/max
+        if ((__float_as_uint(v) & 0x7f800000u) != 0x7f800000u) {
+            if (v < local_min) local_min = v;
+            if (v > local_max) local_max = v;
+        }
     }
     sm_min[tid] = local_min; sm_max[tid] = local_max;
     __syncthreads();

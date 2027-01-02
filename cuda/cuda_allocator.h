@@ -109,6 +109,7 @@ public:
     }
 
     // Stats
+    bool   is_active() const { return active_; }
     size_t used() const { return offset_; }
     size_t free() const { return capacity_ - offset_; }
     size_t peak_used() const { return peak_; }

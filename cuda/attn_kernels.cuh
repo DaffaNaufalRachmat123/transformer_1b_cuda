@@ -33,6 +33,8 @@
 #include <cuda_fp16.h>
 #include "cuda_dtype.h"
 #include <mma.h>
+#include <atomic>
+#include <climits>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -54,6 +56,44 @@ __device__ __forceinline__ float attn_warp_max(float v) {
     for (int o = 16; o > 0; o >>= 1)
         v = fmaxf(v, __shfl_down_sync(WARP_FULL_MASK, v, o));
     return __shfl_sync(WARP_FULL_MASK, v, 0);
+}
+
+__device__ __forceinline__ int attn_warp_min_i32(int v) {
+    #pragma unroll
+    for (int o = 16; o > 0; o >>= 1)
+        v = min(v, __shfl_xor_sync(WARP_FULL_MASK, v, o));
+    return v;
+}
+
+__device__ __forceinline__ int attn_warp_max_i32(int v) {
+    #pragma unroll
+    for (int o = 16; o > 0; o >>= 1)
+        v = max(v, __shfl_xor_sync(WARP_FULL_MASK, v, o));
+    return v;
+}
+
+// First index in [lo, hi] where doc_b[idx] >= target (requires doc_b non-decreasing on [0, S))
+__device__ __forceinline__ int attn_doc_lower_bound(
+    const int* __restrict__ doc_b, int lo, int hi, int target)
+{
+    while (lo < hi) {
+        int mid = lo + ((hi - lo) >> 1);
+        if (__ldg(&doc_b[mid]) < target) lo = mid + 1;
+        else hi = mid;
+    }
+    return lo;
+}
+
+// First index in [lo, hi] where doc_b[idx] > target (requires doc_b non-decreasing on [0, S))
+__device__ __forceinline__ int attn_doc_upper_bound(
+    const int* __restrict__ doc_b, int lo, int hi, int target)
+{
+    while (lo < hi) {
+        int mid = lo + ((hi - lo) >> 1);
+        if (__ldg(&doc_b[mid]) <= target) lo = mid + 1;
+        else hi = mid;
+    }
+    return lo;
 }
 
 // =============================================================================
@@ -356,7 +396,8 @@ void gqa_wmma_fwd_dh64_kernel(
     float* __restrict__ LSE,
     int B, int S, int HQ, int HKV, float scale,
     int window_size = 0,
-    const int* __restrict__ doc_ids = nullptr)
+    const int* __restrict__ doc_ids = nullptr,
+    bool doc_ids_monotonic = false)
 {
     using namespace nvcuda;
     using namespace attn_tc;
@@ -398,25 +439,26 @@ void gqa_wmma_fwd_dh64_kernel(
         sRowM[tid] = -1e30f;
         sRowL[tid] = 0.0f;
         int qp = q_start + tid;
-        sQDoc[tid] = (doc_b && qp < S) ? __ldg(&doc_b[qp]) : 0;
+        int qd = (doc_b && qp < S) ? __ldg(&doc_b[qp]) : 0;
+        sQDoc[tid] = qd;
+        if (doc_b && !doc_ids_monotonic) {
+            int wmin = attn_warp_min_i32((qp < S) ? qd : INT_MAX);
+            int wmax = attn_warp_max_i32((qp < S) ? qd : INT_MIN);
+            if (lane == 0) {
+                sDocRange[warp * 2 + 0] = wmin;
+                sDocRange[warp * 2 + 1] = wmax;
+            }
+        }
     }
     __syncthreads();
 
-    // True tile min/max over sQDoc (safe even for non-monotonic doc_ids or -1 padding)
-    const int q_cnt = min(kFwdBr, S - q_start);
-    if (doc_b && tid == 0) {
-        int mn = sQDoc[0], mx = sQDoc[0];
-        for (int i = 1; i < q_cnt; i++) {
-            int d = sQDoc[i];
-            if (d < mn) mn = d;
-            if (d > mx) mx = d;
-        }
-        sDocRange[0] = mn;
-        sDocRange[1] = mx;
-    }
-    if (doc_b) __syncthreads();
-    const int q_doc_min = doc_b ? sDocRange[0] : 0;
-    const int q_doc_max = doc_b ? sDocRange[1] : 0;
+    // Exact Q-tile [min, max] doc_id (O(1) endpoints if monotonic, warp-shuffle merge otherwise)
+    const int q_doc_min = !doc_b ? 0
+        : (doc_ids_monotonic ? __ldg(&doc_b[q_start])
+                             : min(sDocRange[0], sDocRange[2]));
+    const int q_doc_max = !doc_b ? 0
+        : (doc_ids_monotonic ? __ldg(&doc_b[min(S - 1, q_start + kFwdBr - 1)])
+                             : max(sDocRange[1], sDocRange[3]));
 
     // Preload this warp's 16x64 Q slice into registers (4 k-chunks of 16x16)
     const int w_row = warp * 16;
@@ -430,26 +472,36 @@ void gqa_wmma_fwd_dh64_kernel(
                      ? (((q_start - window_size + 1) / kFwdBc) * kFwdBc)
                      : 0;
     const int max_kv = min(S, q_start + kFwdBr);
-    for (int kv_start = min_kv; kv_start < max_kv; kv_start += kFwdBc) {
+    int kv_loop_start = min_kv;
+    if (doc_b && doc_ids_monotonic && kv_loop_start < max_kv) {
+        // Uniform register binary search: jump directly to first KV tile overlapping q_doc_min
+        int lo = attn_doc_lower_bound(doc_b, min_kv, max_kv, q_doc_min);
+        kv_loop_start = min_kv + ((lo - min_kv) / kFwdBc) * kFwdBc;
+    }
+    for (int kv_start = kv_loop_start; kv_start < max_kv; kv_start += kFwdBc) {
         if (doc_b) {
-            if (tid < kFwdBc) {
-                int kp = kv_start + tid;
-                sKVDoc[tid] = (kp < S) ? __ldg(&doc_b[kp]) : -1;
-            }
-            __syncthreads();
-            const int kv_cnt = min(kFwdBc, S - kv_start);
-            if (tid == 0) {
-                int mn = sKVDoc[0], mx = sKVDoc[0];
-                for (int i = 1; i < kv_cnt; i++) {
-                    int d = sKVDoc[i];
-                    if (d < mn) mn = d;
-                    if (d > mx) mx = d;
+            if (doc_ids_monotonic) {
+                if (tid < kFwdBc) {
+                    int kp = kv_start + tid;
+                    sKVDoc[tid] = (kp < S) ? __ldg(&doc_b[kp]) : -1;
                 }
-                sDocRange[2] = mn;
-                sDocRange[3] = mx;
+                // Synchronized with all warps by the existing __syncthreads() after load K below
+            } else {
+                __syncthreads();
+                if (tid < kFwdBc) {
+                    int kp = kv_start + tid;
+                    int kd = (kp < S) ? __ldg(&doc_b[kp]) : -1;
+                    sKVDoc[tid] = kd;
+                    int kmin = attn_warp_min_i32((kp < S) ? kd : INT_MAX);
+                    int kmax = attn_warp_max_i32((kp < S) ? kd : INT_MIN);
+                    if (tid == 0) {
+                        sDocRange[2] = kmin;
+                        sDocRange[3] = kmax;
+                    }
+                }
+                __syncthreads();
+                if (sDocRange[3] < q_doc_min || sDocRange[2] > q_doc_max) continue;
             }
-            __syncthreads();
-            if (sDocRange[3] < q_doc_min || sDocRange[2] > q_doc_max) continue;
         }
         // 1. Load K tile [32, 64]
         load_tile_dh64_vec8<kFwdBc>(sKV, K_bh, kv_start, S, HKV, tid);
@@ -489,6 +541,7 @@ void gqa_wmma_fwd_dh64_kernel(
                 sO[row][lane]      = NAN;
                 sO[row][lane + 32] = NAN;
                 sP[row][lane]      = float2act(0.0f);
+                __syncwarp(WARP_FULL_MASK);
                 if (lane == 0) {
                     sRowM[row] = NAN;
                     sRowL[row] = NAN;
@@ -506,6 +559,7 @@ void gqa_wmma_fwd_dh64_kernel(
                     sO[row][lane + 32] *= corr;
                     sP[row][lane]       = float2act(p);
 
+                    __syncwarp(WARP_FULL_MASK);
                     if (lane == 0) {
                         sRowM[row] = m_new;
                         sRowL[row] = sRowL[row] * corr + p_sum;
@@ -610,7 +664,8 @@ void gqa_wmma_bwd_dkv_dh64_kernel(
     act_t* __restrict__ dV_out,
     int B, int S, int HQ, int HKV, float scale,
     int window_size = 0,
-    const int* __restrict__ doc_ids = nullptr)
+    const int* __restrict__ doc_ids = nullptr,
+    bool doc_ids_monotonic = false)
 {
     using namespace nvcuda;
     using namespace attn_tc;
@@ -655,7 +710,16 @@ void gqa_wmma_bwd_dkv_dh64_kernel(
         (&sdK[0][0])[idx] = 0.0f;
     if (tid < kBwdTile) {
         int kp = kv_start + tid;
-        sKVDoc[tid] = (doc_b && kp < S) ? __ldg(&doc_b[kp]) : 0;
+        int kd = (doc_b && kp < S) ? __ldg(&doc_b[kp]) : 0;
+        sKVDoc[tid] = kd;
+        if (doc_b && !doc_ids_monotonic) {
+            int kmin = attn_warp_min_i32((kp < S) ? kd : INT_MAX);
+            int kmax = attn_warp_max_i32((kp < S) ? kd : INT_MIN);
+            if (tid == 0) {
+                sDocRange[0] = kmin;
+                sDocRange[1] = kmax;
+            }
+        }
     }
 
     // dV needs no dynamic rescaling (P in [0, 1]), so keep it directly in WMMA accumulators!
@@ -664,21 +728,15 @@ void gqa_wmma_bwd_dkv_dh64_kernel(
     wmma::fill_fragment(acc_dv[1], 0.0f);
     __syncthreads();
 
-    const int kv_cnt = min(kBwdTile, S - kv_start);
-    if (doc_b && tid == 0) {
-        int mn = sKVDoc[0], mx = sKVDoc[0];
-        for (int i = 1; i < kv_cnt; i++) {
-            int d = sKVDoc[i];
-            if (d < mn) mn = d;
-            if (d > mx) mx = d;
-        }
-        sDocRange[0] = mn;
-        sDocRange[1] = mx;
-    }
-    if (doc_b) __syncthreads();
-    const int kv_doc_min = doc_b ? sDocRange[0] : 0;
-    const int kv_doc_max = doc_b ? sDocRange[1] : 0;
+    const int kv_doc_min = !doc_b ? 0
+        : (doc_ids_monotonic ? __ldg(&doc_b[kv_start]) : sDocRange[0]);
+    const int kv_doc_max = !doc_b ? 0
+        : (doc_ids_monotonic ? __ldg(&doc_b[min(S - 1, kv_start + kBwdTile - 1)]) : sDocRange[1]);
     const int max_q = (window_size > 0) ? min(S, kv_start + kBwdTile + window_size - 1) : S;
+    // Uniform register binary search once outside the G-head loop: stop at first token with doc > kv_doc_max
+    const int eff_max_q = (doc_b && doc_ids_monotonic && kv_start < max_q)
+        ? attn_doc_upper_bound(doc_b, kv_start, max_q, kv_doc_max)
+        : max_q;
 
     for (int g = 0; g < group; g++) {
         const int hq = hkv * group + g;
@@ -687,26 +745,30 @@ void gqa_wmma_bwd_dkv_dh64_kernel(
         const float*  lse_h = LSE   + ((size_t)b * HQ + hq) * S;
         const float*  d_h   = D_buf + ((size_t)b * HQ + hq) * S;
 
-        for (int q_start = kv_start; q_start < max_q; q_start += kBwdTile) {
+        for (int q_start = kv_start; q_start < eff_max_q; q_start += kBwdTile) {
             if (doc_b) {
-                if (tid < kBwdTile) {
-                    int qp = q_start + tid;
-                    sQDoc[tid] = (qp < S) ? __ldg(&doc_b[qp]) : -1;
-                }
-                __syncthreads();
-                const int q_cnt = min(kBwdTile, S - q_start);
-                if (tid == 0) {
-                    int mn = sQDoc[0], mx = sQDoc[0];
-                    for (int i = 1; i < q_cnt; i++) {
-                        int d = sQDoc[i];
-                        if (d < mn) mn = d;
-                        if (d > mx) mx = d;
+                if (doc_ids_monotonic) {
+                    if (tid < kBwdTile) {
+                        int qp = q_start + tid;
+                        sQDoc[tid] = (qp < S) ? __ldg(&doc_b[qp]) : -1;
                     }
-                    sDocRange[2] = mn;
-                    sDocRange[3] = mx;
+                    // Synchronized with all warps by the existing __syncthreads() after load Q below
+                } else {
+                    __syncthreads();
+                    if (tid < kBwdTile) {
+                        int qp = q_start + tid;
+                        int qd = (qp < S) ? __ldg(&doc_b[qp]) : -1;
+                        sQDoc[tid] = qd;
+                        int qmin = attn_warp_min_i32((qp < S) ? qd : INT_MAX);
+                        int qmax = attn_warp_max_i32((qp < S) ? qd : INT_MIN);
+                        if (tid == 0) {
+                            sDocRange[2] = qmin;
+                            sDocRange[3] = qmax;
+                        }
+                    }
+                    __syncthreads();
+                    if (sDocRange[2] > kv_doc_max || sDocRange[3] < kv_doc_min) continue;
                 }
-                __syncthreads();
-                if (sDocRange[2] > kv_doc_max || sDocRange[3] < kv_doc_min) continue;
             }
             // 1. Load Q [32, 64] -> compute S = Q @ K^T [32, 32] (warp handles 16x16 quadrant [wm, wn])
             load_tile_dh64_vec8<kBwdTile>(sQdO, Q_bh, q_start, S, HQ, tid);
@@ -873,7 +935,8 @@ void gqa_wmma_bwd_dq_dh64_kernel(
     act_t* __restrict__ dQ_out,
     int B, int S, int HQ, int HKV, float scale,
     int window_size = 0,
-    const int* __restrict__ doc_ids = nullptr)
+    const int* __restrict__ doc_ids = nullptr,
+    bool doc_ids_monotonic = false)
 {
     using namespace nvcuda;
     using namespace attn_tc;
@@ -924,24 +987,23 @@ void gqa_wmma_bwd_dq_dh64_kernel(
         size_t l_idx = ((size_t)b * HQ + hq) * S + q_pos;
         sLSE[tid]  = (q_pos < S) ? LSE[l_idx]   : 0.0f;
         sDi[tid]   = (q_pos < S) ? D_buf[l_idx] : 0.0f;
-        sQDoc[tid] = (doc_b && q_pos < S) ? __ldg(&doc_b[q_pos]) : 0;
+        int qd     = (doc_b && q_pos < S) ? __ldg(&doc_b[q_pos]) : 0;
+        sQDoc[tid] = qd;
+        if (doc_b && !doc_ids_monotonic) {
+            int qmin = attn_warp_min_i32((q_pos < S) ? qd : INT_MAX);
+            int qmax = attn_warp_max_i32((q_pos < S) ? qd : INT_MIN);
+            if (tid == 0) {
+                sDocRange[0] = qmin;
+                sDocRange[1] = qmax;
+            }
+        }
     }
     __syncthreads();
 
-    const int q_cnt = min(kBwdTile, S - q_start);
-    if (doc_b && tid == 0) {
-        int mn = sQDoc[0], mx = sQDoc[0];
-        for (int i = 1; i < q_cnt; i++) {
-            int d = sQDoc[i];
-            if (d < mn) mn = d;
-            if (d > mx) mx = d;
-        }
-        sDocRange[0] = mn;
-        sDocRange[1] = mx;
-    }
-    if (doc_b) __syncthreads();
-    const int q_doc_min = doc_b ? sDocRange[0] : 0;
-    const int q_doc_max = doc_b ? sDocRange[1] : 0;
+    const int q_doc_min = !doc_b ? 0
+        : (doc_ids_monotonic ? __ldg(&doc_b[q_start]) : sDocRange[0]);
+    const int q_doc_max = !doc_b ? 0
+        : (doc_ids_monotonic ? __ldg(&doc_b[min(S - 1, q_start + kBwdTile - 1)]) : sDocRange[1]);
 
     wmma::fragment<wmma::matrix_a, 16, 16, 16, act_t, wmma::row_major> q_frag[4];
     wmma::fragment<wmma::matrix_a, 16, 16, 16, act_t, wmma::row_major> do_frag[4];
@@ -955,26 +1017,35 @@ void gqa_wmma_bwd_dq_dh64_kernel(
                      ? (((q_start - window_size + 1) / kBwdTile) * kBwdTile)
                      : 0;
     const int max_kv = min(S, q_start + kBwdTile);
-    for (int kv_start = min_kv; kv_start < max_kv; kv_start += kBwdTile) {
+    int kv_loop_start = min_kv;
+    if (doc_b && doc_ids_monotonic && kv_loop_start < max_kv) {
+        int lo = attn_doc_lower_bound(doc_b, min_kv, max_kv, q_doc_min);
+        kv_loop_start = min_kv + ((lo - min_kv) / kBwdTile) * kBwdTile;
+    }
+    for (int kv_start = kv_loop_start; kv_start < max_kv; kv_start += kBwdTile) {
         if (doc_b) {
-            if (tid < kBwdTile) {
-                int kp = kv_start + tid;
-                sKVDoc[tid] = (kp < S) ? __ldg(&doc_b[kp]) : -1;
-            }
-            __syncthreads();
-            const int kv_cnt = min(kBwdTile, S - kv_start);
-            if (tid == 0) {
-                int mn = sKVDoc[0], mx = sKVDoc[0];
-                for (int i = 1; i < kv_cnt; i++) {
-                    int d = sKVDoc[i];
-                    if (d < mn) mn = d;
-                    if (d > mx) mx = d;
+            if (doc_ids_monotonic) {
+                if (tid < kBwdTile) {
+                    int kp = kv_start + tid;
+                    sKVDoc[tid] = (kp < S) ? __ldg(&doc_b[kp]) : -1;
                 }
-                sDocRange[2] = mn;
-                sDocRange[3] = mx;
+                // Synchronized with all warps by the existing __syncthreads() after load V below
+            } else {
+                __syncthreads();
+                if (tid < kBwdTile) {
+                    int kp = kv_start + tid;
+                    int kd = (kp < S) ? __ldg(&doc_b[kp]) : -1;
+                    sKVDoc[tid] = kd;
+                    int kmin = attn_warp_min_i32((kp < S) ? kd : INT_MAX);
+                    int kmax = attn_warp_max_i32((kp < S) ? kd : INT_MIN);
+                    if (tid == 0) {
+                        sDocRange[2] = kmin;
+                        sDocRange[3] = kmax;
+                    }
+                }
+                __syncthreads();
+                if (sDocRange[3] < q_doc_min || sDocRange[2] > q_doc_max) continue;
             }
-            __syncthreads();
-            if (sDocRange[3] < q_doc_min || sDocRange[2] > q_doc_max) continue;
         }
         // 1. Load V [32, 64] -> dP = dO @ V^T [32, 32]
         load_tile_dh64_vec8<kBwdTile>(sKV, V_bh, kv_start, S, HKV, tid);
@@ -1092,6 +1163,33 @@ void gqa_wmma_bwd_dq_dh64_kernel(
 }
 
 // =============================================================================
+// PLAN_05 Package E: Attention Dispatch Instrumentation (fast vs reference)
+// =============================================================================
+struct AttnDispatchStats {
+    std::atomic<uint64_t> fwd_wmma_hits{0};
+    std::atomic<uint64_t> fwd_ref_hits{0};
+    std::atomic<uint64_t> bwd_wmma_hits{0};
+    std::atomic<uint64_t> bwd_ref_hits{0};
+    std::atomic<uint64_t> bwd_d_fallback_allocs{0};
+    std::atomic<uint64_t> bwd_ref_fallback_allocs{0};
+};
+
+inline AttnDispatchStats& attn_dispatch_stats() {
+    static AttnDispatchStats s;
+    return s;
+}
+
+inline void reset_attn_dispatch_stats() {
+    auto& s = attn_dispatch_stats();
+    s.fwd_wmma_hits.store(0, std::memory_order_relaxed);
+    s.fwd_ref_hits.store(0, std::memory_order_relaxed);
+    s.bwd_wmma_hits.store(0, std::memory_order_relaxed);
+    s.bwd_ref_hits.store(0, std::memory_order_relaxed);
+    s.bwd_d_fallback_allocs.store(0, std::memory_order_relaxed);
+    s.bwd_ref_fallback_allocs.store(0, std::memory_order_relaxed);
+}
+
+// =============================================================================
 // Public Host Launchers
 // =============================================================================
 
@@ -1099,15 +1197,19 @@ static inline void launch_gqa_attn_fwd(
     const act_t* Q, const act_t* K, const act_t* V,
     act_t* O, float* LSE,
     int B, int S, int HQ, int HKV, int DH, float scale, cudaStream_t stream,
-    int window_size = 0, const int* doc_ids = nullptr)
+    int window_size = 0, const int* doc_ids = nullptr,
+    bool force_reference = false,
+    bool doc_ids_monotonic = false)
 {
     if (B <= 0 || S <= 0 || HQ <= 0) return;
-    if (DH == 64 && HKV > 0 && (HQ % HKV) == 0 &&
+    if (!force_reference && DH == 64 && HKV > 0 && (HQ % HKV) == 0 &&
         ((((uintptr_t)Q | (uintptr_t)K | (uintptr_t)V) & 15u) == 0u)) {
+        attn_dispatch_stats().fwd_wmma_hits.fetch_add(1, std::memory_order_relaxed);
         dim3 grid((S + attn_tc::kFwdBr - 1) / attn_tc::kFwdBr, B * HQ);
         gqa_wmma_fwd_dh64_kernel<<<grid, 128, 0, stream>>>(
-            Q, K, V, O, LSE, B, S, HQ, HKV, scale, window_size, doc_ids);
+            Q, K, V, O, LSE, B, S, HQ, HKV, scale, window_size, doc_ids, doc_ids_monotonic);
     } else {
+        attn_dispatch_stats().fwd_ref_hits.fetch_add(1, std::memory_order_relaxed);
         launch_gqa_attn_fwd_ref(Q, K, V, O, LSE, B, S, HQ, HKV, DH, scale, stream, window_size, doc_ids);
     }
 }
@@ -1126,16 +1228,20 @@ static inline void launch_gqa_attn_bwd_fp16(
     const act_t* O, const act_t* dO, const float* LSE,
     act_t* dQ, act_t* dK, act_t* dV,
     int B, int S, int HQ, int HKV, int DH, float scale, cudaStream_t stream,
-    int window_size = 0, const int* doc_ids = nullptr)
+    int window_size = 0, const int* doc_ids = nullptr,
+    bool force_reference = false,
+    bool doc_ids_monotonic = false)
 {
     if (B <= 0 || S <= 0 || HQ <= 0) return;
-    if (DH == 64 && HKV > 0 && (HQ % HKV) == 0 &&
+    if (!force_reference && DH == 64 && HKV > 0 && (HQ % HKV) == 0 &&
         ((((uintptr_t)Q | (uintptr_t)K | (uintptr_t)V | (uintptr_t)O | (uintptr_t)dO) & 15u) == 0u)) {
+        attn_dispatch_stats().bwd_wmma_hits.fetch_add(1, std::memory_order_relaxed);
         const size_t n_rows = (size_t)B * HQ * S;
         cuda::ArenaScope d_scope;
         float* d_D = (float*)cuda::arena.alloc(n_rows * sizeof(float));
         bool from_arena = (d_D != nullptr);
         if (!d_D) {
+            attn_dispatch_stats().bwd_d_fallback_allocs.fetch_add(1, std::memory_order_relaxed);
             cudaError_t err = cudaMallocAsync(&d_D, n_rows * sizeof(float), stream);
             if (err != cudaSuccess || !d_D) {
                 fprintf(stderr, "[FATAL] launch_gqa_attn_bwd_fp16 cudaMallocAsync(d_D, %zu B) failed: %s\n",
@@ -1149,12 +1255,13 @@ static inline void launch_gqa_attn_bwd_fp16(
 
         int n_tiles = (S + attn_tc::kBwdTile - 1) / attn_tc::kBwdTile;
         gqa_wmma_bwd_dkv_dh64_kernel<<<dim3(n_tiles, B * HKV), 128, 0, stream>>>(
-            Q, K, V, dO, LSE, d_D, dK, dV, B, S, HQ, HKV, scale, window_size, doc_ids);
+            Q, K, V, dO, LSE, d_D, dK, dV, B, S, HQ, HKV, scale, window_size, doc_ids, doc_ids_monotonic);
         gqa_wmma_bwd_dq_dh64_kernel<<<dim3(n_tiles, B * HQ), 128, 0, stream>>>(
-            Q, K, V, dO, LSE, d_D, dQ, B, S, HQ, HKV, scale, window_size, doc_ids);
+            Q, K, V, dO, LSE, d_D, dQ, B, S, HQ, HKV, scale, window_size, doc_ids, doc_ids_monotonic);
 
         if (!from_arena) cudaFreeAsync(d_D, stream);
     } else {
+        attn_dispatch_stats().bwd_ref_hits.fetch_add(1, std::memory_order_relaxed);
         // Arbitrary-DH fallback via temporary FP32 accumulators
         cuda::ArenaScope fb_scope;
         const size_t n_q  = (size_t)B * S * HQ  * DH;
@@ -1164,6 +1271,7 @@ static inline void launch_gqa_attn_bwd_fp16(
         float* dVf = (float*)cuda::arena.alloc(n_kv * sizeof(float));
         bool from_arena = (dQf && dKf && dVf);
         if (!from_arena) {
+            attn_dispatch_stats().bwd_ref_fallback_allocs.fetch_add(1, std::memory_order_relaxed);
             dQf = nullptr; dKf = nullptr; dVf = nullptr;
             cudaError_t e1 = cudaMallocAsync(&dQf, n_q  * sizeof(float), stream);
             cudaError_t e2 = cudaMallocAsync(&dKf, n_kv * sizeof(float), stream);

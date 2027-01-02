@@ -1,5 +1,5 @@
-# Pre-Training Data Pipeline Configuration
-# transformer_1b_multimodal (1.04B parameters, 3-language + Math: EN/ID/JA/KO, no Code)
+# Pre-Training Data Pipeline Configuration (v10 / pretrain_v3)
+# Note: use a new v3 output_root when migrating from older shard directories.
 
 pipeline:
   name: pretrain_1b_v1
@@ -122,11 +122,6 @@ acquisition:
       enabled: false
     stackoverflow:
       enabled: false
-      enabled: true
-      languages: [python, javascript, java, typescript, rust, go]
-      target_tokens: 800000000
-    stackoverflow:
-      enabled: false
     # Specialized
     math:
       enabled: true
@@ -203,10 +198,10 @@ language_id:
   secondary_model: cld3
   secondary_threshold: 0.5
   paragraph_level: true
-  target_languages: [en, id, ja, ko]
+  target_languages: [en, id, ja, ko, zh, ar]
   mixed_language_handling: keep_if_primary_target
   script_routing:
-    cjk: [ja, ko]
+    cjk: [ja, ko, zh]
     arabic: [ar]
     cyrillic: [ru]
 
@@ -366,12 +361,12 @@ mixing:
     news: 0.03
     legal_medical: 0.05
     educational: 0.07
+  # Legacy mixing proportions preserved without duplicate keys; review
+  # separately before 6-language / 260B mixing (do not invent zh/ar ratios here).
   language_proportions:
     en: 0.28
     id: 0.18
     ja: 0.18
-    ko: 0.18
-    math: 0.18
     ko: 0.23
     code: 0.05
     math: 0.03
@@ -400,14 +395,14 @@ mixing:
 # A.13 — Tokenization (future)
 # ---------------------------------------------------------------------------
 tokenization:
-  vocab_dir: vocab_6
+  vocab_dir: vocab_10
   bos_id: 0
-  eos_id: 0
+  eos_id: 4
   pad_id: 15
   max_seq_len: 2048
-  packing_algorithm: first_fit_decreasing
+  packing_algorithm: next_fit_decreasing
   packing_efficiency_target: 0.995
-  document_boundary_marker: true
+  document_boundary_marker: false
   attention_mask_format: document_id
 
 # ---------------------------------------------------------------------------
@@ -418,7 +413,7 @@ binary_dataset:
   format: numpy_binary
   mmap_enabled: true
   index_enabled: true
-  version_prefix: pretrain_v1
+  version_prefix: pretrain_v3
 
 # ---------------------------------------------------------------------------
 # Provenance & Monitoring

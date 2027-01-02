@@ -68,6 +68,7 @@ struct ModelDims {
     const float* rope_cos_local = nullptr; // optional local SWA RoPE cos table (falls back to rope_cos)
     const float* rope_sin_local = nullptr; // optional local SWA RoPE sin table (falls back to rope_sin)
     const int*   doc_ids        = nullptr; // optional [B, S] int32 document IDs for intra-doc masking
+    bool         doc_ids_monotonic = false; // true ONLY when every batch row of doc_ids is non-decreasing (no -1 tail)
     const int*   pos_ids        = nullptr; // optional [B, S] int32 per-token RoPE positions (reset at doc boundaries)
     int          rope_max_pos   = 0;       // optional (>0) RoPE table capacity for OOB position clamping
     bool         use_fp8        = false;   // enable FP8 cuBLASLt GEMM on the 7 hidden linear projections/layer (sm_89+)
@@ -107,8 +108,9 @@ struct LayerCache {
 
 struct FwdCache {
     bool grad_ckpt = false;
-    std::vector<LayerCache> layers;       // populated when grad_ckpt == false
-    std::vector<CudaTensor> layer_inputs; // [L] x [B,S,D] FP16 residual stream entering each layer (grad_ckpt == true)
+    std::vector<uint8_t>    layer_ckpt;   // optional [L]: 1=checkpointed, 0=cached (empty -> uniform `grad_ckpt`)
+    std::vector<LayerCache> layers;       // populated for layers where layer_ckpt[l] == 0 (or grad_ckpt == false)
+    std::vector<CudaTensor> layer_inputs; // populated for layers where layer_ckpt[l] == 1 (or grad_ckpt == true)
     CudaTensor rsqrt_final, normed_final;
     CudaTensor x_final;     // final normed hidden             [B,S,D]
 };
@@ -237,7 +239,7 @@ static inline void run_layer_body_forward(
     launch_gqa_attn_fwd((const act_t*)lc.Q.data, (const act_t*)lc.K.data, (const act_t*)lc.V.data,
                         (act_t*)attn4.data, (float*)lc.LSE.data,
                         B, S, HQ, HKV, DH, attn_scale, cuda::ctx.compute_stream,
-                        win_sz, m.doc_ids);
+                        win_sz, m.doc_ids, false, m.doc_ids_monotonic);
     if (l == 0) CUDA_CHK("attn_fwd");
     lc.attn = std::move(attn4);
     lc.attn.ndim=2; lc.attn.shape[0]=(int64_t)B*S; lc.attn.shape[1]=D; lc.attn.shape[2]=1; lc.attn.shape[3]=1;
@@ -285,7 +287,8 @@ static inline CudaTensor forward(
     const ModelDims& m,
     const float* rope_cos, const float* rope_sin,
     FwdCache& cache,
-    bool grad_ckpt = false)
+    bool grad_ckpt = false,
+    const std::vector<uint8_t>* layer_ckpt_mask = nullptr)
 {
     int B=m.B,S=m.S,D=m.D,HQ=m.HQ,HKV=m.HKV,DH=m.DH,FFN=m.FFN;
     float attn_scale = 1.0f / sqrtf((float)DH);
@@ -295,7 +298,55 @@ static inline CudaTensor forward(
     CUDA_CHK("embed_fwd");
     check_fwd_nan(x, "embed", -1, "embed_out");
 
+    // Normalize optional per-layer checkpoint mask: all-0 -> fused un-checkpointed path,
+    // all-1 -> full-checkpointed path, mixed -> selective per-layer path.
+    bool use_mixed_ckpt = false;
+    if (layer_ckpt_mask && (int)layer_ckpt_mask->size() == m.L && m.L > 0) {
+        int n_ckpt = 0;
+        for (int l = 0; l < m.L; l++) if ((*layer_ckpt_mask)[(size_t)l] != 0) n_ckpt++;
+        if (n_ckpt == 0) {
+            grad_ckpt = false;
+        } else if (n_ckpt == m.L) {
+            grad_ckpt = true;
+        } else {
+            grad_ckpt = true;
+            use_mixed_ckpt = true;
+        }
+    }
+
     cache.grad_ckpt = grad_ckpt;
+    cache.layer_ckpt.clear();
+
+    if (use_mixed_ckpt) {
+        cache.layer_ckpt = *layer_ckpt_mask;
+        cache.layers.clear();
+        cache.layers.resize(m.L);
+        cache.layer_inputs.clear();
+        cache.layer_inputs.resize(m.L);
+        CudaTensor proj_tmp({(int64_t)B*S, D}, cuda::kActDType);
+        for (int l = 0; l < m.L; l++) {
+            if (cache.layer_ckpt[(size_t)l] != 0) {
+                // Checkpointed layer: persist ONLY layer input residual outside ArenaScope
+                cache.layer_inputs[l] = CudaTensor({B, S, D}, cuda::kActDType);
+                cudaMemcpyAsync(cache.layer_inputs[l].data, x.data, x.nbytes,
+                                cudaMemcpyDeviceToDevice, cuda::ctx.compute_stream);
+                {
+                    cuda::ArenaScope layer_scope;
+                    LayerCache lc_tmp;
+                    run_layer_body_forward(params, l, x, m, rope_cos, rope_sin,
+                                           lc_tmp, proj_tmp, /*compute_down_and_residual=*/true);
+                }
+            } else {
+                // Cached layer: retain activations in cache.layers[l] (zero recompute in backward!)
+                run_layer_body_forward(params, l, x, m, rope_cos, rope_sin,
+                                       cache.layers[l], proj_tmp, /*compute_down_and_residual=*/true);
+            }
+        }
+        cache.x_final = cuda::rms_norm(x, params[final_rms_index(m.L)], 1e-6f,
+                                       cache.rsqrt_final, cache.normed_final);
+        check_fwd_nan(cache.x_final, "final_rms", -2, "x_final");
+        return view_as(cache.x_final, {(int64_t)B*S, D});
+    }
 
     if (grad_ckpt) {
         cache.layers.clear();
@@ -376,7 +427,7 @@ static inline CudaTensor forward(
         launch_gqa_attn_fwd((const act_t*)lc.Q.data,(const act_t*)lc.K.data,(const act_t*)lc.V.data,
                             (act_t*)attn4.data,(float*)lc.LSE.data,
                             B,S,HQ,HKV,DH,attn_scale,cuda::ctx.compute_stream,
-                            win_sz, m.doc_ids);
+                            win_sz, m.doc_ids, false, m.doc_ids_monotonic);
         if (l == 0) CUDA_CHK("attn_fwd");
         lc.attn = std::move(attn4); lc.attn.ndim=2; lc.attn.shape[0]=B*S; lc.attn.shape[1]=D; lc.attn.shape[2]=1; lc.attn.shape[3]=1;
 
@@ -531,7 +582,7 @@ static inline void run_layer_backward(
         (const act_t*)lc.attn.data, (const act_t*)d_attn4.data, (const float*)lc.LSE.data,
         (act_t*)dQ.data, (act_t*)dK.data, (act_t*)dV.data,
         B, S, HQ, HKV, DH, attn_scale, cuda::ctx.compute_stream,
-        win_sz, m.doc_ids);
+        win_sz, m.doc_ids, false, m.doc_ids_monotonic);
 
     // rope backward on dQ,dK (rotation applied to gradient, with layer theta + optional pos_ids)
     cuda::rope_backward_inplace(dQ, HQ, DH, 0, l_cos, l_sin, m.pos_ids, m.rope_max_pos);
@@ -622,7 +673,10 @@ static inline void backward(
         // iterate layers in reverse
         for (int l = m.L-1; l >= 0; l--) {
             Grads::LG& lg = g.layers[l];
-            if (cache.grad_ckpt) {
+            const bool is_ckpt = (l < (int)cache.layer_ckpt.size())
+                               ? (cache.layer_ckpt[(size_t)l] != 0)
+                               : cache.grad_ckpt;
+            if (is_ckpt) {
                 cuda::ArenaScope recompute_scope;
                 CudaTensor x_recomp({B, S, D}, cuda::kActDType);
                 cudaMemcpyAsync(x_recomp.data, cache.layer_inputs[l].data, x_recomp.nbytes,

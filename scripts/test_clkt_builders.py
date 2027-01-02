@@ -245,7 +245,9 @@ class TestCrossICPTChunkingAndPhaseSpecs(unittest.TestCase):
             f"[`'iso-8859-{i}'`](https://en.wikipedia.org/wiki/ISO/IEC_8859-{i})" for i in range(1, 45)
         )
         en_txt = "Character encoding maps code points to byte sequences across legacy single-byte pages. " * 25
-        rendered, meta = render_crossic_pt_chunks({"zh": dense, "en": en_txt}, ["zh", "en"], chunk_tokens=200, max_total_tokens=1600)
+        with self.assertRaises(ValueError):
+            render_crossic_pt_chunks({"zh": dense, "en": en_txt}, ["zh", "en"], chunk_tokens=200, max_total_tokens=1600)
+        rendered, meta = render_crossic_pt_chunks({"zh": dense, "en": en_txt}, ["zh", "en"], chunk_tokens=200, max_total_tokens=4000)
         self.assertNotIn("<|translate|>", rendered)
         self.assertLessEqual(meta["max_chunk_tokens"], 220)
         self.assertLess(meta["max_adjacent_cross_lang_span_tokens"], 500)

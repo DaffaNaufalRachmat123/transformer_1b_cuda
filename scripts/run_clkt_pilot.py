@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import random
 import shutil
 import subprocess
@@ -152,6 +153,8 @@ def _materialize_arm_corpus(
          (absorbs the 5% <-> 10% alignment swap and prevents 2,000x fact memorization!).
       3) Alignment stream under `corpus/mixed/` (`indexed_shards` for B/C/D; unpaired docs for A).
     """
+    if tokenizer is None:
+        raise ValueError("exact BPE tokenizer required for pilot materialization")
     arm_corpus = run_dir / "corpus"
     arm_indexes = run_dir / "indexes"
     if arm_corpus.exists():
@@ -167,8 +170,11 @@ def _materialize_arm_corpus(
     )
 
     # Stream 1: Locked indexed source-fact shards (identical across A, B, C, D!)
+    # Explicit fact_budget_pct=0 passes exposures_path=None and suppresses materialization.
     fact_shards: list[dict[str, Any]] = []
-    if exposures_path and exposures_path.is_file():
+    if exposures_path is not None:
+        if not exposures_path.is_file() or exposures_path.stat().st_size == 0:
+            raise ValueError(f"missing required CLKT input: {exposures_path}")
         exp_by_lang: dict[str, list[dict[str, Any]]] = {lg: [] for lg in LANGS}
         for ln in exposures_path.read_text(encoding="utf-8").splitlines():
             ln = ln.strip()
@@ -184,10 +190,15 @@ def _materialize_arm_corpus(
                 continue
             frecs = []
             for e in rows_lg:
-                stmt = str(e["statement"])
-                exp_n = max(1, int(e.get("exposure_count", 1)))
-                chash = stable_sha256(stmt)
+                raw_stmts = e.get("statements")
+                if isinstance(raw_stmts, list) and any(str(s).strip() for s in raw_stmts):
+                    stmts = [str(s) for s in raw_stmts if str(s).strip()]
+                else:
+                    stmts = [str(e["statement"])]
+                exp_n = max(len(stmts), int(e.get("exposure_count", len(stmts))))
                 for rep_i in range(exp_n):
+                    stmt = stmts[rep_i % len(stmts)]
+                    chash = stable_sha256(stmt)
                     frecs.append({
                         "record_id": make_record_id(e["group_id"], "source_only", lg, None, chash, variant=f"fact:{rep_i}"),
                         "group_id": e["group_id"],
@@ -205,13 +216,6 @@ def _materialize_arm_corpus(
             fidx = arm_indexes / f"fact_shard_{lg}.idx.jsonl"
             write_indexed_shard(frecs, ftxt, fidx, tokenizer=tokenizer)
             fact_shards.append({"text_path": _portable_path(ftxt), "index_path": _portable_path(fidx)})
-    elif holdout_train_dir and holdout_train_dir.is_dir():
-        for lg in LANGS:
-            src_f = holdout_train_dir / lg / "source.txt"
-            if src_f.is_file():
-                dst_dir = arm_corpus / "facts" / LANG_BUCKET_DIR[lg]
-                dst_dir.mkdir(parents=True, exist_ok=True)
-                shutil.copy2(src_f, dst_dir / "source.txt")
 
     selected = _select_arm_edges(groups, rotate=spec["rotate_directions"], seed=seed)
 
@@ -230,12 +234,8 @@ def _materialize_arm_corpus(
             # BUG-19: Measure ACTUAL paired vs unpaired token counts per pass, then scale proportionally
             # over the alignment budget (instead of adding a single-pass +37 token offset!).
             paired_txt, _ = render_pair(sl, tl, grp["texts"][sl], grp["texts"][tl], task=grp.get("task", "parallel"))
-            if tokenizer is not None:
-                n_unp = len(tokenizer.encode(s_txt, True, True)) + len(tokenizer.encode(t_txt, True, True))
-                n_par = len(tokenizer.encode(paired_txt, True, True))
-            else:
-                n_par = max(10, len(paired_txt.encode("utf-8")) // 3)
-                n_unp = n_par + 2
+            n_unp = len(tokenizer.encode(s_txt, True, True)) + len(tokenizer.encode(t_txt, True, True))
+            n_par = len(tokenizer.encode(paired_txt, True, True))
             per_pass_paired_tokens += n_par
             per_pass_unpaired_tokens += n_unp
             per_pass_overhead += max(0, n_unp - n_par)
@@ -248,7 +248,7 @@ def _materialize_arm_corpus(
 
         out_txt = arm_corpus / "mixed" / "arm_A_unpaired_docs.txt"
         out_txt.parent.mkdir(parents=True, exist_ok=True)
-        with out_txt.open("w", encoding="utf-8") as fh:
+        with out_txt.open("w", encoding="utf-8", newline="\n") as fh:
             for d in unpaired_docs:
                 fh.write(d + f"\n{DOC_SEP}\n")
         return {
@@ -336,6 +336,24 @@ def build_pilot_suite(
         raise ValueError("arms must not be empty")
     if pilot_tokens <= 0:
         raise ValueError(f"pilot_tokens must be > 0, got {pilot_tokens}")
+    if isinstance(fact_budget_pct, bool):
+        raise ValueError(f"invalid fact_budget_pct={fact_budget_pct!r}")
+    try:
+        eff_fact_pct = float(fact_budget_pct)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"invalid fact_budget_pct={fact_budget_pct!r}") from exc
+    if not math.isfinite(eff_fact_pct) or eff_fact_pct < 0 or eff_fact_pct >= 100:
+        raise ValueError(f"invalid fact_budget_pct={fact_budget_pct!r}")
+    if type(fact_max_repeats) is not int or fact_max_repeats < 0:
+        raise ValueError(f"invalid fact_max_repeats={fact_max_repeats!r}")
+    if eff_fact_pct > 0:
+        for path in (exposures_path, probes_path, unseen_path):
+            if path is None or not path.is_file() or path.stat().st_size == 0:
+                raise ValueError(f"missing required CLKT input: {path}")
+    else:
+        exposures_path = None
+    if probes_path is None or not probes_path.is_file() or probes_path.stat().st_size == 0:
+        raise ValueError(f"missing required CLKT input: {probes_path}")
 
     # BUG-18: Enforce combined suite token budget BEFORE materializing or launching ANY arm!
     # Reserve last_batch_reserve_tokens per arm so overshoot on the final microbatch never breaks the cap.
@@ -357,9 +375,9 @@ def build_pilot_suite(
     # BUG-18 / BUG-29: Mandatory dev probes & unseen paths forwarded to every arm command
     dev_probes_p = eval_probes_path or (ROOT / "eval_data/clkt/dev_probes.jsonl")
     eff_unseen_p = unseen_path or (ROOT / "eval_data/clkt/unseen.jsonl")
-    if not dev_probes_p.is_file():
+    if not dev_probes_p.is_file() or dev_probes_p.stat().st_size == 0:
         raise FileNotFoundError(f"missing dev probes for pilot eval contract: {dev_probes_p}")
-    if not eff_unseen_p.is_file():
+    if not eff_unseen_p.is_file() or eff_unseen_p.stat().st_size == 0:
         raise FileNotFoundError(f"missing unseen control for pilot eval contract: {eff_unseen_p}")
     # Verify dev_probes_p contains ONLY split=='dev' (never leak test split into training gate!)
     for ln in dev_probes_p.read_text(encoding="utf-8").splitlines():
@@ -368,15 +386,10 @@ def build_pilot_suite(
             if str(row.get("split", "")).lower() != "dev":
                 raise ValueError(f"eval_probes_path must contain only split=='dev' rows, got split={row.get('split')!r}")
 
-    # Optional tokenizer for exact BOS/END compensation measurement
-    tok = None
-    vdir = ROOT / vocab_dir
-    if (vdir / "vocab.txt").is_file():
-        try:
-            from bpe_reference import BPEReference
-            tok = BPEReference(vdir)
-        except Exception:
-            tok = None
+    # Exact tokenizer is mandatory in proof mode; no byte-estimate fallback.
+    from bpe_reference import BPEReference
+    vdir_p = Path(vocab_dir)
+    tok = BPEReference(vdir_p if vdir_p.is_absolute() else (ROOT / vdir_p))
 
     runs = []
     aborted_on_run_id: Optional[str] = None
@@ -398,21 +411,22 @@ def build_pilot_suite(
                 tokenizer=tok,
             )
 
-            # Run real per-arm leakage audit when holdout probes/unseen/exposures are available
-            arm_audit_path: Optional[str] = leakage_audit_report
-            if probes_path and unseen_path and exposures_path and probes_path.is_file() and unseen_path.is_file() and exposures_path.is_file():
-                ap = run_dir / "leakage_audit.json"
-                rep = run_full_audit(
-                    corpus_root=mat["corpus_dir"],
-                    probes_path=probes_path,
-                    unseen_path=unseen_path,
-                    exposures_path=exposures_path,
-                    out_report=ap,
-                    require_exposures_present=True,
-                )
-                if not rep["passed"] or not rep["eligible_for_training"]:
-                    raise RuntimeError(f"Arm {run_id} failed leakage audit: {rep['failure_reasons']}")
-                arm_audit_path = _portable_path(ap)
+            # Run real per-arm leakage audit before any command is emitted/launched
+            ap = run_dir / "leakage_audit.json"
+            rep = run_full_audit(
+                corpus_root=mat["corpus_dir"],
+                probes_path=probes_path,
+                unseen_path=eff_unseen_p,
+                exposures_path=(exposures_path if eff_fact_pct > 0 else None),
+                out_report=ap,
+                require_exposures_present=(eff_fact_pct > 0),
+                allow_fact_free_training=(eff_fact_pct == 0),
+            )
+            if not rep["passed"]:
+                raise RuntimeError(f"Arm {run_id} failed leakage audit: {rep['failure_reasons']}")
+            if not rep["eligible_for_training"]:
+                raise RuntimeError(f"Arm {run_id} failed leakage audit eligibility: {rep['failure_reasons']}")
+            arm_audit_path: Optional[str] = _portable_path(ap)
 
             bos_eos_offset = int(mat["bos_eos_compensation_tokens"])
             eff_tokens = int(pilot_tokens) + bos_eos_offset
@@ -431,7 +445,7 @@ def build_pilot_suite(
                 "n_pairs": mat["n_pairs"],
                 "n_docs": mat["n_docs"],
                 "filler_docs": mat["filler_docs"],
-                "fact_budget_pct": float(fact_budget_pct) if mat["fact_shards"] else 0.0,
+                "fact_budget_pct": eff_fact_pct,
                 "fact_max_repeats": int(fact_max_repeats),
                 "nominal_content_tokens": int(pilot_tokens),
                 "per_pass_bos_eos_overhead_tokens": int(mat["per_pass_bos_eos_overhead_tokens"]),
@@ -447,7 +461,7 @@ def build_pilot_suite(
                 pilot_seq=4096,
                 indexed_shards=mat["indexed_shards"],
                 fact_shards=mat["fact_shards"],
-                fact_budget_pct=(float(fact_budget_pct) if mat["fact_shards"] else 0.0),
+                fact_budget_pct=eff_fact_pct,
                 fact_max_repeats=int(fact_max_repeats),
                 leakage_audit_report=arm_audit_path,
                 seed=seed,
@@ -455,7 +469,8 @@ def build_pilot_suite(
                 pilot_run=pilot_meta,
             )
             mpath = run_dir / "manifest.json"
-            mpath.write_text(json.dumps(manifest, indent=2, ensure_ascii=False, sort_keys=True) + "\n", encoding="utf-8")
+            with mpath.open("w", encoding="utf-8", newline="\n") as mfh:
+                mfh.write(json.dumps(manifest, indent=2, ensure_ascii=False, sort_keys=True) + "\n")
 
             arm_data_dir = _portable_path(mat["corpus_dir"])
             arm_eval_out = _portable_path(run_dir / "clkt_eval")
@@ -533,10 +548,8 @@ def build_pilot_suite(
         ],
         "runs": runs,
     }
-    (out_root / "pilot_suite.json").write_text(
-        json.dumps(suite, indent=2, ensure_ascii=False, sort_keys=True) + "\n",
-        encoding="utf-8",
-    )
+    with (out_root / "pilot_suite.json").open("w", encoding="utf-8", newline="\n") as sfh:
+        sfh.write(json.dumps(suite, indent=2, ensure_ascii=False, sort_keys=True) + "\n")
     return suite
 
 
@@ -569,6 +582,10 @@ def main() -> int:
     ap.add_argument("--last_batch_reserve_tokens", type=int, default=4096)
     ap.add_argument("--seeds", default="42,43,44")
     ap.add_argument("--arms", default="A,B,C,D", help="Subset of arms to generate/run (e.g. A,B)")
+    ap.add_argument("--fact_budget_pct", type=float, default=5.0,
+                    help="Source-only fact budget share %% (0 disables fact stream explicitly)")
+    ap.add_argument("--fact_max_repeats", type=int, default=16,
+                    help="Per-record repeat cap across the run (0 = unlimited, not zero budget)")
     ap.add_argument("--mode", choices=("generate", "execute"), default="generate")
     args = ap.parse_args()
 
@@ -593,7 +610,9 @@ def main() -> int:
             probes_path=_r(args.probes),
             eval_probes_path=_r(args.eval_probes),
             unseen_path=_r(args.unseen),
-            exposures_path=_r(args.exposures),
+            exposures_path=(_r(args.exposures) if args.fact_budget_pct > 0 else None),
+            fact_budget_pct=args.fact_budget_pct,
+            fact_max_repeats=args.fact_max_repeats,
             execute=(args.mode == "execute"),
         )
     except (ValueError, FileNotFoundError, RuntimeError) as e:

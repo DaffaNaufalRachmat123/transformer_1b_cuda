@@ -38,7 +38,9 @@ __device__ inline float block_reduce_sum(float val, float* shared, int tid) {
         if (tid == 0) shared[0] = w;
     }
     __syncthreads();
-    return shared[0];
+    float res = shared[0];
+    __syncthreads(); // prevent next-iteration shared[0] write from racing with warp read of shared[0]
+    return res;
 }
 
 __device__ inline unsigned int block_reduce_sum_u32(unsigned int val, unsigned int* shared, int tid) {
@@ -48,7 +50,9 @@ __device__ inline unsigned int block_reduce_sum_u32(unsigned int val, unsigned i
         if (tid < s) shared[tid] += shared[tid + s];
         __syncthreads();
     }
-    return shared[0];
+    unsigned int res = shared[0];
+    __syncthreads();
+    return res;
 }
 
 // =============================================================================
